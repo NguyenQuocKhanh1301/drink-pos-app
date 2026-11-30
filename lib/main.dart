@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import 'screens/login_screen.dart';
 import 'screens/menu_price_screen.dart';
 import 'screens/pos_order_screen.dart';
 import 'screens/reports_screen.dart';
 import 'screens/sales_history_screen.dart';
+import 'screens/staff_accounts_screen.dart';
 import 'services/database_service.dart';
 
 Future<void> main() async {
@@ -49,17 +51,31 @@ class _MainShellPageState extends State<MainShellPage> {
     return AnimatedBuilder(
       animation: widget.db,
       builder: (context, _) {
+        if (!widget.db.isLoggedIn) {
+          return LoginScreen(db: widget.db);
+        }
+
+        // Nhân viên: chỉ truy cập màn hình Chọn món & Sửa đơn phiên hiện tại,
+        // hoàn toàn không có quyền xem DB, Báo cáo, Thiết lập giá hay Tài khoản.
+        if (!widget.db.isAdmin) {
+          return PosOrderScreen(db: widget.db);
+        }
+
+        // Admin: toàn quyền 5 tab
         final pages = [
           PosOrderScreen(db: widget.db),
           MenuPriceScreen(db: widget.db),
           SalesHistoryScreen(db: widget.db),
           ReportsScreen(db: widget.db),
+          StaffAccountsScreen(db: widget.db),
         ];
 
+        final safeIndex = _currentIndex.clamp(0, pages.length - 1);
+
         return Scaffold(
-          body: pages[_currentIndex],
+          body: pages[safeIndex],
           bottomNavigationBar: NavigationBar(
-            selectedIndex: _currentIndex,
+            selectedIndex: safeIndex,
             onDestinationSelected: (idx) {
               setState(() => _currentIndex = idx);
             },
@@ -72,7 +88,7 @@ class _MainShellPageState extends State<MainShellPage> {
               const NavigationDestination(
                 icon: Icon(Icons.price_change_outlined),
                 selectedIcon: Icon(Icons.price_change),
-                label: 'Thiết lập giá',
+                label: 'Giá món',
               ),
               NavigationDestination(
                 icon: Badge(
@@ -87,6 +103,11 @@ class _MainShellPageState extends State<MainShellPage> {
                 icon: Icon(Icons.bar_chart_outlined),
                 selectedIcon: Icon(Icons.bar_chart),
                 label: 'Báo cáo',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.group_outlined),
+                selectedIcon: Icon(Icons.group),
+                label: 'Nhân viên',
               ),
             ],
           ),

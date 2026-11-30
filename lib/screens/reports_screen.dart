@@ -57,6 +57,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     final topDrinks = ReportAggregator.combineTopDrinks(filteredBuckets);
     final chartBuckets = buckets.take(6).toList().reversed.toList();
+    final auditCount = widget.db.totalAuditActions;
+    final reducedAmount = widget.db.totalAuditReducedAmount;
 
     return Scaffold(
       appBar: AppBar(
@@ -172,6 +174,34 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
               ],
             ),
+            if (auditCount > 0) ...[
+              const SizedBox(height: 10),
+              Card(
+                color: Colors.orange.shade50,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: Colors.orange.shade800,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Kiểm toán đơn hàng: $auditCount lần sửa/huỷ • Tiền giảm trừ: ${_currencyFmt.format(reducedAmount)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                            color: Colors.orange.shade900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
 
             // 4. Biểu đồ cột so sánh doanh thu giữa các kỳ

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>POS Bán Nước - Giao Diện Mobile</title>
+  <title>POS Bán Nước - Plan 1 & Phân Quyền</title>
   <meta name="theme-color" content="#00796b" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -34,6 +34,7 @@
       --orange-bg: #fff3e0;
       --indigo: #3949ab;
       --danger: #d32f2f;
+      --danger-bg: #ffebee;
       --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.06);
       --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.12);
     }
@@ -88,60 +89,6 @@
       }
     }
 
-    .install-pill-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 6px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--primary);
-      background: var(--primary-light);
-      color: var(--primary-dark);
-      font-family: inherit;
-      font-size: 11.5px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background 0.15s;
-    }
-    .install-pill-btn:hover {
-      background: var(--primary-container);
-    }
-
-    .qr-box {
-      background: #fff;
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 8px 10px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      margin: 8px 0;
-    }
-    .url-copy-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 6px 10px;
-      margin-bottom: 8px;
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--primary-dark);
-    }
-    .guide-step {
-      background: #f8fbfa;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 7px 10px;
-      font-size: 11.5px;
-      line-height: 1.38;
-      margin-bottom: 6px;
-      color: var(--text-main);
-    }
-
     .material-symbols-rounded {
       font-family: 'Material Symbols Rounded';
       font-weight: normal;
@@ -168,35 +115,54 @@
     /* App Bar */
     .app-bar {
       background: var(--card-bg);
-      padding: 14px 16px 12px;
+      padding: 12px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
-      gap: 8px;
+      gap: 6px;
     }
     .app-bar-title {
-      font-size: 18px;
+      font-size: 16px;
       font-weight: 700;
       color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
     }
     .status-chip {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 5px 10px;
-      background: #fff8e1;
-      border: 1px solid #ffe082;
+      gap: 4px;
+      padding: 4px 8px;
+      background: var(--primary-light);
+      border: 1px solid var(--primary-container);
       border-radius: 999px;
       font-size: 11px;
-      font-weight: 600;
-      color: #b26a00;
+      font-weight: 700;
+      color: var(--primary-dark);
+      white-space: nowrap;
+    }
+    .install-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--primary);
+      background: #fff;
+      color: var(--primary-dark);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
       white-space: nowrap;
     }
     .icon-btn {
-      width: 36px;
-      height: 36px;
+      width: 34px;
+      height: 34px;
       border-radius: 50%;
       border: none;
       background: transparent;
@@ -206,6 +172,7 @@
       align-items: center;
       justify-content: center;
       transition: background 0.15s;
+      flex-shrink: 0;
     }
     .icon-btn:hover {
       background: #eef4f3;
@@ -226,15 +193,33 @@
       border-radius: 4px;
     }
 
-    /* Navigation Bar */
+    /* Login View */
+    .login-wrap {
+      min-height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: linear-gradient(160deg, #e0f2f1 0%, #f7faf9 100%);
+    }
+    .login-card {
+      width: 100%;
+      background: #fff;
+      border-radius: 24px;
+      padding: 24px 20px;
+      box-shadow: var(--shadow-md);
+      border: 1px solid var(--border);
+    }
+
+    /* Navigation Bar (5 tabs for Admin) */
     .nav-bar {
-      height: 70px;
+      height: 68px;
       background: var(--card-bg);
       border-top: 1px solid var(--border);
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       flex-shrink: 0;
-      padding: 6px 4px;
+      padding: 6px 2px;
     }
     .nav-item {
       border: none;
@@ -243,17 +228,18 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: 3px;
       cursor: pointer;
       color: var(--text-muted);
       font-family: inherit;
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
       position: relative;
+      padding: 0 2px;
     }
     .nav-pill {
-      width: 56px;
-      height: 30px;
+      width: 48px;
+      height: 28px;
       border-radius: 999px;
       display: flex;
       align-items: center;
@@ -271,21 +257,45 @@
     .nav-badge {
       position: absolute;
       top: -4px;
-      right: 2px;
-      min-width: 18px;
-      height: 18px;
-      padding: 0 5px;
+      right: 0;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
       border-radius: 999px;
       background: var(--danger);
       color: #fff;
-      font-size: 10px;
+      font-size: 9.5px;
       font-weight: 700;
       display: flex;
       align-items: center;
       justify-content: center;
     }
 
-    /* POS Grid */
+    /* Banners & Grids */
+    .session-banner {
+      margin: 10px 14px 0;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: var(--primary-light);
+      border: 1px solid var(--primary-container);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .audit-banner {
+      margin: 0 14px 8px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: var(--orange-bg);
+      border: 1px solid #ffcc80;
+      color: #b23c00;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
     .drinks-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
@@ -303,7 +313,7 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      min-height: 148px;
+      min-height: 146px;
       transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
       font-family: inherit;
     }
@@ -389,6 +399,21 @@
     .btn-primary:hover {
       background: var(--primary-dark);
     }
+    .btn-tonal {
+      background: var(--primary-container);
+      color: var(--primary-dark);
+      border: none;
+      border-radius: 999px;
+      padding: 7px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
     .btn-outlined {
       background: transparent;
       color: var(--primary);
@@ -404,9 +429,6 @@
       justify-content: center;
       gap: 6px;
     }
-    .btn-outlined:hover {
-      background: var(--primary-light);
-    }
     .btn-text {
       background: transparent;
       border: none;
@@ -418,7 +440,7 @@
       padding: 4px 8px;
     }
 
-    /* Sub-tabs (Menu & Price) */
+    /* Sub-tabs & Lists */
     .sub-tabs {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -468,30 +490,27 @@
     .fab {
       position: absolute;
       right: 16px;
-      bottom: 84px;
+      bottom: 82px;
       background: var(--primary-container);
       color: var(--primary-dark);
       border: none;
       border-radius: 16px;
-      padding: 12px 18px;
+      padding: 12px 16px;
       font-family: inherit;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 700;
       box-shadow: 0 6px 18px rgba(0, 77, 64, 0.25);
       cursor: pointer;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       z-index: 15;
     }
-    .fab:hover {
-      background: #9dd4cf;
-    }
 
-    /* History Summary Banner */
+    /* History & Audit */
     .hero-banner {
       margin: 14px 14px 8px;
-      padding: 16px;
+      padding: 15px;
       border-radius: 16px;
       background: linear-gradient(135deg, #00695c, #00897b);
       color: #fff;
@@ -502,16 +521,16 @@
       box-shadow: var(--shadow-sm);
     }
     .hero-divider {
-      height: 38px;
+      height: 36px;
       background: rgba(255, 255, 255, 0.3);
     }
     .hero-label {
-      font-size: 12px;
+      font-size: 11.5px;
       opacity: 0.85;
-      margin-bottom: 4px;
+      margin-bottom: 3px;
     }
     .hero-value {
-      font-size: 20px;
+      font-size: 19px;
       font-weight: 800;
     }
     .history-card {
@@ -521,11 +540,16 @@
       padding: 12px 14px;
       box-shadow: var(--shadow-sm);
     }
+    .history-card.muted {
+      background: #fafafa;
+      border-color: #e2e5e4;
+    }
     .history-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
       margin-bottom: 6px;
+      gap: 6px;
     }
     .history-time {
       display: inline-flex;
@@ -535,19 +559,27 @@
       color: var(--text-muted);
       font-weight: 500;
     }
-    .history-amount {
-      font-size: 15px;
+    .status-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
       font-weight: 800;
-      color: var(--primary);
     }
-    .history-title {
-      font-size: 14.5px;
-      font-weight: 700;
-      margin-bottom: 4px;
+    .badge-active { background: #e8f5e9; color: #1b5e20; }
+    .badge-adjusted { background: var(--orange-bg); color: #bf360c; }
+    .badge-voided { background: var(--danger-bg); color: var(--danger); }
+    .strike {
+      text-decoration: line-through;
+      color: #7c8b88 !important;
     }
-    .history-opts {
-      font-size: 12px;
-      color: var(--text-muted);
+    .audit-reason-box {
+      margin-top: 7px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--orange-bg);
+      color: #9c3400;
+      font-size: 11.5px;
+      font-weight: 600;
       line-height: 1.4;
     }
 
@@ -580,17 +612,13 @@
       justify-content: center;
       gap: 4px;
       border-right: 1px solid #cfd8d6;
-      transition: background 0.15s;
     }
-    .seg-btn:last-child {
-      border-right: none;
-    }
+    .seg-btn:last-child { border-right: none; }
     .seg-btn.active {
       background: var(--primary-container);
       color: var(--primary-dark);
       font-weight: 700;
     }
-
     .select-box {
       width: 100%;
       padding: 10px 12px;
@@ -602,7 +630,6 @@
       font-weight: 600;
       color: var(--text-main);
     }
-
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -615,19 +642,8 @@
       padding: 10px;
       box-shadow: var(--shadow-sm);
     }
-    .kpi-label {
-      font-size: 11px;
-      color: var(--text-muted);
-      margin: 4px 0 2px;
-    }
-    .kpi-val {
-      font-size: 13px;
-      font-weight: 800;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
+    .kpi-label { font-size: 11px; color: var(--text-muted); margin: 4px 0 2px; }
+    .kpi-val { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .section-card {
       background: var(--card-bg);
       border: 1px solid var(--border);
@@ -635,11 +651,7 @@
       padding: 14px;
       box-shadow: var(--shadow-sm);
     }
-    .section-title {
-      font-size: 14.5px;
-      font-weight: 700;
-      margin-bottom: 12px;
-    }
+    .section-title { font-size: 14.5px; font-weight: 700; margin-bottom: 12px; }
 
     /* Bar Chart */
     .bar-chart {
@@ -658,79 +670,30 @@
       align-items: center;
       cursor: pointer;
     }
-    .bar-val {
-      font-size: 10px;
-      font-weight: 700;
-      color: var(--primary-dark);
-      margin-bottom: 4px;
-      text-align: center;
-    }
+    .bar-val { font-size: 10px; font-weight: 700; color: var(--primary-dark); margin-bottom: 4px; text-align: center; }
     .bar-fill {
       width: 100%;
       background: var(--primary);
       border-radius: 6px 6px 0 0;
-      transition: height 0.25s ease, background 0.2s;
       min-height: 10px;
     }
-    .bar-col.dimmed .bar-fill {
-      background: var(--primary-container);
-    }
-    .bar-col.dimmed .bar-val {
-      color: var(--text-muted);
-    }
-    .bar-label {
-      font-size: 10.5px;
-      margin-top: 6px;
-      font-weight: 600;
-      color: var(--text-main);
-      text-align: center;
-      white-space: nowrap;
-    }
+    .bar-col.dimmed .bar-fill { background: var(--primary-container); }
+    .bar-col.dimmed .bar-val { color: var(--text-muted); }
+    .bar-label { font-size: 10.5px; margin-top: 6px; font-weight: 600; text-align: center; white-space: nowrap; }
 
-    /* Top Drinks */
-    .top-drink-row {
-      margin-bottom: 10px;
-    }
-    .top-drink-row:last-child {
-      margin-bottom: 0;
-    }
-    .top-drink-head {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 5px;
-      font-size: 12.5px;
-    }
+    .top-drink-row { margin-bottom: 10px; }
+    .top-drink-row:last-child { margin-bottom: 0; }
+    .top-drink-head { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 12.5px; }
     .rank-badge {
-      width: 22px;
-      height: 22px;
-      border-radius: 50%;
-      background: var(--primary-light);
-      color: var(--primary-dark);
-      font-weight: 800;
-      font-size: 11px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
+      width: 22px; height: 22px; border-radius: 50%;
+      background: var(--primary-light); color: var(--primary-dark);
+      font-weight: 800; font-size: 11px;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
-    .rank-badge.rank-1 {
-      background: #ffecb3;
-      color: #8d6e00;
-    }
-    .progress-track {
-      height: 6px;
-      background: #e4ecea;
-      border-radius: 4px;
-      overflow: hidden;
-    }
-    .progress-fill {
-      height: 100%;
-      background: var(--primary);
-      border-radius: 4px;
-    }
+    .rank-badge.rank-1 { background: #ffecb3; color: #8d6e00; }
+    .progress-track { height: 6px; background: #e4ecea; border-radius: 4px; overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--primary); border-radius: 4px; }
 
-    /* Period Bucket Table Rows */
     .period-row {
       padding: 10px 12px;
       border-radius: 10px;
@@ -742,13 +705,8 @@
       margin-bottom: 8px;
       cursor: pointer;
     }
-    .period-row:last-child {
-      margin-bottom: 0;
-    }
-    .period-row.selected {
-      background: var(--primary-light);
-      border-color: var(--primary);
-    }
+    .period-row:last-child { margin-bottom: 0; }
+    .period-row.selected { background: var(--primary-light); border-color: var(--primary); }
 
     /* Modal / Bottom Sheet */
     .overlay {
@@ -760,19 +718,14 @@
       justify-content: center;
       z-index: 40;
     }
-    .overlay.open {
-      display: flex;
-    }
-    .overlay.center {
-      align-items: center;
-      padding: 14px;
-    }
+    .overlay.open { display: flex; }
+    .overlay.center { align-items: center; padding: 14px; }
     .bottom-sheet {
       width: 100%;
       max-height: 88%;
       background: var(--card-bg);
       border-radius: 24px 24px 0 0;
-      padding: 18px;
+      padding: 16px 18px 20px;
       overflow-y: auto;
       animation: slideUp 0.2s ease-out;
     }
@@ -790,20 +743,15 @@
       to { transform: translateY(0); opacity: 1; }
     }
 
-    .chip-wrap {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin: 8px 0 14px;
-    }
+    .chip-wrap { display: flex; flex-wrap: wrap; gap: 7px; margin: 7px 0 12px; }
     .chip {
       border: 1px solid #b9c9c6;
       background: #fff;
       color: var(--text-main);
       border-radius: 10px;
-      padding: 7px 11px;
+      padding: 6px 10px;
       font-family: inherit;
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -813,104 +761,83 @@
       color: var(--primary-dark);
     }
 
-    .qty-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin: 6px 0 14px;
-    }
-    .qty-ctrl {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
+    .qty-row { display: flex; align-items: center; justify-content: space-between; margin: 6px 0 12px; }
+    .qty-ctrl { display: flex; align-items: center; gap: 12px; }
     .qty-btn {
-      width: 34px;
-      height: 34px;
-      border-radius: 50%;
-      border: 1px solid #9fb3af;
-      background: #fff;
-      cursor: pointer;
-      font-size: 18px;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      width: 34px; height: 34px; border-radius: 50%;
+      border: 1px solid #9fb3af; background: #fff; cursor: pointer;
+      font-size: 18px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
     }
     .total-banner {
       background: var(--primary-light);
       border-radius: 12px;
-      padding: 12px 14px;
+      padding: 10px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 14px;
-    }
-
-    .input-group {
       margin-bottom: 12px;
     }
+
+    .input-group { margin-bottom: 11px; }
     .input-group label {
-      display: block;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-muted);
-      margin-bottom: 4px;
+      display: block; font-size: 12px; font-weight: 600;
+      color: var(--text-muted); margin-bottom: 4px;
     }
     .input-field {
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid #b5c7c4;
-      border-radius: 10px;
-      font-family: inherit;
-      font-size: 14px;
+      width: 100%; padding: 10px 12px;
+      border: 1px solid #b5c7c4; border-radius: 10px;
+      font-family: inherit; font-size: 14px;
     }
 
-    /* Snackbar */
+    .qr-box {
+      background: #fff; border: 1px solid var(--border);
+      border-radius: 14px; padding: 8px 10px;
+      display: flex; flex-direction: column; align-items: center;
+      margin: 8px 0;
+    }
+    .url-copy-row {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 6px 10px; margin-bottom: 8px;
+      font-size: 12px; font-weight: 700; color: var(--primary-dark);
+    }
+    .guide-step {
+      background: #f8fbfa; border: 1px solid var(--border);
+      border-radius: 10px; padding: 7px 10px;
+      font-size: 11.5px; line-height: 1.38; margin-bottom: 6px;
+    }
+
     .snackbar {
       position: absolute;
-      left: 14px;
-      right: 14px;
-      bottom: 82px;
-      background: #1b5e20;
-      color: #fff;
-      padding: 11px 14px;
-      border-radius: 12px;
-      font-size: 12.5px;
-      font-weight: 600;
-      box-shadow: var(--shadow-md);
-      z-index: 60;
-      display: none;
+      left: 14px; right: 14px; bottom: 80px;
+      background: #1b5e20; color: #fff;
+      padding: 11px 14px; border-radius: 12px;
+      font-size: 12.5px; font-weight: 600;
+      box-shadow: var(--shadow-md); z-index: 60; display: none;
     }
-    .snackbar.show {
-      display: block;
-    }
+    .snackbar.show { display: block; }
   </style>
 </head>
 <body>
   <div class="phone-frame" role="application" aria-label="Ứng dụng POS Bán Nước">
-    <header class="app-bar">
-      <div class="app-bar-title" id="appBarTitle">Chọn Món Bán Nước (POS)</div>
-      <div id="appBarAction">
-        <span class="status-chip">
-          <span class="material-symbols-rounded" style="font-size:15px">storage</span>
-          Local Mode
-        </span>
-      </div>
+    <header class="app-bar" id="appBar">
+      <div class="app-bar-title" id="appBarTitle">POS Bán Nước</div>
+      <div id="appBarAction"></div>
     </header>
 
     <main class="screen-body" id="screenBody"></main>
 
     <div id="cartBarContainer"></div>
 
-    <button class="fab" id="menuFab" style="display:none" onclick="openAddEditFromFab()">
-      <span class="material-symbols-rounded">add</span>
-      Thêm mới
+    <button class="fab" id="mainFab" style="display:none" onclick="handleFabClick()">
+      <span class="material-symbols-rounded" id="mainFabIcon">add</span>
+      <span id="mainFabLabel">Thêm mới</span>
     </button>
 
     <div class="snackbar" id="snackbar"></div>
 
-    <nav class="nav-bar" aria-label="Điều hướng chính">
+    <nav class="nav-bar" id="mainNavBar" aria-label="Điều hướng chính" style="display:none">
       <button class="nav-item active" data-tab="0" onclick="switchTab(0)">
         <div class="nav-pill">
           <span class="material-symbols-rounded icon-filled">point_of_sale</span>
@@ -921,7 +848,7 @@
         <div class="nav-pill">
           <span class="material-symbols-rounded">price_change</span>
         </div>
-        <span>Thiết lập giá</span>
+        <span>Giá món</span>
       </button>
       <button class="nav-item" data-tab="2" onclick="switchTab(2)">
         <div class="nav-pill">
@@ -936,14 +863,20 @@
         </div>
         <span>Báo cáo</span>
       </button>
+      <button class="nav-item" data-tab="4" onclick="switchTab(4)">
+        <div class="nav-pill">
+          <span class="material-symbols-rounded">group</span>
+        </div>
+        <span>Nhân viên</span>
+      </button>
     </nav>
 
-    <!-- Bottom Sheet Chọn Tùy Chỉnh Món -->
+    <!-- Bottom Sheet Chọn Món / Sửa Đơn / Phiên Hiện Tại -->
     <div class="overlay" id="customizeOverlay" onclick="if(event.target===this) closeCustomizeSheet()">
       <div class="bottom-sheet" id="customizeSheet"></div>
     </div>
 
-    <!-- Dialog Thêm / Sửa Món & Topping -->
+    <!-- Dialog Chung (Menu / Nhân viên / Huỷ đơn) -->
     <div class="overlay center" id="editDialogOverlay" onclick="if(event.target===this) closeEditDialog()">
       <div class="dialog-box" id="editDialogContent"></div>
     </div>
@@ -956,67 +889,106 @@
 
   <script>
     const STORAGE_KEYS = {
+      users: 'web_pos_users_v1',
       drinks: 'web_pos_drinks_v2',
       toppings: 'web_pos_toppings_v2',
-      sales: 'web_pos_sales_v2',
+      sales: 'web_pos_sales_v3',
+      auditLogs: 'web_pos_audit_logs_v1',
     };
 
-    const DEFAULT_DRINKS = [];
-    const DEFAULT_TOPPINGS = [];
+    const ADJUSTMENT_REASONS = [
+      'Nhập sai món / số lượng',
+      'Khách đổi món / đổi size',
+      'Khách gọi thêm topping / món',
+      'Khách huỷ món tại quầy',
+    ];
 
-    function buildSeedSales() {
-      return [];
-    }
+    const DEFAULT_ADMIN = {
+      id: 'admin-default',
+      username: 'admin',
+      password: 'admin123',
+      displayName: 'Quản trị viên',
+      role: 'admin',
+      isActive: true,
+      createdAt: '2026-01-01T00:00:00+07:00',
+    };
 
     const state = {
+      currentUser: null,
       currentTab: 0,
-      menuSubTab: 0, // 0: drinks, 1: toppings
-      reportPeriod: 'weekly', // weekly | monthly | quarterly
+      menuSubTab: 0,
+      historyFilter: 'ALL', // ALL | ACTIVE | AUDIT
+      reportPeriod: 'weekly',
       selectedPeriodKey: '__ALL__',
+      users: [],
       drinks: [],
       toppings: [],
       salesRecords: [],
+      auditLogs: [],
+      sessionOrderIds: [],
       cart: [],
       sheetState: null,
+      modifyState: null,
     };
+
+    function isAdmin() {
+      return Boolean(state.currentUser && state.currentUser.role === 'admin');
+    }
 
     function loadStorage() {
       localStorage.removeItem('web_pos_drinks_v1');
       localStorage.removeItem('web_pos_toppings_v1');
       localStorage.removeItem('web_pos_sales_v1');
+      localStorage.removeItem('web_pos_sales_v2');
 
+      const u = localStorage.getItem(STORAGE_KEYS.users);
       const d = localStorage.getItem(STORAGE_KEYS.drinks);
       const t = localStorage.getItem(STORAGE_KEYS.toppings);
       const s = localStorage.getItem(STORAGE_KEYS.sales);
+      const a = localStorage.getItem(STORAGE_KEYS.auditLogs);
 
-      state.drinks = d ? JSON.parse(d) : structuredClone(DEFAULT_DRINKS);
-      state.toppings = t ? JSON.parse(t) : structuredClone(DEFAULT_TOPPINGS);
-      state.salesRecords = s ? JSON.parse(s) : buildSeedSales();
+      state.users = u ? JSON.parse(u) : [];
+      if (!state.users.some((x) => x.username.toLowerCase() === 'admin')) {
+        state.users.unshift(structuredClone(DEFAULT_ADMIN));
+      }
+      state.drinks = d ? JSON.parse(d) : [];
+      state.toppings = t ? JSON.parse(t) : [];
+      state.salesRecords = s ? JSON.parse(s) : [];
+      state.auditLogs = a ? JSON.parse(a) : [];
       saveStorage();
-    }
-
-    function resetAllData() {
-      state.drinks = [];
-      state.toppings = [];
-      state.salesRecords = [];
-      state.cart = [];
-      state.selectedPeriodKey = '__ALL__';
-      saveStorage();
-      render();
-      showSnackbar('Đã xoá toàn bộ dữ liệu về trạng thái trắng');
     }
 
     function saveStorage() {
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
       localStorage.setItem(STORAGE_KEYS.drinks, JSON.stringify(state.drinks));
       localStorage.setItem(STORAGE_KEYS.toppings, JSON.stringify(state.toppings));
       localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(state.salesRecords));
+      localStorage.setItem(STORAGE_KEYS.auditLogs, JSON.stringify(state.auditLogs));
       updateBadge();
     }
 
     function updateBadge() {
       const badge = document.getElementById('historyBadge');
+      if (!isAdmin()) {
+        badge.style.display = 'none';
+        return;
+      }
       badge.textContent = state.salesRecords.length;
       badge.style.display = state.salesRecords.length > 0 ? 'flex' : 'none';
+    }
+
+    function resetAllData() {
+      if (!isAdmin()) return;
+      state.drinks = [];
+      state.toppings = [];
+      state.salesRecords = [];
+      state.auditLogs = [];
+      state.sessionOrderIds = [];
+      state.cart = [];
+      state.selectedPeriodKey = '__ALL__';
+      saveStorage();
+      render();
+      showSnackbar('Đã xoá toàn bộ dữ liệu bán hàng về trạng thái trắng');
     }
 
     function formatVnd(amount) {
@@ -1024,12 +996,8 @@
     }
 
     function formatCompactVnd(amount) {
-      if (amount >= 1000000) {
-        return (amount / 1000000).toFixed(1).replace('.0', '') + 'Tr';
-      }
-      if (amount >= 1000) {
-        return Math.round(amount / 1000) + 'k';
-      }
+      if (amount >= 1000000) return (amount / 1000000).toFixed(1).replace('.0', '') + 'Tr';
+      if (amount >= 1000) return Math.round(amount / 1000) + 'k';
       return String(amount);
     }
 
@@ -1037,6 +1005,14 @@
       const d = new Date(iso);
       const pad = (n) => String(n).padStart(2, '0');
       return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} - ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
     function showSnackbar(message) {
@@ -1047,18 +1023,61 @@
       window._snackTimer = setTimeout(() => el.classList.remove('show'), 2800);
     }
 
+    // ==========================================
+    // AUTHENTICATION & RBAC
+    // ==========================================
+    function handleLoginSubmit(e) {
+      if (e) e.preventDefault();
+      const username = document.getElementById('loginUsername').value.trim().toLowerCase();
+      const password = document.getElementById('loginPassword').value;
+      const errEl = document.getElementById('loginError');
+
+      const found = state.users.find((u) => u.username.toLowerCase() === username && u.password === password);
+      if (!found) {
+        errEl.textContent = 'Sai tên đăng nhập hoặc mật khẩu';
+        errEl.style.display = 'block';
+        return;
+      }
+      if (!found.isActive) {
+        errEl.textContent = 'Tài khoản này đã bị Admin tạm khoá';
+        errEl.style.display = 'block';
+        return;
+      }
+
+      state.currentUser = found;
+      state.currentTab = 0;
+      state.sessionOrderIds = [];
+      state.cart = [];
+      render();
+      showSnackbar(`Xin chào ${found.displayName} (${found.role === 'admin' ? 'Admin' : 'Nhân viên'})`);
+    }
+
+    function logoutUser() {
+      state.currentUser = null;
+      state.currentTab = 0;
+      state.sessionOrderIds = [];
+      state.cart = [];
+      closeCustomizeSheet();
+      closeEditDialog();
+      render();
+    }
+
     function switchTab(idx) {
-      state.currentTab = idx;
+      if (!isAdmin()) {
+        state.currentTab = 0;
+      } else {
+        state.currentTab = idx;
+      }
       document.querySelectorAll('.nav-item').forEach((btn, i) => {
-        btn.classList.toggle('active', i === idx);
+        btn.classList.toggle('active', i === state.currentTab);
         const icon = btn.querySelector('.material-symbols-rounded');
-        icon.classList.toggle('icon-filled', i === idx);
+        icon.classList.toggle('icon-filled', i === state.currentTab);
       });
       render();
     }
 
     // ==========================================
-    // REPORT AGGREGATOR (Weekly / Monthly / Quarterly)
+    // REPORT AGGREGATOR (ONLY ACTIVE RECORDS)
     // ==========================================
     function getIsoWeekInfo(date) {
       const utc = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -1075,6 +1094,7 @@
       const ddMm = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
 
       for (const rec of records) {
+        if ((rec.status || 'ACTIVE') !== 'ACTIVE') continue;
         const local = new Date(rec.createdAt);
         let key, label, shortLabel, startDate;
 
@@ -1109,16 +1129,7 @@
         }
 
         if (!map.has(key)) {
-          map.set(key, {
-            key,
-            label,
-            shortLabel,
-            startDate,
-            totalRevenue: 0,
-            totalCups: 0,
-            orderCount: 0,
-            drinks: {},
-          });
+          map.set(key, { key, label, shortLabel, startDate, totalRevenue: 0, totalCups: 0, orderCount: 0, drinks: {} });
         }
         const b = map.get(key);
         b.totalRevenue += rec.totalAmount;
@@ -1138,9 +1149,8 @@
       const combined = {};
       for (const b of buckets) {
         for (const stat of Object.values(b.drinks)) {
-          if (!combined[stat.drinkName]) {
-            combined[stat.drinkName] = { ...stat };
-          } else {
+          if (!combined[stat.drinkName]) combined[stat.drinkName] = { ...stat };
+          else {
             combined[stat.drinkName].cups += stat.cups;
             combined[stat.drinkName].revenue += stat.revenue;
           }
@@ -1150,37 +1160,65 @@
     }
 
     // ==========================================
-    // RENDER SCREENS
+    // RENDER ROOT & SCREENS
     // ==========================================
     function render() {
+      const appBarEl = document.getElementById('appBar');
       const titleEl = document.getElementById('appBarTitle');
       const actionEl = document.getElementById('appBarAction');
       const bodyEl = document.getElementById('screenBody');
       const cartEl = document.getElementById('cartBarContainer');
-      const fabEl = document.getElementById('menuFab');
+      const fabEl = document.getElementById('mainFab');
+      const navEl = document.getElementById('mainNavBar');
 
       cartEl.innerHTML = '';
       fabEl.style.display = 'none';
+      updateBadge();
+
+      if (!state.currentUser) {
+        appBarEl.style.display = 'none';
+        navEl.style.display = 'none';
+        renderLoginScreen(bodyEl);
+        return;
+      }
+
+      appBarEl.style.display = 'flex';
+      // Phân quyền: Nhân viên KHÔNG có thanh điều hướng sang DB / Báo cáo / Giá / Tài khoản
+      if (!isAdmin()) {
+        state.currentTab = 0;
+        navEl.style.display = 'none';
+      } else {
+        navEl.style.display = 'grid';
+        document.querySelectorAll('.nav-item').forEach((btn, i) => {
+          btn.classList.toggle('active', i === state.currentTab);
+          const icon = btn.querySelector('.material-symbols-rounded');
+          icon.classList.toggle('icon-filled', i === state.currentTab);
+        });
+      }
 
       const installBtnHtml = IS_NATIVE_APK ? '' : `
-        <button class="install-pill-btn" id="installPhoneBtn" onclick="openInstallDialog()" title="Cài đặt ứng dụng lên điện thoại">
-          <span class="material-symbols-rounded" style="font-size:15px">install_mobile</span>
-          Cài lên ĐT
+        <button class="install-pill-btn" id="installPhoneBtn" onclick="openInstallDialog()" title="Cài lên điện thoại">
+          <span class="material-symbols-rounded" style="font-size:14px">install_mobile</span>
+          Cài ĐT
+        </button>`;
+
+      const userChipHtml = `
+        <span class="status-chip" title="${escapeHtml(state.currentUser.displayName)}">
+          <span class="material-symbols-rounded" style="font-size:14px">${isAdmin() ? 'admin_panel_settings' : 'person'}</span>
+          ${escapeHtml(state.currentUser.displayName)}
+        </span>`;
+
+      const logoutBtnHtml = `
+        <button class="icon-btn" id="logoutBtn" title="Đăng xuất" onclick="logoutUser()">
+          <span class="material-symbols-rounded" style="font-size:20px">logout</span>
         </button>`;
 
       if (state.currentTab === 0) {
         titleEl.textContent = 'Chọn Món (POS)';
-        actionEl.innerHTML = `
-          <div style="display:flex;align-items:center;gap:6px">
-            <span class="status-chip" style="${IS_NATIVE_APK ? 'background:#e8f5e9;border-color:#a5d6a7;color:#1b5e20' : ''}">
-              <span class="material-symbols-rounded" style="font-size:14px">${IS_NATIVE_APK ? 'android' : 'storage'}</span>
-              ${IS_NATIVE_APK ? 'Android App' : 'Local'}
-            </span>
-            ${installBtnHtml}
-          </div>`;
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${userChipHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         renderPosScreen(bodyEl, cartEl);
-      } else if (state.currentTab === 1) {
-        titleEl.textContent = 'Thiết Lập Thực Đơn & Giá';
+      } else if (state.currentTab === 1 && isAdmin()) {
+        titleEl.textContent = 'Thiết Lập Giá';
         const hasAnyData = state.drinks.length > 0 || state.toppings.length > 0 || state.salesRecords.length > 0;
         actionEl.innerHTML = `
           <div style="display:flex;align-items:center;gap:4px">
@@ -1189,61 +1227,125 @@
                 <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
               </button>` : ''}
             ${installBtnHtml}
+            ${logoutBtnHtml}
           </div>`;
         fabEl.style.display = 'flex';
+        document.getElementById('mainFabIcon').textContent = 'add';
+        document.getElementById('mainFabLabel').textContent = 'Thêm mới';
         renderMenuPriceScreen(bodyEl);
-      } else if (state.currentTab === 2) {
-        titleEl.textContent = 'Lịch Sử Bán Hàng (DB)';
-        actionEl.innerHTML = `
-          <div style="display:flex;align-items:center;gap:4px">
-            ${installBtnHtml}
-            <button class="icon-btn" title="Tải lại" onclick="render()">
-              <span class="material-symbols-rounded">refresh</span>
-            </button>
-          </div>`;
+      } else if (state.currentTab === 2 && isAdmin()) {
+        titleEl.textContent = 'Lịch Sử DB & Audit';
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${installBtnHtml}${logoutBtnHtml}</div>`;
         renderHistoryScreen(bodyEl);
-      } else {
+      } else if (state.currentTab === 3 && isAdmin()) {
         titleEl.textContent = 'Báo Cáo Doanh Thu';
-        actionEl.innerHTML = `
-          <div style="display:flex;align-items:center;gap:4px">
-            ${installBtnHtml}
-            <button class="icon-btn" title="Làm mới số liệu" onclick="render()">
-              <span class="material-symbols-rounded">refresh</span>
-            </button>
-          </div>`;
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${installBtnHtml}${logoutBtnHtml}</div>`;
         renderReportsScreen(bodyEl);
+      } else if (state.currentTab === 4 && isAdmin()) {
+        titleEl.textContent = 'Quản Lý Nhân Viên';
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${installBtnHtml}${logoutBtnHtml}</div>`;
+        fabEl.style.display = 'flex';
+        document.getElementById('mainFabIcon').textContent = 'person_add';
+        document.getElementById('mainFabLabel').textContent = 'Tạo nhân viên';
+        renderStaffAccountsScreen(bodyEl);
       }
+    }
+
+    function renderLoginScreen(bodyEl) {
+      bodyEl.innerHTML = `
+        <div class="login-wrap">
+          <div class="login-card">
+            <div style="text-align:center;margin-bottom:18px">
+              <div class="drink-avatar" style="width:58px;height:58px;margin:0 auto 10px">
+                <span class="material-symbols-rounded" style="font-size:30px">local_cafe</span>
+              </div>
+              <h2 style="font-size:20px;font-weight:800">POS Bán Nước</h2>
+              <p style="font-size:12.5px;color:var(--text-muted);margin-top:4px">
+                Đăng nhập theo phân quyền Admin / Nhân viên
+              </p>
+            </div>
+            <form onsubmit="handleLoginSubmit(event)">
+              <div class="input-group">
+                <label>Tên đăng nhập</label>
+                <input class="input-field" id="loginUsername" placeholder="VD: admin hoặc nv01" autocomplete="username" />
+              </div>
+              <div class="input-group">
+                <label>Mật khẩu</label>
+                <input class="input-field" type="password" id="loginPassword" placeholder="Nhập mật khẩu" autocomplete="current-password" />
+              </div>
+              <div id="loginError" style="display:none;color:var(--danger);font-size:12.5px;font-weight:700;margin-bottom:10px"></div>
+              <button type="submit" class="btn-primary" style="width:100%;padding:12px">
+                <span class="material-symbols-rounded" style="font-size:18px">lock</span>
+                Đăng nhập
+              </button>
+            </form>
+            <div style="margin-top:14px;padding:10px 12px;border-radius:12px;background:var(--primary-light);font-size:11.5px;color:var(--primary-dark);line-height:1.45;text-align:center">
+              <strong>Admin mặc định:</strong> <code>admin</code> / <code>admin123</code><br/>
+              Nhân viên đăng nhập bằng tài khoản do Admin tạo.
+            </div>
+            ${IS_NATIVE_APK ? '' : `
+              <div style="text-align:center;margin-top:12px">
+                <button type="button" class="btn-text" onclick="openInstallDialog()">
+                  <span class="material-symbols-rounded" style="font-size:16px">install_mobile</span>
+                  Cài lên điện thoại / Tải APK
+                </button>
+              </div>
+            `}
+          </div>
+        </div>`;
     }
 
     function renderPosScreen(bodyEl, cartEl) {
       const activeDrinks = state.drinks.filter((d) => d.isActive);
+      const idSet = new Set(state.sessionOrderIds);
+      const sessionOrders = state.salesRecords.filter((r) => idSet.has(r.id) && (r.status || 'ACTIVE') === 'ACTIVE');
+
       const apkBannerHtml = IS_NATIVE_APK ? '' : `
-        <div style="margin:12px 14px 0;padding:10px 12px;border-radius:14px;background:linear-gradient(135deg,#00695c,#00897b);color:#fff;display:flex;align-items:center;gap:10px;box-shadow:var(--shadow-sm)">
-          <span class="material-symbols-rounded" style="font-size:26px">android</span>
+        <div style="margin:10px 14px 0;padding:9px 12px;border-radius:14px;background:linear-gradient(135deg,#00695c,#00897b);color:#fff;display:flex;align-items:center;gap:10px;box-shadow:var(--shadow-sm)">
+          <span class="material-symbols-rounded" style="font-size:24px">android</span>
           <div style="flex:1;min-width:0">
             <div style="font-weight:700;font-size:12.5px">Cài lên điện thoại Android</div>
             <div style="font-size:11px;opacity:0.9">Bấm để tải file cài đặt (.apk)</div>
           </div>
-          <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" style="background:#fff;color:#004d40;padding:7px 12px;border-radius:999px;font-size:12px;font-weight:800;text-decoration:none;white-space:nowrap">
+          <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" style="background:#fff;color:#004d40;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:800;text-decoration:none;white-space:nowrap">
             Tải APK
           </a>
+        </div>`;
+
+      const sessionBannerHtml = sessionOrders.length === 0 ? '' : `
+        <div class="session-banner">
+          <span class="material-symbols-rounded" style="color:var(--primary);font-size:20px">history</span>
+          <div style="flex:1;font-size:12.5px;font-weight:700;color:var(--primary-dark)">
+            Đơn vừa tạo trong phiên (${sessionOrders.length})
+          </div>
+          <button class="btn-tonal" id="openSessionOrdersBtn" onclick="openSessionOrdersSheet()">
+            <span class="material-symbols-rounded" style="font-size:16px">swap_horiz</span>
+            Sửa / Đổi món
+          </button>
         </div>`;
 
       if (activeDrinks.length === 0) {
         bodyEl.innerHTML = `
           ${apkBannerHtml}
-          <div style="padding:48px 24px;text-align:center;color:var(--text-muted)">
+          ${sessionBannerHtml}
+          <div style="padding:44px 24px;text-align:center;color:var(--text-muted)">
             <span class="material-symbols-rounded" style="font-size:44px;color:#b0c4c0;margin-bottom:8px">local_cafe</span>
             <div style="font-weight:700;font-size:15px;color:var(--text-main);margin-bottom:6px">Chưa có món nước nào</div>
-            <div style="font-size:13px;line-height:1.45;margin-bottom:14px">Hãy sang tab <strong>Thiết lập giá</strong> để tự thêm các món nước và bảng giá cho quán của bạn.</div>
-            <button class="btn-outlined" onclick="switchTab(1)">
-              <span class="material-symbols-rounded" style="font-size:18px">price_change</span>
-              Thiết lập món & giá
-            </button>
+            <div style="font-size:13px;line-height:1.45;margin-bottom:14px">
+              ${isAdmin()
+                ? 'Hãy sang tab <strong>Giá món</strong> để tự thêm các món nước và bảng giá.'
+                : 'Vui lòng liên hệ Quản trị viên (Admin) để thiết lập thực đơn và giá bán.'}
+            </div>
+            ${isAdmin() ? `
+              <button class="btn-outlined" onclick="switchTab(1)">
+                <span class="material-symbols-rounded" style="font-size:18px">price_change</span>
+                Thiết lập món & giá
+              </button>` : ''}
           </div>`;
       } else {
         bodyEl.innerHTML = `
           ${apkBannerHtml}
+          ${sessionBannerHtml}
           <div class="drinks-grid">
             ${activeDrinks.map((d) => `
               <button class="drink-card" onclick="openCustomizeSheet('${d.id}')">
@@ -1251,7 +1353,7 @@
                   <span class="material-symbols-rounded">local_cafe</span>
                 </div>
                 <div>
-                  <div class="drink-name">${d.name}</div>
+                  <div class="drink-name">${escapeHtml(d.name)}</div>
                   <div class="drink-price-m">Size M: ${formatVnd(d.basePrice)}</div>
                   <div class="drink-price-l">Size L: +${formatVnd(d.sizeLExtra)}</div>
                 </div>
@@ -1275,7 +1377,7 @@
               ${state.cart.map((item, idx) => `
                 <div class="cart-row">
                   <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                    ${item.quantity}x ${item.drinkName} (${item.size})
+                    ${item.quantity}x ${escapeHtml(item.drinkName)} (${item.size})
                   </span>
                   <strong>${formatVnd(item.totalAmount)}</strong>
                   <button class="icon-btn" style="width:24px;height:24px" onclick="removeCartItem(${idx})">
@@ -1301,7 +1403,7 @@
                   <span class="material-symbols-rounded">local_drink</span>
                 </div>
                 <div style="min-width:0">
-                  <div style="font-weight:700;font-size:14px;${d.isActive ? '' : 'text-decoration:line-through;color:#888'}">${d.name}</div>
+                  <div style="font-weight:700;font-size:14px;${d.isActive ? '' : 'text-decoration:line-through;color:#888'}">${escapeHtml(d.name)}</div>
                   <div style="font-size:12px;color:var(--text-muted)">Size M: ${formatVnd(d.basePrice)} • Size L: +${formatVnd(d.sizeLExtra)}</div>
                 </div>
               </div>
@@ -1322,7 +1424,7 @@
                   <span class="material-symbols-rounded">add_circle</span>
                 </div>
                 <div style="min-width:0">
-                  <div style="font-weight:700;font-size:14px">${t.name}</div>
+                  <div style="font-weight:700;font-size:14px">${escapeHtml(t.name)}</div>
                   <div style="font-size:12px;color:var(--text-muted)">Giá thêm: +${formatVnd(t.price)}</div>
                 </div>
               </div>
@@ -1358,39 +1460,75 @@
     }
 
     function renderHistoryScreen(bodyEl) {
-      const totalCups = state.salesRecords.reduce((s, r) => s + r.quantity, 0);
-      const totalRevenue = state.salesRecords.reduce((s, r) => s + r.totalAmount, 0);
+      const allRecords = state.salesRecords;
+      const activeRecords = allRecords.filter((r) => (r.status || 'ACTIVE') === 'ACTIVE');
+      const totalCups = activeRecords.reduce((s, r) => s + r.quantity, 0);
+      const totalRevenue = activeRecords.reduce((s, r) => s + r.totalAmount, 0);
+
+      const auditCount = state.auditLogs.length;
+      const reducedAmount = state.auditLogs.filter((l) => l.amountDiff < 0).reduce((s, l) => s + l.amountDiff, 0);
+
+      const displayed = allRecords.filter((r) => {
+        const st = r.status || 'ACTIVE';
+        if (state.historyFilter === 'ACTIVE') return st === 'ACTIVE';
+        if (state.historyFilter === 'AUDIT') return st !== 'ACTIVE' || Boolean(r.parentRecordId);
+        return true;
+      });
 
       bodyEl.innerHTML = `
         <div class="hero-banner">
           <div>
-            <div class="hero-label">Tổng số ly đã bán</div>
+            <div class="hero-label">Số ly hiệu lực</div>
             <div class="hero-value">${totalCups} ly</div>
           </div>
           <div class="hero-divider"></div>
           <div>
-            <div class="hero-label">Tổng doanh thu</div>
+            <div class="hero-label">Doanh thu thực</div>
             <div class="hero-value">${formatVnd(totalRevenue)}</div>
           </div>
         </div>
+        ${auditCount > 0 ? `
+          <div class="audit-banner">
+            <span class="material-symbols-rounded" style="font-size:20px">warning</span>
+            <span>Kiểm toán Plan 1: ${auditCount} lần sửa/huỷ • Giảm trừ: ${formatVnd(reducedAmount)}</span>
+          </div>` : ''}
+        <div style="display:flex;gap:6px;padding:0 14px;flex-wrap:wrap">
+          <button class="chip ${state.historyFilter === 'ALL' ? 'selected' : ''}" onclick="state.historyFilter='ALL';render()">Tất cả (${allRecords.length})</button>
+          <button class="chip ${state.historyFilter === 'ACTIVE' ? 'selected' : ''}" onclick="state.historyFilter='ACTIVE';render()">Hiệu lực (${activeRecords.length})</button>
+          <button class="chip ${state.historyFilter === 'AUDIT' ? 'selected' : ''}" onclick="state.historyFilter='AUDIT';render()">Sửa/Huỷ (${auditCount})</button>
+        </div>
         <div class="list-container">
-          ${state.salesRecords.length === 0 ? `
+          ${displayed.length === 0 ? `
             <div style="padding:40px 20px;text-align:center;color:var(--text-muted)">
-              <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có đơn hàng nào</div>
-              <div style="font-size:12.5px">Các món bạn chọn và lưu ở tab <strong>Chọn món</strong> sẽ hiển thị tại đây.</div>
-            </div>` : state.salesRecords.map((rec) => {
+              <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có bản ghi nào</div>
+              <div style="font-size:12.5px">Mọi đơn bán mới và vết chỉnh sửa (Plan 1) sẽ được lưu bất biến tại đây.</div>
+            </div>` : displayed.map((rec) => {
+            const st = rec.status || 'ACTIVE';
+            const isMuted = st !== 'ACTIVE';
+            const badgeClass = st === 'ACTIVE' ? 'badge-active' : (st === 'ADJUSTED' ? 'badge-adjusted' : 'badge-voided');
+            const badgeText = st === 'ACTIVE' ? (rec.parentRecordId ? 'Đơn sửa mới' : 'Hiệu lực') : (st === 'ADJUSTED' ? 'ĐÃ ĐIỀU CHỈNH' : 'ĐÃ HUỶ');
             const topText = rec.toppings.length ? `Topping: ${rec.toppings.join(', ')}` : 'Không topping';
+            const diffText = rec.amountDiff ? ` • Chênh lệch: ${rec.amountDiff > 0 ? '+' : ''}${formatVnd(rec.amountDiff)}` : '';
             return `
-              <div class="history-card">
+              <div class="history-card ${isMuted ? 'muted' : ''}">
                 <div class="history-top">
                   <span class="history-time">
                     <span class="material-symbols-rounded" style="font-size:15px">schedule</span>
                     ${formatDateTime(rec.createdAt)}
                   </span>
-                  <span class="history-amount">${formatVnd(rec.totalAmount)}</span>
+                  <span class="status-badge ${badgeClass}">${badgeText}</span>
                 </div>
-                <div class="history-title">${rec.quantity}x ${rec.drinkName}</div>
-                <div class="history-opts">Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${topText}</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
+                  <div class="${isMuted ? 'strike' : ''}" style="font-weight:700;font-size:14.5px">${rec.quantity}x ${escapeHtml(rec.drinkName)}</div>
+                  <div class="${isMuted ? 'strike' : ''}" style="font-weight:800;font-size:15px;color:var(--primary)">${formatVnd(rec.totalAmount)}</div>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);line-height:1.4">
+                  Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${escapeHtml(topText)} • Tạo bởi: @${escapeHtml(rec.createdBy || 'admin')}
+                </div>
+                ${rec.adjustmentReason ? `
+                  <div class="audit-reason-box">
+                    Lý do: ${escapeHtml(rec.adjustmentReason)} • Người sửa: @${escapeHtml(rec.adjustedBy || rec.createdBy)}${diffText}
+                  </div>` : ''}
               </div>`;
           }).join('')}
         </div>`;
@@ -1401,10 +1539,7 @@
       const validKeys = new Set(buckets.map((b) => b.key));
       const activeKey = validKeys.has(state.selectedPeriodKey) ? state.selectedPeriodKey : '__ALL__';
 
-      const filtered = activeKey === '__ALL__'
-        ? buckets
-        : buckets.filter((b) => b.key === activeKey);
-
+      const filtered = activeKey === '__ALL__' ? buckets : buckets.filter((b) => b.key === activeKey);
       const totalRevenue = filtered.reduce((s, b) => s + b.totalRevenue, 0);
       const totalCups = filtered.reduce((s, b) => s + b.totalCups, 0);
       const totalOrders = filtered.reduce((s, b) => s + b.orderCount, 0);
@@ -1415,9 +1550,11 @@
       const maxRev = Math.max(1, ...chartBuckets.map((b) => b.totalRevenue));
       const periodTitle = state.reportPeriod === 'weekly' ? 'Tuần' : (state.reportPeriod === 'monthly' ? 'Tháng' : 'Quý');
 
+      const auditCount = state.auditLogs.length;
+      const reducedAmount = state.auditLogs.filter((l) => l.amountDiff < 0).reduce((s, l) => s + l.amountDiff, 0);
+
       bodyEl.innerHTML = `
         <div class="reports-pad">
-          <!-- Segmented Button: Tuần / Tháng / Quý -->
           <div class="segmented-ctrl" role="tablist" aria-label="Kỳ báo cáo">
             <button class="seg-btn ${state.reportPeriod === 'weekly' ? 'active' : ''}" onclick="setReportPeriod('weekly')">
               <span class="material-symbols-rounded" style="font-size:16px">date_range</span>
@@ -1433,17 +1570,11 @@
             </button>
           </div>
 
-          <!-- Dropdown lọc kỳ chi tiết -->
           <select class="select-box" aria-label="Lọc kỳ chi tiết" onchange="setSelectedPeriodKey(this.value)">
-            <option value="__ALL__" ${activeKey === '__ALL__' ? 'selected' : ''}>
-              Tất cả các ${periodTitle} (${buckets.length})
-            </option>
-            ${buckets.map((b) => `
-              <option value="${b.key}" ${activeKey === b.key ? 'selected' : ''}>${b.label}</option>
-            `).join('')}
+            <option value="__ALL__" ${activeKey === '__ALL__' ? 'selected' : ''}>Tất cả các ${periodTitle} (${buckets.length})</option>
+            ${buckets.map((b) => `<option value="${b.key}" ${activeKey === b.key ? 'selected' : ''}>${b.label}</option>`).join('')}
           </select>
 
-          <!-- 3 Thẻ KPI -->
           <div class="kpi-grid">
             <div class="kpi-card">
               <span class="material-symbols-rounded" style="font-size:20px;color:var(--primary)">payments</span>
@@ -1462,65 +1593,99 @@
             </div>
           </div>
 
+          ${auditCount > 0 ? `
+            <div class="audit-banner" style="margin:0">
+              <span class="material-symbols-rounded" style="font-size:20px">warning</span>
+              <span>Kiểm toán đơn: ${auditCount} lần sửa/huỷ • Tiền giảm trừ: ${formatVnd(reducedAmount)}</span>
+            </div>` : ''}
+
           ${buckets.length === 0 ? `
             <div class="section-card" style="text-align:center;padding:34px 18px;color:var(--text-muted)">
               <span class="material-symbols-rounded" style="font-size:40px;color:#b0c4c0;margin-bottom:6px">bar_chart</span>
               <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có dữ liệu báo cáo</div>
-              <div style="font-size:12.5px;line-height:1.45">Doanh thu và số lượng ly theo từng <strong>Tuần / Tháng / Quý</strong> sẽ tự động tổng hợp ngay khi có đơn hàng được lưu.</div>
+              <div style="font-size:12.5px;line-height:1.45">Doanh thu thực tế (đơn hiệu lực) theo từng <strong>Tuần / Tháng / Quý</strong> sẽ hiển thị tại đây.</div>
             </div>
           ` : `
-          <!-- Biểu đồ cột so sánh doanh thu -->
-          <div class="section-card">
-            <div class="section-title">Biểu đồ doanh thu theo ${periodTitle}</div>
-            <div class="bar-chart">
-              ${chartBuckets.map((b) => {
-                const barPx = Math.max(10, Math.round((b.totalRevenue / maxRev) * 102));
-                const isHighlighted = activeKey === '__ALL__' || activeKey === b.key;
+            <div class="section-card">
+              <div class="section-title">Biểu đồ doanh thu theo ${periodTitle}</div>
+              <div class="bar-chart">
+                ${chartBuckets.map((b) => {
+                  const barPx = Math.max(10, Math.round((b.totalRevenue / maxRev) * 102));
+                  const isHighlighted = activeKey === '__ALL__' || activeKey === b.key;
+                  return `
+                    <div class="bar-col ${isHighlighted ? '' : 'dimmed'}" onclick="togglePeriodBar('${b.key}')">
+                      <div class="bar-val">${formatCompactVnd(b.totalRevenue)}</div>
+                      <div class="bar-fill" style="height:${barPx}px"></div>
+                      <div class="bar-label">${b.shortLabel}</div>
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>
+            <div class="section-card">
+              <div class="section-title">Top món bán chạy</div>
+              ${topDrinks.map((item, idx) => {
+                const ratio = totalRevenue > 0 ? (item.revenue / totalRevenue) * 100 : 0;
                 return `
-                  <div class="bar-col ${isHighlighted ? '' : 'dimmed'}" onclick="togglePeriodBar('${b.key}')">
-                    <div class="bar-val">${formatCompactVnd(b.totalRevenue)}</div>
-                    <div class="bar-fill" style="height:${barPx}px"></div>
-                    <div class="bar-label">${b.shortLabel}</div>
+                  <div class="top-drink-row">
+                    <div class="top-drink-head">
+                      <span class="rank-badge ${idx === 0 ? 'rank-1' : ''}">${idx + 1}</span>
+                      <span style="flex:1;font-weight:600">${escapeHtml(item.drinkName)}</span>
+                      <span style="font-weight:700;font-size:11.5px">${item.cups} ly • ${formatVnd(item.revenue)} (${ratio.toFixed(1)}%)</span>
+                    </div>
+                    <div class="progress-track">
+                      <div class="progress-fill" style="width:${ratio.toFixed(1)}%"></div>
+                    </div>
                   </div>`;
               }).join('')}
             </div>
-          </div>
-
-          <!-- Top món bán chạy -->
-          <div class="section-card">
-            <div class="section-title">Top món bán chạy</div>
-            ${topDrinks.map((item, idx) => {
-              const ratio = totalRevenue > 0 ? (item.revenue / totalRevenue) * 100 : 0;
-              return `
-                <div class="top-drink-row">
-                  <div class="top-drink-head">
-                    <span class="rank-badge ${idx === 0 ? 'rank-1' : ''}">${idx + 1}</span>
-                    <span style="flex:1;font-weight:600">${item.drinkName}</span>
-                    <span style="font-weight:700;font-size:11.5px">${item.cups} ly • ${formatVnd(item.revenue)} (${ratio.toFixed(1)}%)</span>
-                  </div>
-                  <div class="progress-track">
-                    <div class="progress-fill" style="width:${ratio.toFixed(1)}%"></div>
-                  </div>
-                </div>`;
-            }).join('')}
-          </div>
-
-          <!-- Bảng chi tiết từng Tuần / Tháng / Quý -->
-          <div class="section-card">
-            <div class="section-title">Chi tiết từng ${periodTitle}</div>
-            ${buckets.map((b) => {
-              const isSel = activeKey === b.key;
-              return `
-                <div class="period-row ${isSel ? 'selected' : ''}" onclick="togglePeriodBar('${b.key}')">
+            <div class="section-card">
+              <div class="section-title">Chi tiết từng ${periodTitle}</div>
+              ${buckets.map((b) => `
+                <div class="period-row ${activeKey === b.key ? 'selected' : ''}" onclick="togglePeriodBar('${b.key}')">
                   <div>
                     <div style="font-weight:700;font-size:13.5px">${b.label}</div>
                     <div style="font-size:12px;color:var(--text-muted)">${b.orderCount} đơn • ${b.totalCups} ly</div>
                   </div>
                   <div style="font-weight:800;font-size:14px;color:var(--primary)">${formatVnd(b.totalRevenue)}</div>
-                </div>`;
-            }).join('')}
-          </div>
+                </div>`).join('')}
+            </div>
           `}
+        </div>`;
+    }
+
+    function renderStaffAccountsScreen(bodyEl) {
+      bodyEl.innerHTML = `
+        <div style="margin:14px 14px 4px;padding:10px 12px;border-radius:12px;background:var(--primary-light);border:1px solid var(--primary-container);font-size:12px;line-height:1.45;color:var(--primary-dark)">
+          <strong>Phân quyền:</strong> Tài khoản <strong>Nhân viên</strong> chỉ dùng màn hình Chọn món &amp; Sửa/Huỷ đơn vừa tạo trong phiên (kèm lý do), <strong>không có quyền xem Lịch sử DB, Báo cáo hay Thiết lập giá</strong>.
+        </div>
+        <div class="list-container" style="padding-bottom:80px">
+          ${state.users.map((u) => {
+            const isAdm = u.role === 'admin';
+            return `
+              <div class="list-card">
+                <div class="list-card-left">
+                  <div class="drink-avatar" style="margin:0;flex-shrink:0;${isAdm ? '' : 'background:var(--orange-bg);color:var(--orange)'}">
+                    <span class="material-symbols-rounded">${isAdm ? 'admin_panel_settings' : 'person'}</span>
+                  </div>
+                  <div style="min-width:0">
+                    <div style="font-weight:700;font-size:14px;${u.isActive ? '' : 'text-decoration:line-through;color:#888'}">${escapeHtml(u.displayName)}</div>
+                    <div style="font-size:12px;color:var(--text-muted)">
+                      ${isAdm ? 'Admin (Toàn quyền)' : 'Nhân viên (Ẩn DB)'} • @${escapeHtml(u.username)}
+                    </div>
+                  </div>
+                </div>
+                ${isAdm
+                  ? `<span class="status-badge badge-active">Admin</span>`
+                  : `<div style="display:flex;align-items:center;gap:4px">
+                      <button class="chip ${u.isActive ? 'selected' : ''}" style="padding:4px 8px;font-size:11px" onclick="toggleStaffActive('${u.id}')">
+                        ${u.isActive ? 'Đang mở' : 'Đã khoá'}
+                      </button>
+                      <button class="icon-btn" onclick="deleteStaffUser('${u.id}')" title="Xoá tài khoản">
+                        <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
+                      </button>
+                    </div>`}
+              </div>`;
+          }).join('')}
         </div>`;
     }
 
@@ -1529,31 +1694,22 @@
       state.selectedPeriodKey = '__ALL__';
       render();
     }
-
     function setSelectedPeriodKey(key) {
       state.selectedPeriodKey = key;
       render();
     }
-
     function togglePeriodBar(key) {
       state.selectedPeriodKey = state.selectedPeriodKey === key ? '__ALL__' : key;
       render();
     }
 
     // ==========================================
-    // CUSTOMIZE DRINK SHEET
+    // CUSTOMIZE DRINK SHEET & PLAN 1 EDIT/VOID FLOW
     // ==========================================
     function openCustomizeSheet(drinkId) {
       const drink = state.drinks.find((d) => d.id === drinkId);
       if (!drink) return;
-      state.sheetState = {
-        drink,
-        size: 'M',
-        sugar: '100%',
-        ice: 'Bình thường',
-        toppingIds: new Set(),
-        quantity: 1,
-      };
+      state.sheetState = { drink, size: 'M', sugar: '100%', ice: 'Bình thường', toppingIds: new Set(), quantity: 1 };
       renderCustomizeSheet();
       document.getElementById('customizeOverlay').classList.add('open');
     }
@@ -1561,6 +1717,7 @@
     function closeCustomizeSheet() {
       document.getElementById('customizeOverlay').classList.remove('open');
       state.sheetState = null;
+      state.modifyState = null;
     }
 
     function computeSheetTotal() {
@@ -1568,10 +1725,7 @@
       const sizeExtra = st.size === 'L' ? st.drink.sizeLExtra : 0;
       const chosenToppings = state.toppings.filter((t) => st.toppingIds.has(t.id));
       const topSum = chosenToppings.reduce((s, t) => s + t.price, 0);
-      return {
-        chosenToppings,
-        total: (st.drink.basePrice + sizeExtra + topSum) * st.quantity,
-      };
+      return { chosenToppings, total: (st.drink.basePrice + sizeExtra + topSum) * st.quantity };
     }
 
     function renderCustomizeSheet() {
@@ -1582,46 +1736,28 @@
 
       document.getElementById('customizeSheet').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <h2 style="font-size:18px;font-weight:800">${st.drink.name}</h2>
-          <button class="icon-btn" onclick="closeCustomizeSheet()">
-            <span class="material-symbols-rounded">close</span>
-          </button>
+          <h2 style="font-size:18px;font-weight:800">${escapeHtml(st.drink.name)}</h2>
+          <button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button>
         </div>
         <hr style="border:none;border-top:1px solid var(--border);margin-bottom:12px" />
-
         <strong style="font-size:13px">1. Chọn Size</strong>
         <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr">
-          <button class="chip ${st.size === 'M' ? 'selected' : ''}" onclick="state.sheetState.size='M';renderCustomizeSheet()">
-            Size M (${formatVnd(st.drink.basePrice)})
-          </button>
-          <button class="chip ${st.size === 'L' ? 'selected' : ''}" onclick="state.sheetState.size='L';renderCustomizeSheet()">
-            Size L (+${formatVnd(st.drink.sizeLExtra)})
-          </button>
+          <button class="chip ${st.size === 'M' ? 'selected' : ''}" onclick="state.sheetState.size='M';renderCustomizeSheet()">Size M (${formatVnd(st.drink.basePrice)})</button>
+          <button class="chip ${st.size === 'L' ? 'selected' : ''}" onclick="state.sheetState.size='L';renderCustomizeSheet()">Size L (+${formatVnd(st.drink.sizeLExtra)})</button>
         </div>
-
         <strong style="font-size:13px">2. Mức đường</strong>
         <div class="chip-wrap">
-          ${['100%', '70%', '50%', '30%', '0%'].map((s) => `
-            <button class="chip ${st.sugar === s ? 'selected' : ''}" onclick="state.sheetState.sugar='${s}';renderCustomizeSheet()">${s}</button>
-          `).join('')}
+          ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${st.sugar === s ? 'selected' : ''}" onclick="state.sheetState.sugar='${s}';renderCustomizeSheet()">${s}</button>`).join('')}
         </div>
-
         <strong style="font-size:13px">3. Mức đá</strong>
         <div class="chip-wrap">
-          ${['Bình thường', 'Ít đá', 'Không đá'].map((ice) => `
-            <button class="chip ${st.ice === ice ? 'selected' : ''}" onclick="state.sheetState.ice='${ice}';renderCustomizeSheet()">${ice}</button>
-          `).join('')}
+          ${['Bình thường', 'Ít đá', 'Không đá'].map((ice) => `<button class="chip ${st.ice === ice ? 'selected' : ''}" onclick="state.sheetState.ice='${ice}';renderCustomizeSheet()">${ice}</button>`).join('')}
         </div>
-
-        <strong style="font-size:13px">4. Topping thêm</strong>
-        <div class="chip-wrap">
-          ${activeToppings.map((t) => `
-            <button class="chip ${st.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleSheetTopping('${t.id}')">
-              ${t.name} (+${formatVnd(t.price)})
-            </button>
-          `).join('')}
-        </div>
-
+        ${activeToppings.length ? `
+          <strong style="font-size:13px">4. Topping thêm</strong>
+          <div class="chip-wrap">
+            ${activeToppings.map((t) => `<button class="chip ${st.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleSheetTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')}
+          </div>` : ''}
         <div class="qty-row">
           <strong style="font-size:14px">Số lượng ly</strong>
           <div class="qty-ctrl">
@@ -1630,30 +1766,19 @@
             <button class="qty-btn" onclick="changeSheetQty(1)">+</button>
           </div>
         </div>
-
         <div class="total-banner">
           <span style="font-weight:600;font-size:14px">Thành tiền:</span>
           <strong style="font-size:19px;color:var(--primary)">${formatVnd(total)}</strong>
         </div>
-
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <button class="btn-outlined" onclick="addSheetToCart()">
-            <span class="material-symbols-rounded" style="font-size:18px">add_shopping_cart</span>
-            Thêm vào giỏ
-          </button>
-          <button class="btn-primary" onclick="saveSheetImmediately()">
-            <span class="material-symbols-rounded" style="font-size:18px">save</span>
-            Lưu đơn ngay
-          </button>
+          <button class="btn-outlined" onclick="addSheetToCart()"><span class="material-symbols-rounded" style="font-size:18px">add_shopping_cart</span>Thêm vào giỏ</button>
+          <button class="btn-primary" onclick="saveSheetImmediately()"><span class="material-symbols-rounded" style="font-size:18px">save</span>Lưu đơn ngay</button>
         </div>`;
     }
 
     function toggleSheetTopping(id) {
-      if (state.sheetState.toppingIds.has(id)) {
-        state.sheetState.toppingIds.delete(id);
-      } else {
-        state.sheetState.toppingIds.add(id);
-      }
+      if (state.sheetState.toppingIds.has(id)) state.sheetState.toppingIds.delete(id);
+      else state.sheetState.toppingIds.add(id);
       renderCustomizeSheet();
     }
 
@@ -1675,6 +1800,14 @@
         toppings: chosenToppings.map((t) => t.name),
         quantity: st.quantity,
         totalAmount: total,
+        status: 'ACTIVE',
+        createdBy: state.currentUser ? state.currentUser.username : 'admin',
+        parentRecordId: null,
+        replacedById: null,
+        adjustmentReason: null,
+        amountDiff: 0,
+        adjustedAt: null,
+        adjustedBy: null,
       };
     }
 
@@ -1689,39 +1822,389 @@
     function saveSheetImmediately() {
       const rec = buildRecordFromSheet();
       state.salesRecords.unshift(rec);
+      state.sessionOrderIds.unshift(rec.id);
       saveStorage();
       closeCustomizeSheet();
       render();
       showSnackbar(`Đã lưu 1 món (${formatVnd(rec.totalAmount)}) vào Database!`);
     }
 
-    function clearCart() {
-      state.cart = [];
-      render();
-    }
-
-    function removeCartItem(idx) {
-      state.cart.splice(idx, 1);
-      render();
-    }
-
+    function clearCart() { state.cart = []; render(); }
+    function removeCartItem(idx) { state.cart.splice(idx, 1); render(); }
     function saveCartToDatabase() {
       if (!state.cart.length) return;
       const total = state.cart.reduce((s, r) => s + r.totalAmount, 0);
       const count = state.cart.length;
-      state.salesRecords.unshift(...state.cart.slice().reverse());
+      const items = state.cart.slice().reverse();
+      state.salesRecords.unshift(...items);
+      state.sessionOrderIds.unshift(...items.map((r) => r.id));
       state.cart = [];
       saveStorage();
       render();
       showSnackbar(`Đã lưu ${count} món (${formatVnd(total)}) vào Database!`);
     }
 
+    // Session Orders Bottom Sheet (For Staff & Admin to fix/modify without exposing DB)
+    function openSessionOrdersSheet() {
+      const idSet = new Set(state.sessionOrderIds);
+      const orders = state.salesRecords.filter((r) => idSet.has(r.id) && (r.status || 'ACTIVE') === 'ACTIVE');
+
+      document.getElementById('customizeSheet').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+          <h2 style="font-size:16px;font-weight:800">Đơn vừa tạo trong phiên</h2>
+          <button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button>
+        </div>
+        <p style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px">
+          Plan 1: Mọi thao tác sửa hoặc huỷ đều giữ nguyên vết đơn gốc và ghi lý do cho Admin kiểm tra.
+        </p>
+        ${orders.length === 0 ? `<div style="padding:24px;text-align:center;color:var(--text-muted)">Chưa có đơn nào trong phiên này.</div>` : orders.map((o) => `
+          <div class="history-card" style="margin-bottom:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <strong style="font-size:14.5px">${o.quantity}x ${escapeHtml(o.drinkName)}</strong>
+              <strong style="color:var(--primary)">${formatVnd(o.totalAmount)}</strong>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
+              Size ${o.size} • Đường ${o.sugarLevel} • ${o.iceLevel} • ${o.toppings.length ? 'Topping: ' + escapeHtml(o.toppings.join(', ')) : 'Không topping'}
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button class="btn-text" style="color:var(--danger);font-size:12.5px" onclick="openVoidOrderDialog('${o.id}')">
+                <span class="material-symbols-rounded" style="font-size:16px">cancel</span> Huỷ đơn
+              </button>
+              <button class="btn-tonal" onclick="openModifyOrderSheet('${o.id}')">
+                <span class="material-symbols-rounded" style="font-size:16px">swap_horiz</span> Sửa / Đổi món
+              </button>
+            </div>
+          </div>`).join('')}`;
+      document.getElementById('customizeOverlay').classList.add('open');
+    }
+
+    function openModifyOrderSheet(recordId) {
+      const original = state.salesRecords.find((r) => r.id === recordId);
+      const activeDrinks = state.drinks.filter((d) => d.isActive);
+      if (!original || !activeDrinks.length) return;
+
+      const matchedDrink = activeDrinks.find((d) => d.name === original.drinkName) || activeDrinks[0];
+      const activeToppings = state.toppings.filter((t) => t.isActive);
+      const matchedTopIds = new Set(activeToppings.filter((t) => original.toppings.includes(t.name)).map((t) => t.id));
+
+      state.modifyState = {
+        original,
+        drinkId: matchedDrink.id,
+        size: original.size,
+        sugar: original.sugarLevel,
+        ice: original.iceLevel,
+        toppingIds: matchedTopIds,
+        quantity: original.quantity,
+        reason: ADJUSTMENT_REASONS[0],
+        customReason: '',
+      };
+      renderModifyOrderSheet();
+      document.getElementById('customizeOverlay').classList.add('open');
+    }
+
+    function renderModifyOrderSheet() {
+      const ms = state.modifyState;
+      if (!ms) return;
+      const activeDrinks = state.drinks.filter((d) => d.isActive);
+      const drink = activeDrinks.find((d) => d.id === ms.drinkId) || activeDrinks[0];
+      const activeToppings = state.toppings.filter((t) => t.isActive);
+      const chosenToppings = activeToppings.filter((t) => ms.toppingIds.has(t.id));
+      const sizeExtra = ms.size === 'L' ? drink.sizeLExtra : 0;
+      const topSum = chosenToppings.reduce((s, t) => s + t.price, 0);
+      const newTotal = (drink.basePrice + sizeExtra + topSum) * ms.quantity;
+      const diff = newTotal - ms.original.totalAmount;
+
+      document.getElementById('customizeSheet').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+          <h2 style="font-size:16px;font-weight:800">Sửa / Đổi Món (Plan 1)</h2>
+          <button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px">
+          Đơn gốc: <strong>${ms.original.quantity}x ${escapeHtml(ms.original.drinkName)} (${ms.original.size})</strong> • ${formatVnd(ms.original.totalAmount)}
+        </div>
+
+        <div class="input-group">
+          <label>Chọn món mới</label>
+          <select class="select-box" id="modDrinkSelect" onchange="state.modifyState.drinkId=this.value;renderModifyOrderSheet()">
+            ${activeDrinks.map((d) => `<option value="${d.id}" ${d.id === drink.id ? 'selected' : ''}>${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')}
+          </select>
+        </div>
+
+        <strong style="font-size:12.5px">Size &amp; Tuỳ chọn</strong>
+        <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr">
+          <button class="chip ${ms.size === 'M' ? 'selected' : ''}" onclick="state.modifyState.size='M';renderModifyOrderSheet()">Size M (${formatVnd(drink.basePrice)})</button>
+          <button class="chip ${ms.size === 'L' ? 'selected' : ''}" onclick="state.modifyState.size='L';renderModifyOrderSheet()">Size L (+${formatVnd(drink.sizeLExtra)})</button>
+        </div>
+        <div class="chip-wrap">
+          ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${ms.sugar === s ? 'selected' : ''}" onclick="state.modifyState.sugar='${s}';renderModifyOrderSheet()">Đường ${s}</button>`).join('')}
+        </div>
+        <div class="chip-wrap">
+          ${['Bình thường', 'Ít đá', 'Không đá'].map((i) => `<button class="chip ${ms.ice === i ? 'selected' : ''}" onclick="state.modifyState.ice='${i}';renderModifyOrderSheet()">${i}</button>`).join('')}
+        </div>
+        ${activeToppings.length ? `
+          <div class="chip-wrap">
+            ${activeToppings.map((t) => `<button class="chip ${ms.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleModTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')}
+          </div>` : ''}
+
+        <div class="qty-row">
+          <strong style="font-size:13.5px">Số lượng ly</strong>
+          <div class="qty-ctrl">
+            <button class="qty-btn" onclick="changeModQty(-1)">-</button>
+            <strong style="font-size:16px">${ms.quantity}</strong>
+            <button class="qty-btn" onclick="changeModQty(1)">+</button>
+          </div>
+        </div>
+
+        <div class="input-group">
+          <label>Lý do sửa đơn (Bắt buộc)</label>
+          <select class="select-box" id="modReasonSelect" onchange="state.modifyState.reason=this.value;renderModifyOrderSheet()">
+            ${ADJUSTMENT_REASONS.map((r) => `<option value="${r}" ${ms.reason === r ? 'selected' : ''}>${r}</option>`).join('')}
+            <option value="__OTHER__" ${ms.reason === '__OTHER__' ? 'selected' : ''}>Lý do khác...</option>
+          </select>
+        </div>
+        ${ms.reason === '__OTHER__' ? `
+          <div class="input-group">
+            <input class="input-field" id="modCustomReason" value="${escapeHtml(ms.customReason)}" oninput="state.modifyState.customReason=this.value" placeholder="Nhập lý do chi tiết..." />
+          </div>` : ''}
+
+        <div class="total-banner">
+          <span style="font-weight:600;font-size:13px">Tiền mới (${diff >= 0 ? '+' : ''}${formatVnd(diff)}):</span>
+          <strong style="font-size:18px;color:var(--primary)">${formatVnd(newTotal)}</strong>
+        </div>
+
+        <button class="btn-primary" style="width:100%" onclick="confirmModifyOrder()">
+          <span class="material-symbols-rounded" style="font-size:18px">save</span>
+          Xác nhận Sửa &amp; Ghi Log Plan 1
+        </button>`;
+    }
+
+    function toggleModTopping(id) {
+      if (state.modifyState.toppingIds.has(id)) state.modifyState.toppingIds.delete(id);
+      else state.modifyState.toppingIds.add(id);
+      renderModifyOrderSheet();
+    }
+
+    function changeModQty(delta) {
+      state.modifyState.quantity = Math.max(1, state.modifyState.quantity + delta);
+      renderModifyOrderSheet();
+    }
+
+    function confirmModifyOrder() {
+      const ms = state.modifyState;
+      if (!ms) return;
+      const reason = (ms.reason === '__OTHER__' ? ms.customReason : ms.reason).trim();
+      if (!reason) {
+        showSnackbar('Vui lòng nhập lý do sửa đơn');
+        return;
+      }
+
+      const activeDrinks = state.drinks.filter((d) => d.isActive);
+      const drink = activeDrinks.find((d) => d.id === ms.drinkId) || activeDrinks[0];
+      const activeToppings = state.toppings.filter((t) => t.isActive);
+      const chosenToppings = activeToppings.filter((t) => ms.toppingIds.has(t.id));
+      const sizeExtra = ms.size === 'L' ? drink.sizeLExtra : 0;
+      const topSum = chosenToppings.reduce((s, t) => s + t.price, 0);
+      const newTotal = (drink.basePrice + sizeExtra + topSum) * ms.quantity;
+
+      const nowIso = new Date().toISOString();
+      const actor = state.currentUser ? state.currentUser.username : 'admin';
+      const orig = ms.original;
+      const diff = newTotal - orig.totalAmount;
+
+      const newRec = {
+        id: 'sale-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
+        createdAt: nowIso,
+        drinkName: drink.name,
+        size: ms.size,
+        sugarLevel: ms.sugar,
+        iceLevel: ms.ice,
+        toppings: chosenToppings.map((t) => t.name),
+        quantity: ms.quantity,
+        totalAmount: newTotal,
+        status: 'ACTIVE',
+        createdBy: actor,
+        parentRecordId: orig.id,
+        replacedById: null,
+        adjustmentReason: reason,
+        amountDiff: diff,
+        adjustedAt: nowIso,
+        adjustedBy: actor,
+      };
+
+      orig.status = 'ADJUSTED';
+      orig.replacedById = newRec.id;
+      orig.adjustmentReason = reason;
+      orig.adjustedAt = nowIso;
+      orig.adjustedBy = actor;
+
+      const oldSummary = `${orig.quantity}x ${orig.drinkName} (Size ${orig.size})`;
+      const newSummary = `${newRec.quantity}x ${newRec.drinkName} (Size ${newRec.size})`;
+      state.auditLogs.unshift({
+        id: 'audit-' + Date.now(),
+        createdAt: nowIso,
+        actionType: 'EDIT',
+        originalRecordId: orig.id,
+        newRecordId: newRec.id,
+        oldSummary,
+        newSummary,
+        oldAmount: orig.totalAmount,
+        newAmount: newRec.totalAmount,
+        amountDiff: diff,
+        reason,
+        performedBy: actor,
+      });
+
+      state.salesRecords.unshift(newRec);
+      const sIdx = state.sessionOrderIds.indexOf(orig.id);
+      if (sIdx >= 0) state.sessionOrderIds[sIdx] = newRec.id;
+      else state.sessionOrderIds.unshift(newRec.id);
+
+      saveStorage();
+      closeCustomizeSheet();
+      render();
+      showSnackbar(`Đã sửa đơn & lưu vết kiểm toán (${reason})`);
+    }
+
+    function openVoidOrderDialog(recordId) {
+      const orig = state.salesRecords.find((r) => r.id === recordId);
+      if (!orig) return;
+      closeCustomizeSheet();
+      document.getElementById('editDialogContent').innerHTML = `
+        <h3 style="margin-bottom:8px;font-size:16px;color:var(--danger)">Huỷ Đơn Nhập Sai (Plan 1)</h3>
+        <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
+          Đơn: <strong>${orig.quantity}x ${escapeHtml(orig.drinkName)} (${orig.size})</strong> • ${formatVnd(orig.totalAmount)}
+        </p>
+        <div class="input-group">
+          <label>Lý do huỷ đơn (Bắt buộc)</label>
+          <select class="select-box" id="voidReasonSel">
+            ${ADJUSTMENT_REASONS.map((r) => `<option value="${r}">${r}</option>`).join('')}
+          </select>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+          <button class="btn-text" onclick="closeEditDialog()">Đóng</button>
+          <button class="btn-primary" style="background:var(--danger)" onclick="confirmVoidOrder('${orig.id}')">Xác nhận Huỷ</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function confirmVoidOrder(recordId) {
+      const orig = state.salesRecords.find((r) => r.id === recordId);
+      if (!orig) return;
+      const reason = document.getElementById('voidReasonSel').value;
+      const nowIso = new Date().toISOString();
+      const actor = state.currentUser ? state.currentUser.username : 'admin';
+      const diff = -orig.totalAmount;
+
+      orig.status = 'VOIDED';
+      orig.adjustmentReason = reason;
+      orig.amountDiff = diff;
+      orig.adjustedAt = nowIso;
+      orig.adjustedBy = actor;
+
+      state.auditLogs.unshift({
+        id: 'audit-' + Date.now(),
+        createdAt: nowIso,
+        actionType: 'VOID',
+        originalRecordId: orig.id,
+        newRecordId: null,
+        oldSummary: `${orig.quantity}x ${orig.drinkName} (Size ${orig.size})`,
+        newSummary: 'ĐÃ HUỶ ĐƠN',
+        oldAmount: orig.totalAmount,
+        newAmount: 0,
+        amountDiff: diff,
+        reason,
+        performedBy: actor,
+      });
+
+      state.sessionOrderIds = state.sessionOrderIds.filter((id) => id !== orig.id);
+      saveStorage();
+      closeEditDialog();
+      render();
+      showSnackbar(`Đã huỷ đơn & ghi nhật ký kiểm toán (${reason})`);
+    }
+
     // ==========================================
-    // MENU & PRICE DIALOGS
+    // ADMIN DIALOGS (MENU & STAFF ACCOUNTS)
     // ==========================================
-    function openAddEditFromFab() {
-      if (state.menuSubTab === 0) openDrinkDialog();
-      else openToppingDialog();
+    function handleFabClick() {
+      if (!isAdmin()) return;
+      if (state.currentTab === 1) {
+        if (state.menuSubTab === 0) openDrinkDialog();
+        else openToppingDialog();
+      } else if (state.currentTab === 4) {
+        openCreateStaffDialog();
+      }
+    }
+
+    function openCreateStaffDialog() {
+      document.getElementById('editDialogContent').innerHTML = `
+        <h3 style="margin-bottom:14px;font-size:17px">Tạo Tài Khoản Nhân Viên</h3>
+        <div class="input-group">
+          <label>Tên nhân viên</label>
+          <input class="input-field" id="dlgStaffDisplay" placeholder="VD: Nhân viên A" />
+        </div>
+        <div class="input-group">
+          <label>Tên đăng nhập</label>
+          <input class="input-field" id="dlgStaffUser" placeholder="VD: nv01" />
+        </div>
+        <div class="input-group">
+          <label>Mật khẩu</label>
+          <input class="input-field" id="dlgStaffPass" placeholder="VD: 123456" />
+        </div>
+        <div id="dlgStaffErr" style="display:none;color:var(--danger);font-size:12px;font-weight:700;margin-bottom:8px"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="btn-text" onclick="closeEditDialog()">Huỷ</button>
+          <button class="btn-primary" onclick="saveCreateStaffDialog()">Tạo tài khoản</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function saveCreateStaffDialog() {
+      const displayName = document.getElementById('dlgStaffDisplay').value.trim();
+      const username = document.getElementById('dlgStaffUser').value.trim().toLowerCase();
+      const password = document.getElementById('dlgStaffPass').value.trim();
+      const errEl = document.getElementById('dlgStaffErr');
+
+      if (!displayName || !username || !password) {
+        errEl.textContent = 'Vui lòng nhập đầy đủ Tên, Tên đăng nhập và Mật khẩu';
+        errEl.style.display = 'block';
+        return;
+      }
+      if (state.users.some((u) => u.username.toLowerCase() === username)) {
+        errEl.textContent = `Tên đăng nhập "${username}" đã tồn tại`;
+        errEl.style.display = 'block';
+        return;
+      }
+
+      state.users.push({
+        id: 'u-' + Date.now(),
+        username,
+        password,
+        displayName,
+        role: 'staff',
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      });
+      saveStorage();
+      closeEditDialog();
+      render();
+      showSnackbar(`Đã tạo tài khoản nhân viên @${username}`);
+    }
+
+    function toggleStaffActive(userId) {
+      if (!isAdmin()) return;
+      const u = state.users.find((x) => x.id === userId);
+      if (!u || u.role === 'admin') return;
+      u.isActive = !u.isActive;
+      saveStorage();
+      render();
+    }
+
+    function deleteStaffUser(userId) {
+      if (!isAdmin()) return;
+      state.users = state.users.filter((x) => x.id !== userId || x.role === 'admin');
+      saveStorage();
+      render();
     }
 
     function openDrinkDialog(id) {
@@ -1730,7 +2213,7 @@
         <h3 style="margin-bottom:14px;font-size:17px">${existing ? 'Thiết Lập Giá Món' : 'Thêm Món Nước Mới'}</h3>
         <div class="input-group">
           <label>Tên món nước</label>
-          <input class="input-field" id="dlgDrinkName" value="${existing ? existing.name : ''}" placeholder="VD: Trà sữa Ô Long" />
+          <input class="input-field" id="dlgDrinkName" value="${existing ? escapeHtml(existing.name) : ''}" placeholder="VD: Trà đào cam sả" />
         </div>
         <div class="input-group">
           <label>Giá tiền Size M (VNĐ)</label>
@@ -1782,7 +2265,7 @@
         <h3 style="margin-bottom:14px;font-size:17px">${existing ? 'Thiết Lập Giá Topping' : 'Thêm Topping Mới'}</h3>
         <div class="input-group">
           <label>Tên Topping</label>
-          <input class="input-field" id="dlgTopName" value="${existing ? existing.name : ''}" placeholder="VD: Trân châu hoàng kim" />
+          <input class="input-field" id="dlgTopName" value="${existing ? escapeHtml(existing.name) : ''}" placeholder="VD: Trân châu trắng" />
         </div>
         <div class="input-group">
           <label>Giá tiền cộng thêm (VNĐ)</label>
@@ -1827,7 +2310,6 @@
     // ==========================================
     const IS_NATIVE_APK = window.location.protocol === 'file:';
     const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
-    const LAN_MOBILE_URL = 'http://192.168.100.206:8090';
     let deferredInstallPrompt = null;
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -1854,10 +2336,7 @@
       for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
     })();
 
-    function qrGfMul(a, b) {
-      return a === 0 || b === 0 ? 0 : QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
-    }
-
+    function qrGfMul(a, b) { return a === 0 || b === 0 ? 0 : QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]]; }
     function qrRsEc(data, ecCount) {
       let gen = [1];
       for (let i = 0; i < ecCount; i++) {
@@ -1874,14 +2353,11 @@
       for (let i = 0; i < data.length; i++) {
         const coef = res[i];
         if (coef !== 0) {
-          for (let j = 1; j < gen.length; j++) {
-            res[i + j] ^= qrGfMul(gen[j], coef);
-          }
+          for (let j = 1; j < gen.length; j++) res[i + j] ^= qrGfMul(gen[j], coef);
         }
       }
       return Array.from(res.slice(data.length));
     }
-
     function qrMaskFn(mask, r, c) {
       switch (mask) {
         case 0: return (r + c) % 2 === 0;
@@ -1894,37 +2370,25 @@
         case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
       }
     }
-
     function qrFormatBits(ecBits, mask) {
       const d = (ecBits << 3) | mask;
       let r = d << 10;
-      for (let i = 14; i >= 10; i--) {
-        if ((r >> i) & 1) r ^= 0x537 << (i - 10);
-      }
+      for (let i = 14; i >= 10; i--) if ((r >> i) & 1) r ^= 0x537 << (i - 10);
       return ((d << 10) | r) ^ 0x5412;
     }
-
     function qrPenalty(mat) {
       const n = mat.length;
       let pen = 0;
       for (let r = 0; r < n; r++) {
         let run = 1;
         for (let c = 1; c < n; c++) {
-          if (mat[r][c] === mat[r][c - 1]) {
-            run++;
-            if (run === 5) pen += 3;
-            else if (run > 5) pen += 1;
-          } else run = 1;
+          if (mat[r][c] === mat[r][c - 1]) { run++; if (run === 5) pen += 3; else if (run > 5) pen += 1; } else run = 1;
         }
       }
       for (let c = 0; c < n; c++) {
         let run = 1;
         for (let r = 1; r < n; r++) {
-          if (mat[r][c] === mat[r - 1][c]) {
-            run++;
-            if (run === 5) pen += 3;
-            else if (run > 5) pen += 1;
-          } else run = 1;
+          if (mat[r][c] === mat[r - 1][c]) { run++; if (run === 5) pen += 3; else if (run > 5) pen += 1; } else run = 1;
         }
       }
       for (let r = 0; r < n - 1; r++) {
@@ -1935,8 +2399,7 @@
       }
       return pen;
     }
-
-    function buildQrSvg(text, pxSize = 156) {
+    function buildQrSvg(text, pxSize = 124) {
       const bytes = new TextEncoder().encode(text);
       const specs = [
         { size: 21, dataCw: 19, ecCw: 7, align: false },
@@ -1946,11 +2409,8 @@
       ];
       const spec = specs.find((s) => bytes.length <= s.dataCw - 2) || specs[specs.length - 1];
       const n = spec.size;
-
       const bits = [];
-      const pushBits = (val, len) => {
-        for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
-      };
+      const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
       pushBits(0b0100, 4);
       pushBits(bytes.length, 8);
       for (const b of bytes) pushBits(b, 8);
@@ -1959,10 +2419,7 @@
       while (bits.length % 8 !== 0) bits.push(0);
       const padBytes = [0xec, 0x11];
       let padIdx = 0;
-      while (bits.length < maxDataBits) {
-        pushBits(padBytes[padIdx % 2], 8);
-        padIdx++;
-      }
+      while (bits.length < maxDataBits) { pushBits(padBytes[padIdx % 2], 8); padIdx++; }
       const dataBytes = [];
       for (let i = 0; i < bits.length; i += 8) {
         let v = 0;
@@ -1971,170 +2428,101 @@
       }
       const ecBytes = qrRsEc(dataBytes, spec.ecCw);
       const allBits = [];
-      for (const b of [...dataBytes, ...ecBytes]) {
-        for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
-      }
+      for (const b of [...dataBytes, ...ecBytes]) for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
       for (let i = 0; i < 7; i++) allBits.push(0);
-
       const base = Array.from({ length: n }, () => new Array(n).fill(null));
       const reserved = Array.from({ length: n }, () => new Array(n).fill(false));
-      const setFixed = (r, c, v) => {
-        base[r][c] = v ? 1 : 0;
-        reserved[r][c] = true;
-      };
+      const setFixed = (r, c, v) => { base[r][c] = v ? 1 : 0; reserved[r][c] = true; };
       const drawFinder = (r0, c0) => {
-        for (let dr = -1; dr <= 7; dr++) {
-          for (let dc = -1; dc <= 7; dc++) {
-            const r = r0 + dr, c = c0 + dc;
-            if (r < 0 || r >= n || c < 0 || c >= n) continue;
-            const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
-            const dark = inOuter && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
-            setFixed(r, c, dark);
-          }
+        for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+          const r = r0 + dr, c = c0 + dc;
+          if (r < 0 || r >= n || c < 0 || c >= n) continue;
+          const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+          const dark = inOuter && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+          setFixed(r, c, dark);
         }
       };
-      drawFinder(0, 0);
-      drawFinder(0, n - 7);
-      drawFinder(n - 7, 0);
-
+      drawFinder(0, 0); drawFinder(0, n - 7); drawFinder(n - 7, 0);
       if (spec.align) {
         const ar = n - 7, ac = n - 7;
-        for (let dr = -2; dr <= 2; dr++) {
-          for (let dc = -2; dc <= 2; dc++) {
-            const dark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
-            setFixed(ar + dr, ac + dc, dark);
-          }
-        }
+        for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) setFixed(ar + dr, ac + dc, Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0));
       }
-      for (let i = 8; i < n - 8; i++) {
-        setFixed(6, i, i % 2 === 0);
-        setFixed(i, 6, i % 2 === 0);
-      }
+      for (let i = 8; i < n - 8; i++) { setFixed(6, i, i % 2 === 0); setFixed(i, 6, i % 2 === 0); }
       setFixed(n - 8, 8, 1);
-
-      for (let i = 0; i <= 8; i++) {
-        if (i !== 6) {
-          reserved[8][i] = true;
-          reserved[i][8] = true;
-        }
-      }
+      for (let i = 0; i <= 8; i++) if (i !== 6) { reserved[8][i] = true; reserved[i][8] = true; }
       for (let i = 0; i < 8; i++) reserved[8][n - 1 - i] = true;
       for (let i = 0; i < 7; i++) reserved[n - 1 - i][8] = true;
-
-      let bitIdx = 0;
-      let up = true;
+      let bitIdx = 0, up = true;
       for (let col = n - 1; col > 0; col -= 2) {
         if (col === 6) col--;
         for (let i = 0; i < n; i++) {
           const r = up ? n - 1 - i : i;
           for (let dc = 0; dc < 2; dc++) {
             const c = col - dc;
-            if (!reserved[r][c]) {
-              base[r][c] = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
-            }
+            if (!reserved[r][c]) base[r][c] = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
           }
         }
         up = !up;
       }
-
-      let bestMat = null;
-      let bestPen = Infinity;
+      let bestMat = null, bestPen = Infinity;
       for (let mask = 0; mask < 8; mask++) {
         const mat = base.map((row, r) => row.map((v, c) => (reserved[r][c] ? v : v ^ (qrMaskFn(mask, r, c) ? 1 : 0))));
         const fmt = qrFormatBits(1, mask);
-        for (let i = 0; i <= 5; i++) {
-          mat[8][i] = (fmt >> (14 - i)) & 1;
-          mat[i][8] = (fmt >> i) & 1;
-        }
-        mat[8][7] = (fmt >> 8) & 1;
-        mat[8][8] = (fmt >> 7) & 1;
-        mat[7][8] = (fmt >> 6) & 1;
+        for (let i = 0; i <= 5; i++) { mat[8][i] = (fmt >> (14 - i)) & 1; mat[i][8] = (fmt >> i) & 1; }
+        mat[8][7] = (fmt >> 8) & 1; mat[8][8] = (fmt >> 7) & 1; mat[7][8] = (fmt >> 6) & 1;
         for (let i = 0; i < 7; i++) mat[n - 1 - i][8] = (fmt >> (14 - i)) & 1;
         for (let i = 0; i < 8; i++) mat[8][n - 8 + i] = (fmt >> (7 - i)) & 1;
-
         const pen = qrPenalty(mat);
-        if (pen < bestPen) {
-          bestPen = pen;
-          bestMat = mat;
-        }
+        if (pen < bestPen) { bestPen = pen; bestMat = mat; }
       }
-
       let rects = '';
-      for (let r = 0; r < n; r++) {
-        for (let c = 0; c < n; c++) {
-          if (bestMat[r][c]) {
-            rects += `<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="#004d40"/>`;
-          }
-        }
-      }
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (bestMat[r][c]) rects += `<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="#004d40"/>`;
       const total = n + 4;
       return `<svg xmlns="http://www.w3.org/2000/svg" width="${pxSize}" height="${pxSize}" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff" rx="2"/>${rects}</svg>`;
     }
 
     function getMobileUrl() {
       const host = window.location.hostname;
-      if (host && host.endsWith('github.io')) {
-        return GITHUB_PAGES_URL;
-      }
-      if (host && host !== 'localhost' && host !== '127.0.0.1') {
-        return window.location.origin;
-      }
+      if (host && host.endsWith('github.io')) return GITHUB_PAGES_URL;
+      if (host && host !== 'localhost' && host !== '127.0.0.1') return window.location.origin;
       return GITHUB_PAGES_URL;
     }
 
     function openInstallDialog() {
-      const baseUrl = getMobileUrl();
-      const shareUrl = `${baseUrl}/`;
+      const shareUrl = `${getMobileUrl()}/`;
       const qrSvg = buildQrSvg(shareUrl, 124);
       const canOneTap = Boolean(deferredInstallPrompt);
 
       document.getElementById('installDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-          <h3 style="font-size:15px;font-weight:800">Cài Đặt Lên Điện Thoại (iOS & Android)</h3>
+          <h3 style="font-size:15px;font-weight:800">Cài Đặt Lên Điện Thoại (iOS &amp; Android)</h3>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeInstallDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
         <p style="font-size:11.5px;color:var(--text-muted);line-height:1.35">
-          Quét mã QR hoặc gửi link HTTPS bên dưới qua Zalo để dùng mọi nơi (Wi-Fi / 4G / 5G):
+          Quét mã QR hoặc gửi link HTTPS qua Zalo để dùng mọi nơi:
         </p>
-
         <div class="qr-box">
           ${qrSvg}
           <span style="font-size:10.5px;color:var(--text-muted);margin-top:4px">Quét bằng Camera hoặc Zalo trên iPhone / Android</span>
         </div>
-
         <div class="url-copy-row">
           <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">link</span>
           <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${shareUrl}</span>
           <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${shareUrl}')">Sao chép</button>
         </div>
-
-        ${canOneTap ? `
-          <button class="btn-primary" style="width:100%;margin-bottom:6px;padding:9px 14px" onclick="triggerPwaInstall()">
-            <span class="material-symbols-rounded" style="font-size:18px">install_mobile</span>
-            Cài Đặt PWA Ngay
-          </button>
-        ` : ''}
-
+        ${canOneTap ? `<button class="btn-primary" style="width:100%;margin-bottom:6px;padding:9px 14px" onclick="triggerPwaInstall()"><span class="material-symbols-rounded" style="font-size:18px">install_mobile</span>Cài Đặt PWA Ngay</button>` : ''}
         <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-primary" style="width:100%;margin-bottom:8px;padding:9px 14px;text-decoration:none">
           <span class="material-symbols-rounded" style="font-size:18px">download</span>
           Tải File APK Android (POS_Ban_Nuoc.apk)
         </a>
-
-        <div class="guide-step">
-          <strong>iPhone / iPad (Safari):</strong> Mở link trên bằng Safari → bấm nút <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>.
-        </div>
-        <div class="guide-step">
-          <strong>Android:</strong> Bấm nút <strong>Tải File APK</strong> ở trên (hoặc chọn <em>Cài đặt ứng dụng</em> trong menu Chrome <strong>⋮</strong>).
-        </div>`;
+        <div class="guide-step"><strong>iPhone / iPad (Safari):</strong> Mở link bằng Safari → nút <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>.</div>
+        <div class="guide-step"><strong>Android:</strong> Bấm nút <strong>Tải File APK</strong> ở trên (hoặc chọn <em>Cài đặt ứng dụng</em> trong menu Chrome <strong>⋮</strong>).</div>`;
       document.getElementById('installDialogOverlay').classList.add('open');
     }
 
-    function closeInstallDialog() {
-      document.getElementById('installDialogOverlay').classList.remove('open');
-    }
-
+    function closeInstallDialog() { document.getElementById('installDialogOverlay').classList.remove('open'); }
     async function triggerPwaInstall() {
       if (!deferredInstallPrompt) return;
       deferredInstallPrompt.prompt();
@@ -2142,14 +2530,9 @@
       deferredInstallPrompt = null;
       closeInstallDialog();
     }
-
     async function copyMobileUrl(url) {
-      try {
-        await navigator.clipboard.writeText(url);
-        showSnackbar(`Đã sao chép: ${url}`);
-      } catch (_) {
-        showSnackbar(`Link truy cập: ${url}`);
-      }
+      try { await navigator.clipboard.writeText(url); showSnackbar(`Đã sao chép: ${url}`); }
+      catch (_) { showSnackbar(`Link truy cập: ${url}`); }
     }
 
     // Boot

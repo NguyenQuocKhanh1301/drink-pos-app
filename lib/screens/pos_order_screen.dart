@@ -16,6 +16,13 @@ class PosOrderScreen extends StatefulWidget {
 }
 
 class _PosOrderScreenState extends State<PosOrderScreen> {
+  static const List<String> _adjustmentReasons = [
+    'Nhập sai món / số lượng',
+    'Khách đổi món / đổi size',
+    'Khách gọi thêm topping / món',
+    'Khách huỷ món tại quầy',
+  ];
+
   final NumberFormat _currencyFmt =
       NumberFormat.currency(locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
   final List<SaleRecord> _cart = [];
@@ -57,6 +64,556 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
     );
   }
 
+  void _openSessionOrdersSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final sessionOrders = widget.db.sessionActiveOrders;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.78,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Đơn vừa tạo trong phiên (Sửa / Đổi món)',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              Text(
+                'Plan 1: Mọi thao tác sửa hoặc huỷ đơn đều lưu vết gốc và ghi lý do cho Quản lý kiểm tra.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: sessionOrders.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            'Chưa có đơn nào vừa tạo trong phiên này.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: sessionOrders.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final order = sessionOrders[idx];
+                          return Card(
+                            elevation: 1,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${order.quantity}x ${order.drinkName}',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 15,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        _currencyFmt.format(order.totalAmount),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.teal.shade800,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    order.optionsSummary,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: Colors.grey.shade700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      TextButton.icon(
+                                        onPressed: () {
+                                          Navigator.of(ctx).pop();
+                                          _openVoidOrderDialog(order);
+                                        },
+                                        icon: const Icon(
+                                          Icons.cancel_outlined,
+                                          size: 18,
+                                          color: Colors.redAccent,
+                                        ),
+                                        label: const Text(
+                                          'Huỷ đơn',
+                                          style: TextStyle(
+                                            color: Colors.redAccent,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      FilledButton.tonalIcon(
+                                        onPressed: () {
+                                          Navigator.of(ctx).pop();
+                                          _openModifyOrderSheet(order);
+                                        },
+                                        icon: const Icon(
+                                          Icons.swap_horiz,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Sửa / Đổi món'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openModifyOrderSheet(SaleRecord original) async {
+    final activeDrinks = widget.db.drinks.where((d) => d.isActive).toList();
+    if (activeDrinks.isEmpty) return;
+
+    Drink selectedDrink = activeDrinks.firstWhere(
+      (d) => d.name == original.drinkName,
+      orElse: () => activeDrinks.first,
+    );
+    String size = original.size;
+    String sugar = original.sugarLevel;
+    String ice = original.iceLevel;
+    final activeToppings = widget.db.toppings.where((t) => t.isActive).toList();
+    final Set<String> selectedToppingIds = activeToppings
+        .where((t) => original.toppings.contains(t.name))
+        .map((t) => t.id)
+        .toSet();
+    int quantity = original.quantity;
+    String selectedReason = _adjustmentReasons.first;
+    final customReasonCtrl = TextEditingController();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final chosenToppings = activeToppings
+                .where((t) => selectedToppingIds.contains(t.id))
+                .toList();
+            final newTotal = SaleRecord.calculateTotal(
+              basePrice: selectedDrink.basePrice,
+              sizeLExtra: selectedDrink.sizeLExtra,
+              size: size,
+              toppingPrices: chosenToppings.map((t) => t.price).toList(),
+              quantity: quantity,
+            );
+            final diff = newTotal - original.totalAmount;
+
+            return Container(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 16,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Sửa / Đổi Món (Lưu vết Plan 1)',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      'Đơn gốc: ${original.fullSummary} • ${_currencyFmt.format(original.totalAmount)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                    const Divider(),
+                    DropdownButtonFormField<String>(
+                      value: selectedDrink.id,
+                      decoration: const InputDecoration(
+                        labelText: 'Món nước mới',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: activeDrinks
+                          .map(
+                            (d) => DropdownMenuItem(
+                              value: d.id,
+                              child: Text(
+                                '${d.name} (${_currencyFmt.format(d.basePrice)})',
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (id) {
+                        if (id == null) return;
+                        setSheetState(() {
+                          selectedDrink =
+                              activeDrinks.firstWhere((d) => d.id == id);
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Text('Size M'),
+                            selected: size == 'M',
+                            onSelected: (_) => setSheetState(() => size = 'M'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: Text(
+                              'Size L (+${_currencyFmt.format(selectedDrink.sizeLExtra)})',
+                            ),
+                            selected: size == 'L',
+                            onSelected: (_) => setSheetState(() => size = 'L'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      children: ['100%', '70%', '50%', '30%', '0%']
+                          .map(
+                            (s) => ChoiceChip(
+                              label: Text('Đường $s'),
+                              selected: sugar == s,
+                              onSelected: (_) =>
+                                  setSheetState(() => sugar = s),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      children: ['Bình thường', 'Ít đá', 'Không đá']
+                          .map(
+                            (i) => ChoiceChip(
+                              label: Text(i),
+                              selected: ice == i,
+                              onSelected: (_) => setSheetState(() => ice = i),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    if (activeToppings.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        children: activeToppings.map((t) {
+                          final sel = selectedToppingIds.contains(t.id);
+                          return FilterChip(
+                            label: Text(
+                              '${t.name} (+${_currencyFmt.format(t.price)})',
+                            ),
+                            selected: sel,
+                            onSelected: (v) {
+                              setSheetState(() {
+                                if (v) {
+                                  selectedToppingIds.add(t.id);
+                                } else {
+                                  selectedToppingIds.remove(t.id);
+                                }
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Số lượng ly',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        Row(
+                          children: [
+                            IconButton.outlined(
+                              onPressed: quantity > 1
+                                  ? () => setSheetState(() => quantity--)
+                                  : null,
+                              icon: const Icon(Icons.remove),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              child: Text(
+                                '$quantity',
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            IconButton.outlined(
+                              onPressed: () => setSheetState(() => quantity++),
+                              icon: const Icon(Icons.add),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: selectedReason,
+                      decoration: const InputDecoration(
+                        labelText: 'Lý do sửa đơn (Bắt buộc)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: [
+                        ..._adjustmentReasons.map(
+                          (r) => DropdownMenuItem(value: r, child: Text(r)),
+                        ),
+                        const DropdownMenuItem(
+                          value: 'Lý do khác',
+                          child: Text('Lý do khác...'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setSheetState(() => selectedReason = v);
+                      },
+                    ),
+                    if (selectedReason == 'Lý do khác') ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: customReasonCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nhập lý do chi tiết',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Tiền mới (${diff >= 0 ? "+" : ""}${_currencyFmt.format(diff)}):',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            _currencyFmt.format(newTotal),
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.teal.shade800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          final reason = selectedReason == 'Lý do khác'
+                              ? customReasonCtrl.text.trim()
+                              : selectedReason;
+                          if (reason.isEmpty) return;
+
+                          Navigator.of(ctx).pop();
+                          await widget.db.modifySaleRecord(
+                            original: original,
+                            newDrink: selectedDrink,
+                            newSize: size,
+                            newSugar: sugar,
+                            newIce: ice,
+                            newToppings: chosenToppings,
+                            newQuantity: quantity,
+                            reason: reason,
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Đã cập nhật đơn và ghi nhật ký kiểm toán ($reason)',
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.save),
+                        label: const Text('Xác nhận Sửa & Ghi Log'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openVoidOrderDialog(SaleRecord original) async {
+    String selectedReason = 'Khách huỷ món tại quầy';
+    final customCtrl = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text('Huỷ Đơn Nhập Sai (Plan 1)'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Đơn: ${original.fullSummary}\nSố tiền: ${_currencyFmt.format(original.totalAmount)}',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selectedReason,
+                    decoration: const InputDecoration(
+                      labelText: 'Lý do huỷ đơn (Bắt buộc)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      ..._adjustmentReasons.map(
+                        (r) => DropdownMenuItem(value: r, child: Text(r)),
+                      ),
+                      const DropdownMenuItem(
+                        value: 'Lý do khác',
+                        child: Text('Lý do khác...'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedReason = v);
+                    },
+                  ),
+                  if (selectedReason == 'Lý do khác') ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: customCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nhập lý do huỷ chi tiết',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Đóng'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.redAccent,
+                  ),
+                  onPressed: () async {
+                    final reason = selectedReason == 'Lý do khác'
+                        ? customCtrl.text.trim()
+                        : selectedReason;
+                    if (reason.isEmpty) return;
+                    Navigator.of(ctx).pop();
+                    await widget.db.voidSaleRecord(
+                      original: original,
+                      reason: reason,
+                    );
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Đã đánh dấu huỷ đơn và lưu vết kiểm toán vào DB',
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Xác nhận Huỷ'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _saveRecordsToDatabase(List<SaleRecord> records) async {
     if (records.isEmpty) return;
     setState(() => _isSaving = true);
@@ -90,26 +647,31 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
   @override
   Widget build(BuildContext context) {
     final activeDrinks = widget.db.drinks.where((d) => d.isActive).toList();
+    final sessionOrders = widget.db.sessionActiveOrders;
+    final user = widget.db.currentUser;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Chọn Món Bán Nước (POS)'),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Chip(
-              avatar: Icon(
-                widget.db.isCloudConnected ? Icons.cloud_done : Icons.storage,
-                size: 16,
-                color: widget.db.isCloudConnected
-                    ? Colors.green.shade700
-                    : Colors.orange.shade800,
-              ),
-              label: Text(
-                widget.db.isCloudConnected ? 'Cloud Online' : 'Local Mode',
-                style: const TextStyle(fontSize: 12),
+          if (user != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Chip(
+                avatar: Icon(
+                  user.isAdmin ? Icons.admin_panel_settings : Icons.person,
+                  size: 16,
+                ),
+                label: Text(
+                  user.displayName,
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
             ),
+          IconButton(
+            tooltip: 'Đăng xuất',
+            onPressed: () => widget.db.logout(),
+            icon: const Icon(Icons.logout),
           ),
         ],
       ),
@@ -125,11 +687,42 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
                 style: TextStyle(color: Colors.amber.shade900, fontSize: 12),
               ),
             ),
+          if (sessionOrders.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.teal.shade50,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.teal.shade200),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.history, color: Colors.teal.shade700, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Đơn vừa tạo trong phiên (${sessionOrders.length})',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: _openSessionOrdersSheet,
+                    child: const Text('Sửa / Đổi món'),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: activeDrinks.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
-                      'Chưa có món nước nào.\nHãy sang tab "Thiết lập giá" để thêm món.',
+                      widget.db.isAdmin
+                          ? 'Chưa có món nước nào.\nHãy sang tab "Thiết lập giá" để thêm món.'
+                          : 'Chưa có món nước nào được thiết lập.\nVui lòng báo Quản lý (Admin) thêm thực đơn.',
                       textAlign: TextAlign.center,
                     ),
                   )
@@ -408,8 +1001,6 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               ],
             ),
             const Divider(),
-
-            // 1. Chọn Size (M / L)
             const Text(
               '1. Chọn Size',
               style: TextStyle(fontWeight: FontWeight.bold),
@@ -439,8 +1030,6 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               ],
             ),
             const SizedBox(height: 14),
-
-            // 2. Chọn Mức đường
             const Text(
               '2. Mức đường',
               style: TextStyle(fontWeight: FontWeight.bold),
@@ -457,8 +1046,6 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               }).toList(),
             ),
             const SizedBox(height: 14),
-
-            // 3. Chọn Mức đá
             const Text(
               '3. Mức đá',
               style: TextStyle(fontWeight: FontWeight.bold),
@@ -475,8 +1062,6 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               }).toList(),
             ),
             const SizedBox(height: 14),
-
-            // 4. Chọn Topping
             if (widget.availableToppings.isNotEmpty) ...[
               const Text(
                 '4. Topping thêm',
@@ -507,8 +1092,6 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               ),
               const SizedBox(height: 14),
             ],
-
-            // 5. Số lượng ly
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -543,8 +1126,6 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               ],
             ),
             const SizedBox(height: 16),
-
-            // Tổng tiền & Nút thao tác
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(

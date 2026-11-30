@@ -5,7 +5,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config/cloud_config.dart';
+import '../models/app_user.dart';
 import '../models/drink.dart';
+import '../models/order_audit_log.dart';
 import '../models/report_models.dart';
 import '../models/sale_record.dart';
 import '../models/topping.dart';
@@ -13,7 +15,9 @@ import '../models/topping.dart';
 class DatabaseService extends ChangeNotifier {
   static const String _drinksStorageKey = 'pos_drinks_cache_v2';
   static const String _toppingsStorageKey = 'pos_toppings_cache_v2';
-  static const String _salesStorageKey = 'pos_sales_records_cache_v2';
+  static const String _salesStorageKey = 'pos_sales_records_cache_v3';
+  static const String _usersStorageKey = 'pos_app_users_cache_v1';
+  static const String _auditLogsStorageKey = 'pos_audit_logs_cache_v1';
 
   final Uuid _uuid = const Uuid();
   bool _isLoading = false;
@@ -23,17 +27,53 @@ class DatabaseService extends ChangeNotifier {
   List<Drink> _drinks = [];
   List<Topping> _toppings = [];
   List<SaleRecord> _salesRecords = [];
+  List<AppUser> _users = [];
+  List<OrderAuditLog> _auditLogs = [];
+  final List<String> _sessionOrderIds = [];
+  AppUser? _currentUser;
 
   bool get isLoading => _isLoading;
   bool get isCloudConnected => _isCloudConnected;
   String? get lastError => _lastError;
+  AppUser? get currentUser => _currentUser;
+  bool get isLoggedIn => _currentUser != null;
+  bool get isAdmin => _currentUser?.isAdmin ?? false;
 
   List<Drink> get drinks => List.unmodifiable(_drinks);
   List<Topping> get toppings => List.unmodifiable(_toppings);
-  List<SaleRecord> get salesRecords => List.unmodifiable(_salesRecords);
+
+  /// Chỉ Admin được phép xem toàn bộ DB bán hàng & nhật ký kiểm toán
+  List<SaleRecord> get salesRecords =>
+      isAdmin ? List.unmodifiable(_salesRecords) : const [];
+  List<SaleRecord> get activeSalesRecords => isAdmin
+      ? List.unmodifiable(_salesRecords.where((r) => r.isActive))
+      : const [];
+  List<OrderAuditLog> get auditLogs =>
+      isAdmin ? List.unmodifiable(_auditLogs) : const [];
+  List<AppUser> get users =>
+      isAdmin ? List.unmodifiable(_users) : const [];
+
+  /// Nhân viên chỉ xem được các đơn vừa tạo trong phiên hiện tại để sửa/đổi món khi cần
+  List<SaleRecord> get sessionActiveOrders {
+    if (_currentUser == null) return const [];
+    final idSet = _sessionOrderIds.toSet();
+    return List.unmodifiable(
+      _salesRecords.where((r) => idSet.contains(r.id) && r.isActive),
+    );
+  }
 
   List<PeriodReportBucket> getReportBuckets(ReportPeriodType type) {
+    if (!isAdmin) return const [];
     return ReportAggregator.aggregate(_salesRecords, type);
+  }
+
+  int get totalAuditActions => isAdmin ? _auditLogs.length : 0;
+
+  int get totalAuditReducedAmount {
+    if (!isAdmin) return 0;
+    return _auditLogs
+        .where((l) => l.amountDiff < 0)
+        .fold<int>(0, (sum, l) => sum + l.amountDiff);
   }
 
   SupabaseClient? get _supabase =>
@@ -66,6 +106,15 @@ class DatabaseService extends ChangeNotifier {
 
     try {
       if (_isCloudConnected && _supabase != null) {
+        final usersData = await _supabase!
+            .from('app_users')
+            .select()
+            .order('created_at', ascending: true);
+        _users = (usersData as List)
+            .map((item) => AppUser.fromJson(item as Map<String, dynamic>))
+            .toList();
+        _ensureDefaultAdminExists();
+
         final drinksData = await _supabase!
             .from('drinks')
             .select()
@@ -86,9 +135,18 @@ class DatabaseService extends ChangeNotifier {
             .from('sales_records')
             .select()
             .order('created_at', ascending: false)
-            .limit(200);
+            .limit(300);
         _salesRecords = (salesData as List)
             .map((item) => SaleRecord.fromJson(item as Map<String, dynamic>))
+            .toList();
+
+        final auditData = await _supabase!
+            .from('order_audit_logs')
+            .select()
+            .order('created_at', ascending: false)
+            .limit(300);
+        _auditLogs = (auditData as List)
+            .map((item) => OrderAuditLog.fromJson(item as Map<String, dynamic>))
             .toList();
 
         await _saveLocalCache();
@@ -104,7 +162,102 @@ class DatabaseService extends ChangeNotifier {
     }
   }
 
-  /// Thêm mới hoặc cập nhật thông tin & giá tiền của món nước
+  // ==========================================================
+  // XÁC THỰC & QUẢN LÝ TÀI KHOẢN (ADMIN / NHÂN VIÊN)
+  // ==========================================================
+
+  String? login(String username, String password) {
+    final cleanUser = username.trim().toLowerCase();
+    final matched = _users.where(
+      (u) => u.username.toLowerCase() == cleanUser && u.password == password,
+    );
+    if (matched.isEmpty) {
+      return 'Sai tên đăng nhập hoặc mật khẩu';
+    }
+    final user = matched.first;
+    if (!user.isActive) {
+      return 'Tài khoản này đã bị Admin tạm khoá';
+    }
+    _currentUser = user;
+    _sessionOrderIds.clear();
+    notifyListeners();
+    return null;
+  }
+
+  void logout() {
+    _currentUser = null;
+    _sessionOrderIds.clear();
+    notifyListeners();
+  }
+
+  Future<String?> createStaffUser({
+    required String username,
+    required String password,
+    required String displayName,
+  }) async {
+    if (!isAdmin) return 'Chỉ Admin mới có quyền tạo tài khoản nhân viên';
+    final cleanUsername = username.trim().toLowerCase();
+    final cleanName = displayName.trim();
+    if (cleanUsername.isEmpty || password.trim().isEmpty || cleanName.isEmpty) {
+      return 'Vui lòng nhập đầy đủ tên nhân viên, tên đăng nhập và mật khẩu';
+    }
+    if (_users.any((u) => u.username.toLowerCase() == cleanUsername)) {
+      return 'Tên đăng nhập "$cleanUsername" đã tồn tại';
+    }
+
+    final newUser = AppUser(
+      id: _uuid.v4(),
+      username: cleanUsername,
+      password: password.trim(),
+      displayName: cleanName,
+      role: 'staff',
+      isActive: true,
+      createdAt: DateTime.now(),
+    );
+
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!.from('app_users').insert(newUser.toJson());
+    }
+
+    _users.add(newUser);
+    await _saveLocalCache();
+    notifyListeners();
+    return null;
+  }
+
+  Future<void> toggleUserActive(String userId) async {
+    if (!isAdmin) return;
+    final idx = _users.indexWhere((u) => u.id == userId);
+    if (idx < 0 || _users[idx].isAdmin) return;
+
+    final updated = _users[idx].copyWith(isActive: !_users[idx].isActive);
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!
+          .from('app_users')
+          .update({'is_active': updated.isActive}).eq('id', userId);
+    }
+    _users[idx] = updated;
+    await _saveLocalCache();
+    notifyListeners();
+  }
+
+  Future<void> deleteUser(String userId) async {
+    if (!isAdmin) return;
+    final target = _users.where((u) => u.id == userId).firstOrNull;
+    if (target == null || target.isAdmin) return;
+
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!.from('app_users').delete().eq('id', userId);
+    }
+    _users.removeWhere((u) => u.id == userId);
+    await _saveLocalCache();
+    notifyListeners();
+  }
+
+  // ==========================================================
+  // QUẢN LÝ MENU & GIÁ TIỀN (CHỈ ADMIN)
+  // ==========================================================
+
   Future<void> upsertDrink({
     String? id,
     required String name,
@@ -112,6 +265,7 @@ class DatabaseService extends ChangeNotifier {
     required int sizeLExtra,
     bool isActive = true,
   }) async {
+    if (!isAdmin) return;
     final drink = Drink(
       id: id ?? _uuid.v4(),
       name: name.trim(),
@@ -135,8 +289,8 @@ class DatabaseService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Xoá một món nước khỏi thực đơn
   Future<void> deleteDrink(String id) async {
+    if (!isAdmin) return;
     if (_isCloudConnected && _supabase != null) {
       await _supabase!.from('drinks').delete().eq('id', id);
     }
@@ -145,13 +299,13 @@ class DatabaseService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Thêm mới hoặc cập nhật giá Topping
   Future<void> upsertTopping({
     String? id,
     required String name,
     required int price,
     bool isActive = true,
   }) async {
+    if (!isAdmin) return;
     final topping = Topping(
       id: id ?? _uuid.v4(),
       name: name.trim(),
@@ -174,6 +328,7 @@ class DatabaseService extends ChangeNotifier {
   }
 
   Future<void> deleteTopping(String id) async {
+    if (!isAdmin) return;
     if (_isCloudConnected && _supabase != null) {
       await _supabase!.from('toppings').delete().eq('id', id);
     }
@@ -182,8 +337,10 @@ class DatabaseService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Lưu danh sách món nhân viên đã chọn vào Database
-  /// Bao gồm đầy đủ: Ngày giờ (createdAt), Tên món (drinkName), Tuỳ chọn & Số tiền (totalAmount)
+  // ==========================================================
+  // BÁN HÀNG & SỔ CÁI BẤT BIẾN PLAN 1 (SỬA / HUỶ KHÔNG XÓA VẾT)
+  // ==========================================================
+
   Future<void> saveSaleRecords(List<SaleRecord> records) async {
     if (records.isEmpty) return;
 
@@ -193,11 +350,11 @@ class DatabaseService extends ChangeNotifier {
     }
 
     _salesRecords.insertAll(0, records);
+    _sessionOrderIds.insertAll(0, records.map((r) => r.id));
     await _saveLocalCache();
     notifyListeners();
   }
 
-  /// Tạo đối tượng SaleRecord chuẩn khi nhân viên chọn món
   SaleRecord buildSaleRecord({
     required Drink drink,
     required String size,
@@ -224,7 +381,183 @@ class DatabaseService extends ChangeNotifier {
       toppings: selectedToppings.map((t) => t.name).toList(),
       quantity: quantity,
       totalAmount: totalAmount,
+      status: SaleRecordStatus.active,
+      createdBy: _currentUser?.username ?? 'admin',
     );
+  }
+
+  /// Plan 1: Sửa / đổi món trên đơn đã tạo.
+  /// Giữ nguyên bản ghi gốc (ADJUSTED), sinh bản ghi mới (ACTIVE) gắn parentRecordId,
+  /// và ghi nhật ký kiểm toán vào order_audit_logs.
+  Future<SaleRecord> modifySaleRecord({
+    required SaleRecord original,
+    required Drink newDrink,
+    required String newSize,
+    required String newSugar,
+    required String newIce,
+    required List<Topping> newToppings,
+    required int newQuantity,
+    required String reason,
+  }) async {
+    final now = DateTime.now();
+    final actor = _currentUser?.username ?? 'admin';
+    final newTotal = SaleRecord.calculateTotal(
+      basePrice: newDrink.basePrice,
+      sizeLExtra: newDrink.sizeLExtra,
+      size: newSize,
+      toppingPrices: newToppings.map((t) => t.price).toList(),
+      quantity: newQuantity,
+    );
+    final diff = newTotal - original.totalAmount;
+
+    final replacement = SaleRecord(
+      id: _uuid.v4(),
+      createdAt: now,
+      drinkName: newDrink.name,
+      size: newSize,
+      sugarLevel: newSugar,
+      iceLevel: newIce,
+      toppings: newToppings.map((t) => t.name).toList(),
+      quantity: newQuantity,
+      totalAmount: newTotal,
+      status: SaleRecordStatus.active,
+      createdBy: actor,
+      parentRecordId: original.id,
+      adjustmentReason: reason.trim(),
+      amountDiff: diff,
+      adjustedAt: now,
+      adjustedBy: actor,
+    );
+
+    final updatedOriginal = original.copyWith(
+      status: SaleRecordStatus.adjusted,
+      replacedById: replacement.id,
+      adjustmentReason: reason.trim(),
+      adjustedAt: now,
+      adjustedBy: actor,
+    );
+
+    final auditLog = OrderAuditLog(
+      id: _uuid.v4(),
+      createdAt: now,
+      actionType: 'EDIT',
+      originalRecordId: original.id,
+      newRecordId: replacement.id,
+      oldSummary: original.fullSummary,
+      newSummary: replacement.fullSummary,
+      oldAmount: original.totalAmount,
+      newAmount: replacement.totalAmount,
+      amountDiff: diff,
+      reason: reason.trim(),
+      performedBy: actor,
+    );
+
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!.from('sales_records').insert(replacement.toJson());
+      await _supabase!
+          .from('sales_records')
+          .update({
+            'status': SaleRecordStatus.adjusted,
+            'replaced_by_id': replacement.id,
+            'adjustment_reason': reason.trim(),
+            'adjusted_at': now.toUtc().toIso8601String(),
+            'adjusted_by': actor,
+          })
+          .eq('id', original.id);
+      await _supabase!.from('order_audit_logs').insert(auditLog.toJson());
+    }
+
+    final idx = _salesRecords.indexWhere((r) => r.id == original.id);
+    if (idx >= 0) {
+      _salesRecords[idx] = updatedOriginal;
+    }
+    _salesRecords.insert(0, replacement);
+    _auditLogs.insert(0, auditLog);
+
+    final sIdx = _sessionOrderIds.indexOf(original.id);
+    if (sIdx >= 0) {
+      _sessionOrderIds[sIdx] = replacement.id;
+    } else {
+      _sessionOrderIds.insert(0, replacement.id);
+    }
+
+    await _saveLocalCache();
+    notifyListeners();
+    return replacement;
+  }
+
+  /// Plan 1: Huỷ đơn nhập sai mà không xóa mất dữ liệu gốc (chuyển sang VOIDED + ghi Audit Log).
+  Future<void> voidSaleRecord({
+    required SaleRecord original,
+    required String reason,
+  }) async {
+    final now = DateTime.now();
+    final actor = _currentUser?.username ?? 'admin';
+    final diff = -original.totalAmount;
+
+    final voidedOriginal = original.copyWith(
+      status: SaleRecordStatus.voided,
+      adjustmentReason: reason.trim(),
+      amountDiff: diff,
+      adjustedAt: now,
+      adjustedBy: actor,
+    );
+
+    final auditLog = OrderAuditLog(
+      id: _uuid.v4(),
+      createdAt: now,
+      actionType: 'VOID',
+      originalRecordId: original.id,
+      newRecordId: null,
+      oldSummary: original.fullSummary,
+      newSummary: 'ĐÃ HUỶ ĐƠN',
+      oldAmount: original.totalAmount,
+      newAmount: 0,
+      amountDiff: diff,
+      reason: reason.trim(),
+      performedBy: actor,
+    );
+
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!
+          .from('sales_records')
+          .update({
+            'status': SaleRecordStatus.voided,
+            'adjustment_reason': reason.trim(),
+            'amount_diff': diff,
+            'adjusted_at': now.toUtc().toIso8601String(),
+            'adjusted_by': actor,
+          })
+          .eq('id', original.id);
+      await _supabase!.from('order_audit_logs').insert(auditLog.toJson());
+    }
+
+    final idx = _salesRecords.indexWhere((r) => r.id == original.id);
+    if (idx >= 0) {
+      _salesRecords[idx] = voidedOriginal;
+    }
+    _auditLogs.insert(0, auditLog);
+    _sessionOrderIds.remove(original.id);
+
+    await _saveLocalCache();
+    notifyListeners();
+  }
+
+  void _ensureDefaultAdminExists() {
+    if (!_users.any((u) => u.username.toLowerCase() == 'admin')) {
+      _users.insert(
+        0,
+        AppUser(
+          id: 'admin-default',
+          username: 'admin',
+          password: 'admin123',
+          displayName: 'Quản trị viên',
+          role: 'admin',
+          isActive: true,
+          createdAt: DateTime(2026, 1, 1),
+        ),
+      );
+    }
   }
 
   Future<void> _loadLocalCacheOrSeed() async {
@@ -232,6 +565,18 @@ class DatabaseService extends ChangeNotifier {
     await prefs.remove('pos_drinks_cache_v1');
     await prefs.remove('pos_toppings_cache_v1');
     await prefs.remove('pos_sales_records_cache_v1');
+    await prefs.remove('pos_sales_records_cache_v2');
+
+    final usersRaw = prefs.getString(_usersStorageKey);
+    if (usersRaw != null && usersRaw.isNotEmpty) {
+      final decoded = jsonDecode(usersRaw) as List;
+      _users = decoded
+          .map((e) => AppUser.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } else {
+      _users = [];
+    }
+    _ensureDefaultAdminExists();
 
     final drinksRaw = prefs.getString(_drinksStorageKey);
     if (drinksRaw != null && drinksRaw.isNotEmpty) {
@@ -263,20 +608,37 @@ class DatabaseService extends ChangeNotifier {
       _salesRecords = [];
     }
 
+    final auditRaw = prefs.getString(_auditLogsStorageKey);
+    if (auditRaw != null && auditRaw.isNotEmpty) {
+      final decoded = jsonDecode(auditRaw) as List;
+      _auditLogs = decoded
+          .map((e) => OrderAuditLog.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } else {
+      _auditLogs = [];
+    }
+
     await _saveLocalCache();
   }
 
-  /// Xoá toàn bộ dữ liệu trên thiết bị về trạng thái trắng
+  /// Xoá toàn bộ dữ liệu trên thiết bị về trạng thái trắng (giữ lại tài khoản)
   Future<void> resetAllLocalData() async {
+    if (!isAdmin) return;
     _drinks = [];
     _toppings = [];
     _salesRecords = [];
+    _auditLogs = [];
+    _sessionOrderIds.clear();
     await _saveLocalCache();
     notifyListeners();
   }
 
   Future<void> _saveLocalCache() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _usersStorageKey,
+      jsonEncode(_users.map((u) => u.toJson()).toList()),
+    );
     await prefs.setString(
       _drinksStorageKey,
       jsonEncode(_drinks.map((d) => d.toJson()).toList()),
@@ -288,6 +650,10 @@ class DatabaseService extends ChangeNotifier {
     await prefs.setString(
       _salesStorageKey,
       jsonEncode(_salesRecords.map((s) => s.toJson()).toList()),
+    );
+    await prefs.setString(
+      _auditLogsStorageKey,
+      jsonEncode(_auditLogs.map((l) => l.toJson()).toList()),
     );
   }
 }

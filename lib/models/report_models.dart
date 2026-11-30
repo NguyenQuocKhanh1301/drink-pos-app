@@ -106,6 +106,7 @@ class ReportAggregator {
   }
 
   /// Nhóm các bản ghi bán hàng theo Tuần, Tháng hoặc Quý.
+  /// Chỉ tính các đơn hàng đang có hiệu lực (`status == 'ACTIVE'`).
   /// Danh sách trả về được sắp xếp theo kỳ mới nhất lên đầu.
   static List<PeriodReportBucket> aggregate(
     List<SaleRecord> records,
@@ -114,6 +115,7 @@ class ReportAggregator {
     final Map<String, _MutableBucket> buckets = {};
 
     for (final rec in records) {
+      if (!rec.isActive) continue;
       final local = rec.createdAt.toLocal();
       late final String key;
       late final String label;

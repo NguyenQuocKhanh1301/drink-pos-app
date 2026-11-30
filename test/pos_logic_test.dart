@@ -1,7 +1,9 @@
 import 'package:drink_pos_app/models/drink.dart';
 import 'package:drink_pos_app/models/report_models.dart';
 import 'package:drink_pos_app/models/sale_record.dart';
+import 'package:drink_pos_app/services/database_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Kiểm thử tính giá & lưu bản ghi POS Bán Nước', () {
@@ -141,6 +143,93 @@ void main() {
       expect(quarterly[1].key, '2026-Q3');
       expect(quarterly[1].totalRevenue, 60000);
       expect(quarterly[1].totalCups, 2);
+    });
+  });
+
+  group('Kiểm thử Plan 1 (Sổ cái bất biến) & Phân quyền Admin / Nhân viên', () {
+    test('Admin tạo tài khoản nhân viên, Nhân viên không xem được DB', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = DatabaseService();
+      await db.initialize();
+
+      // Chưa đăng nhập không xem được DB
+      expect(db.isLoggedIn, false);
+      expect(db.salesRecords, isEmpty);
+
+      // Đăng nhập Admin mặc định
+      expect(db.login('admin', 'admin123'), isNull);
+      expect(db.isAdmin, true);
+
+      // Admin thêm món & tạo tài khoản nhân viên
+      await db.upsertDrink(
+        name: 'Trà đào cam sả',
+        basePrice: 30000,
+        sizeLExtra: 5000,
+      );
+      await db.upsertDrink(
+        name: 'Cà phê sữa đá',
+        basePrice: 20000,
+        sizeLExtra: 5000,
+      );
+      final createErr = await db.createStaffUser(
+        username: 'nv01',
+        password: '123456',
+        displayName: 'Nhân viên A',
+      );
+      expect(createErr, isNull);
+
+      // Đăng nhập bằng tài khoản Nhân viên
+      db.logout();
+      expect(db.login('nv01', '123456'), isNull);
+      expect(db.isAdmin, false);
+
+      final traDao = db.drinks.firstWhere((d) => d.name == 'Trà đào cam sả');
+      final caPhe = db.drinks.firstWhere((d) => d.name == 'Cà phê sữa đá');
+
+      // Nhân viên bán 2 ly Trà đào (60.000đ)
+      final order = db.buildSaleRecord(
+        drink: traDao,
+        size: 'M',
+        sugarLevel: '100%',
+        iceLevel: 'Bình thường',
+        selectedToppings: const [],
+        quantity: 2,
+      );
+      await db.saveSaleRecords([order]);
+
+      // Nhân viên KHÔNG xem được DB tổng, Báo cáo hay Danh sách tài khoản
+      expect(db.salesRecords, isEmpty);
+      expect(db.auditLogs, isEmpty);
+      expect(db.users, isEmpty);
+      expect(db.getReportBuckets(ReportPeriodType.weekly), isEmpty);
+      // Nhưng nhân viên sửa được đơn vừa tạo trong phiên hiện tại
+      expect(db.sessionActiveOrders.length, 1);
+
+      // Nhân viên sửa thành 1 ly Cà phê sữa đá (20.000đ) kèm lý do bắt buộc
+      await db.modifySaleRecord(
+        original: order,
+        newDrink: caPhe,
+        newSize: 'M',
+        newSugar: '100%',
+        newIce: 'Bình thường',
+        newToppings: const [],
+        newQuantity: 1,
+        reason: 'Nhập sai món / số lượng',
+      );
+
+      // Admin đăng nhập hậu kiểm
+      db.logout();
+      expect(db.login('admin', 'admin123'), isNull);
+      expect(db.salesRecords.length, 2);
+      expect(db.activeSalesRecords.length, 1);
+      expect(db.activeSalesRecords.first.totalAmount, 20000);
+      expect(db.auditLogs.length, 1);
+      expect(db.auditLogs.first.amountDiff, -40000);
+      expect(db.auditLogs.first.performedBy, 'nv01');
+
+      // Báo cáo doanh thu chỉ tính đơn ACTIVE (20.000đ)
+      final weekly = db.getReportBuckets(ReportPeriodType.weekly);
+      expect(weekly.first.totalRevenue, 20000);
     });
   });
 }
