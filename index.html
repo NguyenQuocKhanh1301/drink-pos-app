@@ -913,6 +913,12 @@
       createdAt: '2026-01-01T00:00:00+07:00',
     };
 
+    function toIsoDate(d) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+
+    const _now = new Date();
     const state = {
       currentUser: null,
       currentTab: 0,
@@ -920,6 +926,11 @@
       historyFilter: 'ALL', // ALL | ACTIVE | AUDIT
       reportPeriod: 'weekly',
       selectedPeriodKey: '__ALL__',
+      reportFromDate: toIsoDate(new Date(_now.getFullYear(), _now.getMonth() - 2, 1)),
+      reportToDate: toIsoDate(_now),
+      compareMode: false,
+      compareKeyA: null,
+      compareKeyB: null,
       users: [],
       drinks: [],
       toppings: [],
@@ -1088,50 +1099,97 @@
       return { year: utc.getUTCFullYear(), week: weekNo };
     }
 
-    function aggregateReports(records, type) {
-      const map = new Map();
+    function getPeriodMeta(local, type) {
       const pad = (n) => String(n).padStart(2, '0');
       const ddMm = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+
+      if (type === 'weekly') {
+        const weekday = local.getDay() === 0 ? 7 : local.getDay();
+        const monday = new Date(local.getFullYear(), local.getMonth(), local.getDate() - (weekday - 1));
+        const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+        const nextMonday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7);
+        const iso = getIsoWeekInfo(monday);
+        return {
+          key: `${iso.year}-W${pad(iso.week)}`,
+          label: monday.getFullYear() === sunday.getFullYear()
+            ? `Tuần ${ddMm(monday)} - ${ddMm(sunday)}/${sunday.getFullYear()}`
+            : `Tuần ${ddMm(monday)}/${monday.getFullYear()} - ${ddMm(sunday)}/${sunday.getFullYear()}`,
+          shortLabel: `T${ddMm(monday)}`,
+          startDate: monday,
+          endDate: nextMonday,
+        };
+      } else if (type === 'monthly') {
+        const y = local.getFullYear();
+        const m = local.getMonth() + 1;
+        return {
+          key: `${y}-${pad(m)}`,
+          label: `Tháng ${pad(m)}/${y}`,
+          shortLabel: `T${m}/${y % 100}`,
+          startDate: new Date(y, m - 1, 1),
+          endDate: new Date(y, m, 1),
+        };
+      } else {
+        const y = local.getFullYear();
+        const m = local.getMonth() + 1;
+        const q = Math.floor((m - 1) / 3) + 1;
+        const startM = (q - 1) * 3 + 1;
+        const endM = q * 3;
+        return {
+          key: `${y}-Q${q}`,
+          label: `Quý ${q}/${y} (T${startM} - T${endM})`,
+          shortLabel: `Q${q}/${y % 100}`,
+          startDate: new Date(y, startM - 1, 1),
+          endDate: new Date(y, startM + 2, 1),
+        };
+      }
+    }
+
+    function parseLocalDate(str, endOfDay = false) {
+      const parts = (str || '').split('-').map(Number);
+      if (parts.length !== 3 || parts.some(isNaN)) return new Date();
+      return endOfDay
+        ? new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999)
+        : new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+    }
+
+    function aggregateReportsInRange(records, type, fromStr, toStr) {
+      const startBound = parseLocalDate(fromStr, false);
+      const endBound = parseLocalDate(toStr, true);
+      if (endBound < startBound) return [];
+
+      const map = new Map();
+      let cursor = getPeriodMeta(startBound, type).startDate;
+      let guard = 0;
+      while (cursor <= endBound && guard < 200) {
+        const meta = getPeriodMeta(cursor, type);
+        if (!map.has(meta.key)) {
+          map.set(meta.key, {
+            key: meta.key,
+            label: meta.label,
+            shortLabel: meta.shortLabel,
+            startDate: meta.startDate,
+            endDate: meta.endDate,
+            totalRevenue: 0,
+            totalCups: 0,
+            orderCount: 0,
+            hasOrders: false,
+            drinks: {},
+          });
+        }
+        cursor = meta.endDate;
+        guard++;
+      }
 
       for (const rec of records) {
         if ((rec.status || 'ACTIVE') !== 'ACTIVE') continue;
         const local = new Date(rec.createdAt);
-        let key, label, shortLabel, startDate;
+        if (local < startBound || local > endBound) continue;
 
-        if (type === 'weekly') {
-          const weekday = local.getDay() === 0 ? 7 : local.getDay();
-          const monday = new Date(local.getFullYear(), local.getMonth(), local.getDate() - (weekday - 1));
-          const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
-          const iso = getIsoWeekInfo(monday);
-          startDate = monday;
-          key = `${iso.year}-W${pad(iso.week)}`;
-          label = monday.getFullYear() === sunday.getFullYear()
-            ? `Tuần ${ddMm(monday)} - ${ddMm(sunday)}/${sunday.getFullYear()}`
-            : `Tuần ${ddMm(monday)}/${monday.getFullYear()} - ${ddMm(sunday)}/${sunday.getFullYear()}`;
-          shortLabel = `T${ddMm(monday)}`;
-        } else if (type === 'monthly') {
-          const y = local.getFullYear();
-          const m = local.getMonth() + 1;
-          startDate = new Date(y, m - 1, 1);
-          key = `${y}-${pad(m)}`;
-          label = `Tháng ${pad(m)}/${y}`;
-          shortLabel = `T${m}/${y % 100}`;
-        } else {
-          const y = local.getFullYear();
-          const m = local.getMonth() + 1;
-          const q = Math.floor((m - 1) / 3) + 1;
-          const startM = (q - 1) * 3 + 1;
-          const endM = q * 3;
-          startDate = new Date(y, startM - 1, 1);
-          key = `${y}-Q${q}`;
-          label = `Quý ${q}/${y} (T${startM} - T${endM})`;
-          shortLabel = `Q${q}/${y % 100}`;
-        }
+        const meta = getPeriodMeta(local, type);
+        const b = map.get(meta.key);
+        if (!b) continue;
 
-        if (!map.has(key)) {
-          map.set(key, { key, label, shortLabel, startDate, totalRevenue: 0, totalCups: 0, orderCount: 0, drinks: {} });
-        }
-        const b = map.get(key);
+        b.hasOrders = true;
         b.totalRevenue += rec.totalAmount;
         b.totalCups += rec.quantity;
         b.orderCount += 1;
@@ -1516,7 +1574,17 @@
                     <span class="material-symbols-rounded" style="font-size:15px">schedule</span>
                     ${formatDateTime(rec.createdAt)}
                   </span>
-                  <span class="status-badge ${badgeClass}">${badgeText}</span>
+                  <div style="display:flex;align-items:center;gap:4px">
+                    <span class="status-badge ${badgeClass}">${badgeText}</span>
+                    ${isAdmin() ? `
+                      <button class="icon-btn" style="padding:3px" title="Admin sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')">
+                        <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span>
+                      </button>
+                      <button class="icon-btn" style="padding:3px" title="Admin xoá bản ghi DB" onclick="openAdminDeleteDbDialog('${rec.id}')">
+                        <span class="material-symbols-rounded" style="font-size:17px;color:var(--danger)">delete</span>
+                      </button>
+                    ` : ''}
+                  </div>
                 </div>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
                   <div class="${isMuted ? 'strike' : ''}" style="font-weight:700;font-size:14.5px">${rec.quantity}x ${escapeHtml(rec.drinkName)}</div>
@@ -1534,12 +1602,180 @@
         </div>`;
     }
 
+    function openAdminEditDbDialog(recordId, returnPeriodKey = '') {
+      if (!isAdmin()) return;
+      const rec = state.salesRecords.find((r) => r.id === recordId);
+      if (!rec) return;
+      const st = rec.status || 'ACTIVE';
+      const dateStr = toIsoDate(new Date(rec.createdAt));
+      const topsStr = (rec.toppings || []).join(', ');
+      const safeReturn = escapeHtml(returnPeriodKey || '');
+
+      document.getElementById('editDialogContent').innerHTML = `
+        <h3 style="margin-bottom:10px;font-size:16px">Admin: Sửa Bản Ghi DB</h3>
+        <div class="input-group">
+          <label>Tên món</label>
+          <input class="input-field" id="admEditDrink" value="${escapeHtml(rec.drinkName)}" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="input-group">
+            <label>Size</label>
+            <select class="select-box" id="admEditSize">
+              <option value="M" ${rec.size === 'M' ? 'selected' : ''}>Size M</option>
+              <option value="L" ${rec.size === 'L' ? 'selected' : ''}>Size L</option>
+            </select>
+          </div>
+          <div class="input-group">
+            <label>Trạng thái</label>
+            <select class="select-box" id="admEditStatus">
+              <option value="ACTIVE" ${st === 'ACTIVE' ? 'selected' : ''}>Hiệu lực (ACTIVE)</option>
+              <option value="ADJUSTED" ${st === 'ADJUSTED' ? 'selected' : ''}>Đã điều chỉnh</option>
+              <option value="VOIDED" ${st === 'VOIDED' ? 'selected' : ''}>Đã huỷ</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="input-group">
+            <label>Số lượng ly</label>
+            <input class="input-field" type="number" min="1" id="admEditQty" value="${rec.quantity}" />
+          </div>
+          <div class="input-group">
+            <label>Tổng tiền (VNĐ)</label>
+            <input class="input-field" type="number" min="0" id="admEditTotal" value="${rec.totalAmount}" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="input-group">
+            <label>Đường</label>
+            <select class="select-box" id="admEditSugar">
+              ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<option value="${s}" ${rec.sugarLevel === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div class="input-group">
+            <label>Đá</label>
+            <select class="select-box" id="admEditIce">
+              ${['Bình thường', 'Ít đá', 'Không đá'].map((i) => `<option value="${i}" ${rec.iceLevel === i ? 'selected' : ''}>${i}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="input-group">
+          <label>Topping (cách nhau dấu phẩy)</label>
+          <input class="input-field" id="admEditToppings" value="${escapeHtml(topsStr)}" placeholder="VD: Trân châu đen, Kem cheese" />
+        </div>
+        <div class="input-group">
+          <label>Ngày ghi nhận (giữ nguyên giờ tạo)</label>
+          <input class="input-field" type="date" id="admEditDate" value="${dateStr}" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+          <button class="btn-text" onclick="${returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button>
+          <button class="btn-primary" onclick="saveAdminEditDbDialog('${rec.id}', '${safeReturn}')">Lưu thay đổi</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function saveAdminEditDbDialog(recordId, returnPeriodKey = '') {
+      if (!isAdmin()) return;
+      const rec = state.salesRecords.find((r) => r.id === recordId);
+      if (!rec) return;
+
+      const drinkName = document.getElementById('admEditDrink').value.trim();
+      const size = document.getElementById('admEditSize').value;
+      const status = document.getElementById('admEditStatus').value;
+      const quantity = parseInt(document.getElementById('admEditQty').value, 10);
+      const totalAmount = parseInt(document.getElementById('admEditTotal').value, 10);
+      const sugarLevel = document.getElementById('admEditSugar').value;
+      const iceLevel = document.getElementById('admEditIce').value;
+      const toppingsRaw = document.getElementById('admEditToppings').value;
+      const dateStr = document.getElementById('admEditDate').value;
+
+      if (!drinkName || isNaN(quantity) || quantity < 1 || isNaN(totalAmount) || totalAmount < 0) {
+        showSnackbar('Vui lòng nhập tên món, số lượng (>=1) và tiền (>=0) hợp lệ');
+        return;
+      }
+
+      const oldDate = new Date(rec.createdAt);
+      const parts = (dateStr || '').split('-').map(Number);
+      let nextCreatedAt = rec.createdAt;
+      if (parts.length === 3 && !parts.some(isNaN)) {
+        const updated = new Date(
+          parts[0], parts[1] - 1, parts[2],
+          oldDate.getHours(), oldDate.getMinutes(), oldDate.getSeconds(), oldDate.getMilliseconds()
+        );
+        nextCreatedAt = updated.toISOString();
+      }
+
+      rec.drinkName = drinkName;
+      rec.size = size;
+      rec.status = status;
+      rec.quantity = quantity;
+      rec.totalAmount = totalAmount;
+      rec.sugarLevel = sugarLevel;
+      rec.iceLevel = iceLevel;
+      rec.toppings = toppingsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+      rec.createdAt = nextCreatedAt;
+      rec.adjustedAt = new Date().toISOString();
+      rec.adjustedBy = state.currentUser ? state.currentUser.username : 'admin';
+
+      saveStorage();
+      closeEditDialog();
+      render();
+      showSnackbar('Admin đã cập nhật bản ghi DB');
+      if (returnPeriodKey && getRecordsInPeriod(returnPeriodKey).length > 0) {
+        openPeriodOrdersDialog(returnPeriodKey);
+      }
+    }
+
+    function openAdminDeleteDbDialog(recordId, returnPeriodKey = '') {
+      if (!isAdmin()) return;
+      const rec = state.salesRecords.find((r) => r.id === recordId);
+      if (!rec) return;
+      const safeReturn = escapeHtml(returnPeriodKey || '');
+      document.getElementById('editDialogContent').innerHTML = `
+        <h3 style="margin-bottom:8px;font-size:16px;color:var(--danger)">Admin: Xoá Bản Ghi DB</h3>
+        <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
+          Bạn có chắc chắn muốn xoá vĩnh viễn bản ghi <strong>${rec.quantity}x ${escapeHtml(rec.drinkName)} (Size ${rec.size})</strong> • <strong>${formatVnd(rec.totalAmount)}</strong> khỏi DB và báo cáo?
+        </p>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="btn-text" onclick="${returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button>
+          <button class="btn-primary" style="background:var(--danger)" onclick="confirmAdminDeleteDb('${rec.id}', '${safeReturn}')">Xoá vĩnh viễn</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function confirmAdminDeleteDb(recordId, returnPeriodKey = '') {
+      if (!isAdmin()) return;
+      removeSalesRecordsByIds(new Set([recordId]));
+      saveStorage();
+      closeEditDialog();
+      render();
+      showSnackbar('Admin đã xoá bản ghi khỏi DB');
+      if (returnPeriodKey && getRecordsInPeriod(returnPeriodKey).length > 0) {
+        openPeriodOrdersDialog(returnPeriodKey);
+      }
+    }
+
+    function removeSalesRecordsByIds(idSet) {
+      state.salesRecords = state.salesRecords.filter((r) => !idSet.has(r.id));
+      state.auditLogs = state.auditLogs.filter(
+        (l) => !idSet.has(l.originalRecordId) && !idSet.has(l.newRecordId)
+      );
+      state.sessionOrderIds = state.sessionOrderIds.filter((id) => !idSet.has(id));
+    }
+
     function renderReportsScreen(bodyEl) {
-      const buckets = aggregateReports(state.salesRecords, state.reportPeriod);
+      const buckets = aggregateReportsInRange(
+        state.salesRecords,
+        state.reportPeriod,
+        state.reportFromDate,
+        state.reportToDate
+      );
+      const populatedBuckets = buckets.filter((b) => b.hasOrders);
       const validKeys = new Set(buckets.map((b) => b.key));
       const activeKey = validKeys.has(state.selectedPeriodKey) ? state.selectedPeriodKey : '__ALL__';
 
-      const filtered = activeKey === '__ALL__' ? buckets : buckets.filter((b) => b.key === activeKey);
+      const filtered = activeKey === '__ALL__'
+        ? populatedBuckets
+        : buckets.filter((b) => b.key === activeKey && b.hasOrders);
       const totalRevenue = filtered.reduce((s, b) => s + b.totalRevenue, 0);
       const totalCups = filtered.reduce((s, b) => s + b.totalCups, 0);
       const totalOrders = filtered.reduce((s, b) => s + b.orderCount, 0);
@@ -1550,8 +1786,15 @@
       const maxRev = Math.max(1, ...chartBuckets.map((b) => b.totalRevenue));
       const periodTitle = state.reportPeriod === 'weekly' ? 'Tuần' : (state.reportPeriod === 'monthly' ? 'Tháng' : 'Quý');
 
-      const auditCount = state.auditLogs.length;
-      const reducedAmount = state.auditLogs.filter((l) => l.amountDiff < 0).reduce((s, l) => s + l.amountDiff, 0);
+      const now = new Date();
+      const thisYear = now.getFullYear();
+      const presets = {
+        THIS_MONTH: [toIsoDate(new Date(thisYear, now.getMonth(), 1)), toIsoDate(now)],
+        THREE_M: [toIsoDate(new Date(thisYear, now.getMonth() - 2, 1)), toIsoDate(now)],
+        SIX_M: [toIsoDate(new Date(thisYear, now.getMonth() - 5, 1)), toIsoDate(now)],
+        YEAR: [`${thisYear}-01-01`, `${thisYear}-12-31`],
+      };
+      const isPreset = (k) => state.reportFromDate === presets[k][0] && state.reportToDate === presets[k][1];
 
       bodyEl.innerHTML = `
         <div class="reports-pad">
@@ -1570,9 +1813,40 @@
             </button>
           </div>
 
+          <div class="section-card" style="padding:11px 12px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;color:var(--primary-dark)">
+                <span class="material-symbols-rounded" style="font-size:17px">calendar_today</span>
+                Khoảng thời gian
+              </div>
+              <button class="chip ${state.compareMode ? 'selected' : ''}" onclick="toggleCompareMode()" style="display:inline-flex;align-items:center;gap:4px;font-weight:700;padding:5px 10px">
+                <span class="material-symbols-rounded" style="font-size:16px">compare_arrows</span>
+                So sánh kỳ
+              </button>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+              <button class="chip ${isPreset('THIS_MONTH') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('THIS_MONTH')">Tháng này</button>
+              <button class="chip ${isPreset('THREE_M') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('THREE_M')">3 tháng</button>
+              <button class="chip ${isPreset('SIX_M') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('SIX_M')">6 tháng</button>
+              <button class="chip ${isPreset('YEAR') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('YEAR')">Năm ${thisYear}</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <div>
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Từ ngày</div>
+                <input type="date" class="input-field" style="padding:7px 8px;font-size:12px" value="${state.reportFromDate}" aria-label="Từ ngày" onchange="setReportFromDate(this.value)" />
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Đến ngày</div>
+                <input type="date" class="input-field" style="padding:7px 8px;font-size:12px" value="${state.reportToDate}" aria-label="Đến ngày" onchange="setReportToDate(this.value)" />
+              </div>
+            </div>
+          </div>
+
+          ${state.compareMode ? renderCompareCard(buckets, periodTitle) : ''}
+
           <select class="select-box" aria-label="Lọc kỳ chi tiết" onchange="setSelectedPeriodKey(this.value)">
-            <option value="__ALL__" ${activeKey === '__ALL__' ? 'selected' : ''}>Tất cả các ${periodTitle} (${buckets.length})</option>
-            ${buckets.map((b) => `<option value="${b.key}" ${activeKey === b.key ? 'selected' : ''}>${b.label}</option>`).join('')}
+            <option value="__ALL__" ${activeKey === '__ALL__' ? 'selected' : ''}>Tất cả các ${periodTitle} (${populatedBuckets.length}/${buckets.length} có đơn)</option>
+            ${buckets.map((b) => `<option value="${b.key}" ${activeKey === b.key ? 'selected' : ''}>${b.label}${b.hasOrders ? ` • ${formatVnd(b.totalRevenue)}` : ''}</option>`).join('')}
           </select>
 
           <div class="kpi-grid">
@@ -1593,23 +1867,25 @@
             </div>
           </div>
 
-          ${auditCount > 0 ? `
-            <div class="audit-banner" style="margin:0">
-              <span class="material-symbols-rounded" style="font-size:20px">warning</span>
-              <span>Kiểm toán đơn: ${auditCount} lần sửa/huỷ • Tiền giảm trừ: ${formatVnd(reducedAmount)}</span>
-            </div>` : ''}
-
           ${buckets.length === 0 ? `
-            <div class="section-card" style="text-align:center;padding:34px 18px;color:var(--text-muted)">
-              <span class="material-symbols-rounded" style="font-size:40px;color:#b0c4c0;margin-bottom:6px">bar_chart</span>
-              <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có dữ liệu báo cáo</div>
-              <div style="font-size:12.5px;line-height:1.45">Doanh thu thực tế (đơn hiệu lực) theo từng <strong>Tuần / Tháng / Quý</strong> sẽ hiển thị tại đây.</div>
+            <div class="section-card" style="text-align:center;padding:28px 16px;color:var(--text-muted)">
+              <span class="material-symbols-rounded" style="font-size:38px;color:#b0c4c0;margin-bottom:6px">event</span>
+              <div style="font-weight:700;font-size:14px;color:var(--text-main);margin-bottom:4px">Khoảng thời gian không hợp lệ</div>
+              <div style="font-size:12px">Vui lòng chọn "Từ ngày" nhỏ hơn hoặc bằng "Đến ngày".</div>
             </div>
           ` : `
             <div class="section-card">
               <div class="section-title">Biểu đồ doanh thu theo ${periodTitle}</div>
               <div class="bar-chart">
                 ${chartBuckets.map((b) => {
+                  if (!b.hasOrders) {
+                    return `
+                      <div class="bar-col" style="cursor:default">
+                        <div class="bar-val"></div>
+                        <div style="height:0"></div>
+                        <div class="bar-label" style="color:var(--text-muted)">${b.shortLabel}</div>
+                      </div>`;
+                  }
                   const barPx = Math.max(10, Math.round((b.totalRevenue / maxRev) * 102));
                   const isHighlighted = activeKey === '__ALL__' || activeKey === b.key;
                   return `
@@ -1621,35 +1897,159 @@
                 }).join('')}
               </div>
             </div>
+            ${topDrinks.length > 0 ? `
+              <div class="section-card">
+                <div class="section-title">Top món bán chạy</div>
+                ${topDrinks.map((item, idx) => {
+                  const ratio = totalRevenue > 0 ? (item.revenue / totalRevenue) * 100 : 0;
+                  return `
+                    <div class="top-drink-row">
+                      <div class="top-drink-head">
+                        <span class="rank-badge ${idx === 0 ? 'rank-1' : ''}">${idx + 1}</span>
+                        <span style="flex:1;font-weight:600">${escapeHtml(item.drinkName)}</span>
+                        <span style="font-weight:700;font-size:11.5px">${item.cups} ly • ${formatVnd(item.revenue)} (${ratio.toFixed(1)}%)</span>
+                      </div>
+                      <div class="progress-track">
+                        <div class="progress-fill" style="width:${ratio.toFixed(1)}%"></div>
+                      </div>
+                    </div>`;
+                }).join('')}
+              </div>
+            ` : ''}
             <div class="section-card">
-              <div class="section-title">Top món bán chạy</div>
-              ${topDrinks.map((item, idx) => {
-                const ratio = totalRevenue > 0 ? (item.revenue / totalRevenue) * 100 : 0;
+              <div class="section-title">Chi tiết từng ${periodTitle}</div>
+              ${buckets.map((b) => {
+                if (!b.hasOrders) {
+                  return `
+                    <div class="period-row" style="cursor:default;opacity:0.65;min-height:42px">
+                      <div style="font-weight:600;font-size:13px;color:var(--text-muted)">${b.label}</div>
+                      <div></div>
+                    </div>`;
+                }
                 return `
-                  <div class="top-drink-row">
-                    <div class="top-drink-head">
-                      <span class="rank-badge ${idx === 0 ? 'rank-1' : ''}">${idx + 1}</span>
-                      <span style="flex:1;font-weight:600">${escapeHtml(item.drinkName)}</span>
-                      <span style="font-weight:700;font-size:11.5px">${item.cups} ly • ${formatVnd(item.revenue)} (${ratio.toFixed(1)}%)</span>
+                  <div class="period-row ${activeKey === b.key ? 'selected' : ''}" onclick="togglePeriodBar('${b.key}')">
+                    <div style="min-width:0;flex:1">
+                      <div style="font-weight:700;font-size:13.5px">${b.label}</div>
+                      <div style="font-size:12px;color:var(--text-muted)">${b.orderCount} đơn • ${b.totalCups} ly</div>
                     </div>
-                    <div class="progress-track">
-                      <div class="progress-fill" style="width:${ratio.toFixed(1)}%"></div>
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
+                      <div style="font-weight:800;font-size:14px;color:var(--primary);margin-right:2px">${formatVnd(b.totalRevenue)}</div>
+                      ${isAdmin() ? `
+                        <button class="icon-btn" style="padding:3px" title="Admin sửa đơn trong kỳ" onclick="event.stopPropagation();openPeriodOrdersDialog('${b.key}')">
+                          <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span>
+                        </button>
+                        <button class="icon-btn" style="padding:3px" title="Admin xoá toàn bộ đơn trong kỳ" onclick="event.stopPropagation();openConfirmDeletePeriodDialog('${b.key}')">
+                          <span class="material-symbols-rounded" style="font-size:17px;color:var(--danger)">delete</span>
+                        </button>
+                      ` : ''}
                     </div>
                   </div>`;
               }).join('')}
             </div>
-            <div class="section-card">
-              <div class="section-title">Chi tiết từng ${periodTitle}</div>
-              ${buckets.map((b) => `
-                <div class="period-row ${activeKey === b.key ? 'selected' : ''}" onclick="togglePeriodBar('${b.key}')">
-                  <div>
-                    <div style="font-weight:700;font-size:13.5px">${b.label}</div>
-                    <div style="font-size:12px;color:var(--text-muted)">${b.orderCount} đơn • ${b.totalCups} ly</div>
-                  </div>
-                  <div style="font-weight:800;font-size:14px;color:var(--primary)">${formatVnd(b.totalRevenue)}</div>
-                </div>`).join('')}
-            </div>
           `}
+        </div>`;
+    }
+
+    function renderCompareCard(buckets, periodTitle) {
+      if (buckets.length < 2) {
+        return `
+          <div class="section-card" style="padding:12px;border-color:var(--primary-container);background:#f7fbfa">
+            <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px;color:var(--primary-dark);margin-bottom:4px">
+              <span class="material-symbols-rounded" style="font-size:18px">compare_arrows</span>
+              So sánh giữa các ${periodTitle}
+            </div>
+            <div style="font-size:12px;color:var(--text-muted)">Hãy mở rộng khoảng thời gian để có ít nhất 2 ${periodTitle.toLowerCase()} để so sánh.</div>
+          </div>`;
+      }
+
+      const validSet = new Set(buckets.map((b) => b.key));
+      const pop = buckets.filter((b) => b.hasOrders);
+      let keyA = validSet.has(state.compareKeyA) ? state.compareKeyA : (pop[0] ? pop[0].key : buckets[0].key);
+      let keyB = validSet.has(state.compareKeyB)
+        ? state.compareKeyB
+        : ((pop[1] && pop[1].key !== keyA) ? pop[1].key : (buckets.find((b) => b.key !== keyA) || buckets[0]).key);
+      if (keyA === keyB) keyB = buckets.find((b) => b.key !== keyA).key;
+
+      const bA = buckets.find((b) => b.key === keyA);
+      const bB = buckets.find((b) => b.key === keyB);
+
+      const renderDelta = (valA, valB, isMoney, unit) => {
+        if (!bA.hasOrders && !bB.hasOrders) return `<span style="color:var(--text-muted);font-size:11px">--</span>`;
+        const diff = valA - valB;
+        const pct = valB > 0 ? `${((diff / valB) * 100).toFixed(1)}%` : (valA > 0 ? 'Mới' : '0%');
+        const sign = diff > 0 ? '+' : '';
+        const color = diff > 0 ? '#1b5e20' : (diff < 0 ? 'var(--danger)' : 'var(--text-muted)');
+        const formatted = isMoney ? formatVnd(diff) : `${diff}${unit}`;
+        return `<span style="font-weight:800;font-size:11.5px;color:${color}">${sign}${formatted} (${sign}${pct})</span>`;
+      };
+
+      const valText = (bucket, val, formatted) => (bucket.hasOrders ? formatted : '--');
+      const maxCmp = Math.max(1, bA.totalRevenue, bB.totalRevenue);
+
+      return `
+        <div class="section-card" style="padding:12px;border-color:var(--primary);background:#f7fbfa">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:13.5px;color:var(--primary-dark)">
+              <span class="material-symbols-rounded" style="font-size:18px">compare_arrows</span>
+              So sánh 2 ${periodTitle} (A vs B)
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+            <div>
+              <div style="font-size:11px;font-weight:700;color:var(--primary-dark);margin-bottom:3px">Kỳ A</div>
+              <select class="select-box" style="padding:7px 8px;font-size:12px" aria-label="Chọn Kỳ A" onchange="setCompareKey('A', this.value)">
+                ${buckets.map((b) => `<option value="${b.key}" ${b.key === keyA ? 'selected' : ''}>${b.shortLabel}${b.hasOrders ? ` (${formatCompactVnd(b.totalRevenue)})` : ''}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <div style="font-size:11px;font-weight:700;color:var(--orange);margin-bottom:3px">Kỳ B</div>
+              <select class="select-box" style="padding:7px 8px;font-size:12px" aria-label="Chọn Kỳ B" onchange="setCompareKey('B', this.value)">
+                ${buckets.map((b) => `<option value="${b.key}" ${b.key === keyB ? 'selected' : ''}>${b.shortLabel}${b.hasOrders ? ` (${formatCompactVnd(b.totalRevenue)})` : ''}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:9px 10px;display:flex;flex-direction:column;gap:7px;font-size:12px">
+            <div style="display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:6px;align-items:center">
+              <strong style="color:var(--text-muted)">Chỉ tiêu</strong>
+              <strong style="color:var(--primary-dark);text-align:right">A: ${bA.shortLabel}</strong>
+              <strong style="color:var(--orange);text-align:right">B: ${bB.shortLabel}</strong>
+            </div>
+            <div style="display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:6px;align-items:center;border-top:1px solid #eef3f2;padding-top:6px">
+              <span>Doanh thu</span>
+              <strong style="text-align:right">${valText(bA, bA.totalRevenue, formatVnd(bA.totalRevenue))}</strong>
+              <strong style="text-align:right">${valText(bB, bB.totalRevenue, formatVnd(bB.totalRevenue))}</strong>
+            </div>
+            <div style="display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:6px;align-items:center">
+              <span>Số ly bán</span>
+              <strong style="text-align:right">${valText(bA, bA.totalCups, `${bA.totalCups} ly`)}</strong>
+              <strong style="text-align:right">${valText(bB, bB.totalCups, `${bB.totalCups} ly`)}</strong>
+            </div>
+            <div style="display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:6px;align-items:center">
+              <span>Số đơn</span>
+              <strong style="text-align:right">${valText(bA, bA.orderCount, `${bA.orderCount} đơn`)}</strong>
+              <strong style="text-align:right">${valText(bB, bB.orderCount, `${bB.orderCount} đơn`)}</strong>
+            </div>
+            <div style="border-top:1px solid #eef3f2;padding-top:6px;display:flex;flex-direction:column;gap:3px">
+              <div style="display:flex;justify-content:space-between"><span>Chênh lệch DT (A - B):</span>${renderDelta(bA.totalRevenue, bB.totalRevenue, true, ' ₫')}</div>
+              <div style="display:flex;justify-content:space-between"><span>Chênh lệch ly (A - B):</span>${renderDelta(bA.totalCups, bB.totalCups, false, ' ly')}</div>
+            </div>
+          </div>
+
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">
+            <div style="display:flex;align-items:center;gap:6px;font-size:11px">
+              <span style="width:46px;font-weight:700;color:var(--primary-dark)">${bA.shortLabel}</span>
+              <div class="progress-track" style="flex:1;height:8px">
+                <div class="progress-fill" style="width:${bA.hasOrders ? Math.max(4, Math.round((bA.totalRevenue / maxCmp) * 100)) : 0}%"></div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;font-size:11px">
+              <span style="width:46px;font-weight:700;color:var(--orange)">${bB.shortLabel}</span>
+              <div class="progress-track" style="flex:1;height:8px">
+                <div class="progress-fill" style="background:var(--orange);width:${bB.hasOrders ? Math.max(4, Math.round((bB.totalRevenue / maxCmp) * 100)) : 0}%"></div>
+              </div>
+            </div>
+          </div>
         </div>`;
     }
 
@@ -1692,6 +2092,8 @@
     function setReportPeriod(period) {
       state.reportPeriod = period;
       state.selectedPeriodKey = '__ALL__';
+      state.compareKeyA = null;
+      state.compareKeyB = null;
       render();
     }
     function setSelectedPeriodKey(key) {
@@ -1701,6 +2103,150 @@
     function togglePeriodBar(key) {
       state.selectedPeriodKey = state.selectedPeriodKey === key ? '__ALL__' : key;
       render();
+    }
+    function toggleCompareMode() {
+      state.compareMode = !state.compareMode;
+      render();
+    }
+    function setCompareKey(slot, key) {
+      if (slot === 'A') state.compareKeyA = key;
+      else state.compareKeyB = key;
+      render();
+    }
+    function setReportFromDate(val) {
+      if (!val) return;
+      state.reportFromDate = val;
+      state.selectedPeriodKey = '__ALL__';
+      state.compareKeyA = null;
+      state.compareKeyB = null;
+      render();
+    }
+    function setReportToDate(val) {
+      if (!val) return;
+      state.reportToDate = val;
+      state.selectedPeriodKey = '__ALL__';
+      state.compareKeyA = null;
+      state.compareKeyB = null;
+      render();
+    }
+    function applyReportPreset(presetKey) {
+      const now = new Date();
+      const y = now.getFullYear();
+      if (presetKey === 'THIS_MONTH') {
+        state.reportFromDate = toIsoDate(new Date(y, now.getMonth(), 1));
+        state.reportToDate = toIsoDate(now);
+      } else if (presetKey === 'THREE_M') {
+        state.reportFromDate = toIsoDate(new Date(y, now.getMonth() - 2, 1));
+        state.reportToDate = toIsoDate(now);
+      } else if (presetKey === 'SIX_M') {
+        state.reportFromDate = toIsoDate(new Date(y, now.getMonth() - 5, 1));
+        state.reportToDate = toIsoDate(now);
+      } else if (presetKey === 'YEAR') {
+        state.reportFromDate = `${y}-01-01`;
+        state.reportToDate = `${y}-12-31`;
+      }
+      state.selectedPeriodKey = '__ALL__';
+      state.compareKeyA = null;
+      state.compareKeyB = null;
+      render();
+    }
+
+    function getRecordsInPeriod(periodKey) {
+      const startBound = parseLocalDate(state.reportFromDate, false);
+      const endBound = parseLocalDate(state.reportToDate, true);
+      return state.salesRecords.filter((rec) => {
+        if ((rec.status || 'ACTIVE') !== 'ACTIVE') return false;
+        const d = new Date(rec.createdAt);
+        if (d < startBound || d > endBound) return false;
+        return getPeriodMeta(d, state.reportPeriod).key === periodKey;
+      });
+    }
+
+    function openPeriodOrdersDialog(periodKey) {
+      if (!isAdmin()) return;
+      const buckets = aggregateReportsInRange(
+        state.salesRecords,
+        state.reportPeriod,
+        state.reportFromDate,
+        state.reportToDate
+      );
+      const bucket = buckets.find((b) => b.key === periodKey);
+      const recs = getRecordsInPeriod(periodKey);
+      const periodLabel = bucket ? bucket.label : periodKey;
+
+      document.getElementById('editDialogContent').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <h3 style="font-size:15.5px;font-weight:800">Admin: Đơn trong ${escapeHtml(periodLabel)}</h3>
+          <button class="icon-btn" onclick="closeEditDialog()"><span class="material-symbols-rounded">close</span></button>
+        </div>
+        ${recs.length === 0 ? `
+          <p style="font-size:12.5px;color:var(--text-muted);padding:12px 0">Không còn đơn hiệu lực nào trong kỳ này.</p>
+        ` : `
+          <div style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;margin-bottom:12px">
+            ${recs.map((rec) => `
+              <div class="list-card" style="padding:9px 10px">
+                <div style="min-width:0;flex:1">
+                  <div style="font-weight:700;font-size:13px">${rec.quantity}x ${escapeHtml(rec.drinkName)} (${rec.size})</div>
+                  <div style="font-size:11.5px;color:var(--text-muted)">${formatDateTime(rec.createdAt)} • <strong style="color:var(--primary)">${formatVnd(rec.totalAmount)}</strong></div>
+                </div>
+                <div style="display:flex;align-items:center;gap:2px;flex-shrink:0">
+                  <button class="icon-btn" style="padding:4px" title="Sửa đơn" onclick="openAdminEditDbDialog('${rec.id}', '${escapeHtml(periodKey)}')">
+                    <span class="material-symbols-rounded" style="font-size:18px;color:var(--primary)">edit</span>
+                  </button>
+                  <button class="icon-btn" style="padding:4px" title="Xoá đơn" onclick="openAdminDeleteDbDialog('${rec.id}', '${escapeHtml(periodKey)}')">
+                    <span class="material-symbols-rounded" style="font-size:18px;color:var(--danger)">delete</span>
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          ${recs.length > 0 ? `
+            <button class="btn-text" style="color:var(--danger);font-size:12.5px" onclick="openConfirmDeletePeriodDialog('${escapeHtml(periodKey)}')">
+              Xoá toàn bộ kỳ (${recs.length} đơn)
+            </button>` : '<span></span>'}
+          <button class="btn-primary" style="padding:8px 14px;font-size:12.5px" onclick="closeEditDialog()">Đóng</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function openConfirmDeletePeriodDialog(periodKey) {
+      if (!isAdmin()) return;
+      const buckets = aggregateReportsInRange(
+        state.salesRecords,
+        state.reportPeriod,
+        state.reportFromDate,
+        state.reportToDate
+      );
+      const bucket = buckets.find((b) => b.key === periodKey);
+      const recs = getRecordsInPeriod(periodKey);
+      const label = bucket ? bucket.label : periodKey;
+
+      document.getElementById('editDialogContent').innerHTML = `
+        <h3 style="margin-bottom:8px;font-size:16px;color:var(--danger)">Admin: Xoá Báo Cáo Kỳ</h3>
+        <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
+          Xoá toàn bộ <strong>${recs.length} đơn hiệu lực</strong> trong <strong>${escapeHtml(label)}</strong> (tổng doanh thu ${formatVnd(bucket ? bucket.totalRevenue : 0)}) khỏi DB và Báo cáo?
+        </p>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="btn-text" onclick="closeEditDialog()">Huỷ</button>
+          <button class="btn-primary" style="background:var(--danger)" onclick="confirmDeletePeriodRecords('${escapeHtml(periodKey)}')">Xoá kỳ này</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function confirmDeletePeriodRecords(periodKey) {
+      if (!isAdmin()) return;
+      const recs = getRecordsInPeriod(periodKey);
+      if (!recs.length) {
+        closeEditDialog();
+        return;
+      }
+      removeSalesRecordsByIds(new Set(recs.map((r) => r.id)));
+      saveStorage();
+      closeEditDialog();
+      render();
+      showSnackbar(`Admin đã xoá ${recs.length} đơn trong kỳ ${periodKey}`);
     }
 
     // ==========================================
