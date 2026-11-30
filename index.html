@@ -1158,11 +1158,22 @@
         printerModel: 'ANTECH AP3120USE',
         autoPrint: true,
         command: 'ESCPOS',
-        paperSize: '50x30mm',
+        paperSize: '50x30',
+        leftOffsetMm: 8,
+        gapMm: 2,
         lastStatus: '',
         lastBytes: 0,
         previewTs: 0,
       },
+    };
+
+    const PAPER_PRESETS = {
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', leftOffsetMm: 8, gapMm: 2 },
+      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', leftOffsetMm: 12, gapMm: 2 },
+      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', leftOffsetMm: 8, gapMm: 2 },
+      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', leftOffsetMm: 14, gapMm: 2 },
+      'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', leftOffsetMm: 4, gapMm: 0 },
+      'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', leftOffsetMm: 0, gapMm: 0 },
     };
 
     function isAdmin() {
@@ -1189,6 +1200,14 @@
           const parsedP = JSON.parse(p);
           state.printer.autoPrint = parsedP.autoPrint !== false;
           state.printer.command = parsedP.command === 'TSPL' ? 'TSPL' : 'ESCPOS';
+          const ps = PAPER_PRESETS[parsedP.paperSize] ? parsedP.paperSize : '50x30';
+          state.printer.paperSize = ps;
+          state.printer.leftOffsetMm = typeof parsedP.leftOffsetMm === 'number'
+            ? parsedP.leftOffsetMm
+            : PAPER_PRESETS[ps].leftOffsetMm;
+          state.printer.gapMm = typeof parsedP.gapMm === 'number'
+            ? parsedP.gapMm
+            : PAPER_PRESETS[ps].gapMm;
         } catch (_) {}
       }
 
@@ -1504,10 +1523,10 @@
         </button>`;
 
       const printerBtnHtml = `
-        <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình &amp; In bill USB 50x30mm" style="padding:4px 8px;gap:4px">
+        <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình khổ giấy &amp; In bill USB" style="padding:4px 8px;gap:4px">
           <span id="printerDot" style="width:7px;height:7px;border-radius:50%;background:${state.printer.connected ? '#2e7d32' : '#9e9e9e'};display:inline-block"></span>
           <span class="material-symbols-rounded" style="font-size:14px">print</span>
-          50x30
+          <span id="printerPaperTag">${escapeHtml(state.printer.paperSize)}</span>
         </button>`;
 
       const userChipHtml = `
@@ -3525,6 +3544,9 @@
         JSON.stringify({
           autoPrint: state.printer.autoPrint,
           command: state.printer.command,
+          paperSize: state.printer.paperSize,
+          leftOffsetMm: state.printer.leftOffsetMm,
+          gapMm: state.printer.gapMm,
         })
       );
     }
@@ -3532,6 +3554,8 @@
     function updatePrinterPillDom() {
       const dot = document.getElementById('printerDot');
       if (dot) dot.style.background = state.printer.connected ? '#2e7d32' : '#9e9e9e';
+      const tag = document.getElementById('printerPaperTag');
+      if (tag) tag.textContent = state.printer.paperSize;
     }
 
     async function checkPrinterStatus(refreshDialog = false) {
@@ -3564,6 +3588,9 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             command,
+            paperSize: state.printer.paperSize,
+            leftOffsetMm: state.printer.leftOffsetMm,
+            gapMm: state.printer.gapMm,
             orders: records,
             isTest: false,
           }),
@@ -3576,9 +3603,9 @@
         state.printer.devicePath = data.devicePath || state.printer.devicePath;
         state.printer.lastBytes = data.bytesWritten || 0;
         state.printer.previewTs = Date.now();
-        state.printer.lastStatus = `Đã in ${data.ticketsPrinted} tem 50x30 (${data.command}, ${data.bytesWritten} bytes)`;
+        state.printer.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}, lề ${data.leftOffsetMm}mm, ${data.bytesWritten} bytes)`;
         updatePrinterPillDom();
-        showSnackbar(`Đã in ${data.ticketsPrinted} bill 50x30 (${data.command}) ra ANTECH AP3120USE!`);
+        showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) ra ${state.printer.printerModel}!`);
         return true;
       } catch (err) {
         if (!silent) {
@@ -3593,6 +3620,30 @@
       const rec = state.salesRecords.find((r) => r.id === recordId);
       if (!rec) return;
       printOrderRecords([rec], false);
+    }
+
+    async function feedOneLabel() {
+      try {
+        const res = await fetch(`${getPrintBridgeBase()}/api/printer/feed`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command: state.printer.command,
+            paperSize: state.printer.paperSize,
+            leftOffsetMm: state.printer.leftOffsetMm,
+            gapMm: state.printer.gapMm,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        state.printer.lastStatus = `Đã đẩy 1 bước giấy ${data.paperSize} (${data.bytesWritten} bytes)`;
+        if (document.getElementById('editDialogOverlay').classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+        showSnackbar(`Đã đẩy 1 tem ${data.paperSize} để căn mép`);
+      } catch (err) {
+        showSnackbar(`Lỗi đẩy giấy: ${err.message || err}`);
+      }
     }
 
     async function testPrint50x30(cmd) {
@@ -3618,6 +3669,30 @@
       renderPrinterDialogContent();
     }
 
+    function setPrinterPaperSize(key) {
+      const preset = PAPER_PRESETS[key] || PAPER_PRESETS['50x30'];
+      state.printer.paperSize = PAPER_PRESETS[key] ? key : '50x30';
+      state.printer.leftOffsetMm = preset.leftOffsetMm;
+      state.printer.gapMm = preset.gapMm;
+      savePrinterConfig();
+      updatePrinterPillDom();
+      renderPrinterDialogContent();
+    }
+
+    function setPrinterOffset(val) {
+      const num = parseFloat(val);
+      if (isNaN(num) || num < 0 || num > 30) return;
+      state.printer.leftOffsetMm = num;
+      savePrinterConfig();
+    }
+
+    function setPrinterGap(val) {
+      const num = parseFloat(val);
+      if (isNaN(num) || num < 0 || num > 15) return;
+      state.printer.gapMm = num;
+      savePrinterConfig();
+    }
+
     function toggleAutoPrint(checked) {
       state.printer.autoPrint = Boolean(checked);
       savePrinterConfig();
@@ -3625,13 +3700,14 @@
 
     function renderPrinterDialogContent() {
       const p = state.printer;
+      const preset = PAPER_PRESETS[p.paperSize] || PAPER_PRESETS['50x30'];
       const previewUrl = p.previewTs
         ? `${getPrintBridgeBase()}/last_printed_50x30.png?t=${p.previewTs}`
         : `${getPrintBridgeBase()}/last_printed_50x30.png`;
 
       document.getElementById('editDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <h3 style="font-size:15.5px;font-weight:800">Máy In Bill USB (50 x 30 mm)</h3>
+          <h3 style="font-size:15.5px;font-weight:800">Máy In Bill USB &amp; Khổ Giấy</h3>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeEditDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
@@ -3643,12 +3719,30 @@
             <span class="status-badge ${p.connected ? 'badge-active' : 'badge-adjusted'}">${p.connected ? 'ĐÃ KẾT NỐI USB' : 'CHƯA KẾT NỐI'}</span>
           </div>
           <div style="font-size:11px;color:var(--text-muted);margin-top:3px;word-break:break-all">
-            Khổ giấy: <strong>50 x 30 mm (203 DPI)</strong>${p.devicePath ? `<br/>Cổng: <code>USB\\VID_0FE6&amp;PID_811E</code>` : ''}
+            Khổ đang chọn: <strong>${escapeHtml(preset.label)}</strong>${p.devicePath ? `<br/>Cổng: <code>USB\\VID_0FE6&amp;PID_811E</code>` : ''}
           </div>
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:4px;font-weight:600;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
         </div>
 
-        <div class="input-group" style="margin-bottom:9px">
+        <div class="input-group" style="margin-bottom:8px">
+          <label>Kích thước giấy tiêu chuẩn</label>
+          <select class="select-box" id="dlgPaperSizeSelect" onchange="setPrinterPaperSize(this.value)">
+            ${Object.entries(PAPER_PRESETS).map(([k, v]) => `<option value="${k}" ${p.paperSize === k ? 'selected' : ''}>${escapeHtml(v.label)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+          <div>
+            <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Lề trái dịch ngang (mm)</div>
+            <input type="number" step="0.5" min="0" max="25" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterOffset" value="${p.leftOffsetMm}" onchange="setPrinterOffset(this.value)" />
+          </div>
+          <div>
+            <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Khe hở giữa 2 tem (mm)</div>
+            <input type="number" step="0.5" min="0" max="10" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterGap" value="${p.gapMm}" onchange="setPrinterGap(this.value)" />
+          </div>
+        </div>
+
+        <div class="input-group" style="margin-bottom:8px">
           <label>Chuẩn lệnh in đang bật trên máy ANTECH</label>
           <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:4px 0 0">
             <button type="button" class="chip ${p.command === 'ESCPOS' ? 'selected' : ''}" onclick="setPrinterCommand('ESCPOS')">ESC/POS (Theo tem)</button>
@@ -3656,25 +3750,29 @@
           </div>
         </div>
 
-        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:10px;cursor:pointer">
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:9px;cursor:pointer">
           <input type="checkbox" ${p.autoPrint ? 'checked' : ''} onchange="toggleAutoPrint(this.checked)" />
-          Tự động in bill 50x30 ngay khi bấm Lưu đơn
+          Tự động in ngay khi bấm Lưu đơn
         </label>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
-          <button type="button" class="btn-primary" style="padding:9px 10px;font-size:12px" onclick="testPrint50x30('ESCPOS')">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
+          <button type="button" class="btn-primary" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('ESCPOS')">
             <span class="material-symbols-rounded" style="font-size:16px">print</span>
             In Test ESC/POS
           </button>
-          <button type="button" class="btn-outlined" style="padding:9px 10px;font-size:12px" onclick="testPrint50x30('TSPL')">
+          <button type="button" class="btn-outlined" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('TSPL')">
             <span class="material-symbols-rounded" style="font-size:16px">print</span>
             In Test TSPL
           </button>
         </div>
+        <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 10px;margin-bottom:9px" onclick="feedOneLabel()">
+          <span class="material-symbols-rounded" style="font-size:16px">swap_horiz</span>
+          Đẩy 1 tem / Căn mép (${escapeHtml(p.paperSize)})
+        </button>
 
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
-          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap 50x30mm</div>
-          <img src="${previewUrl}" alt="Mẫu bill 50x30mm" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" onerror="this.style.display='none'" />
+          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap (${escapeHtml(p.paperSize)})</div>
+          <img src="${previewUrl}" alt="Mẫu tem in" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" onerror="this.style.display='none'" />
         </div>`;
     }
 
