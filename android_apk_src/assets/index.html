@@ -985,6 +985,7 @@
       toppings: 'web_pos_toppings_v3',
       sales: 'web_pos_sales_v3',
       auditLogs: 'web_pos_audit_logs_v1',
+      printerCfg: 'web_pos_printer_cfg_v1',
     };
 
     const MENU_CATEGORIES = [
@@ -1151,6 +1152,17 @@
       cart: [],
       sheetState: null,
       modifyState: null,
+      printer: {
+        connected: false,
+        devicePath: '',
+        printerModel: 'ANTECH AP3120USE',
+        autoPrint: true,
+        command: 'ESCPOS',
+        paperSize: '50x30mm',
+        lastStatus: '',
+        lastBytes: 0,
+        previewTs: 0,
+      },
     };
 
     function isAdmin() {
@@ -1170,6 +1182,15 @@
       const t = localStorage.getItem(STORAGE_KEYS.toppings);
       const s = localStorage.getItem(STORAGE_KEYS.sales);
       const a = localStorage.getItem(STORAGE_KEYS.auditLogs);
+      const p = localStorage.getItem(STORAGE_KEYS.printerCfg);
+
+      if (p) {
+        try {
+          const parsedP = JSON.parse(p);
+          state.printer.autoPrint = parsedP.autoPrint !== false;
+          state.printer.command = parsedP.command === 'TSPL' ? 'TSPL' : 'ESCPOS';
+        } catch (_) {}
+      }
 
       state.users = u ? JSON.parse(u) : [];
       if (!state.users.some((x) => x.username.toLowerCase() === 'admin')) {
@@ -1482,6 +1503,13 @@
           Cài ĐT
         </button>`;
 
+      const printerBtnHtml = `
+        <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình &amp; In bill USB 50x30mm" style="padding:4px 8px;gap:4px">
+          <span id="printerDot" style="width:7px;height:7px;border-radius:50%;background:${state.printer.connected ? '#2e7d32' : '#9e9e9e'};display:inline-block"></span>
+          <span class="material-symbols-rounded" style="font-size:14px">print</span>
+          50x30
+        </button>`;
+
       const userChipHtml = `
         <span class="status-chip" title="${escapeHtml(state.currentUser.displayName)}">
           <span class="material-symbols-rounded" style="font-size:14px">${isAdmin() ? 'admin_panel_settings' : 'person'}</span>
@@ -1495,7 +1523,7 @@
 
       if (state.currentTab === 0) {
         titleEl.textContent = 'Chọn Món (POS)';
-        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${userChipHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${userChipHtml}${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         renderPosScreen(bodyEl, cartEl);
       } else if (state.currentTab === 1 && isAdmin()) {
         titleEl.textContent = 'Thiết Lập Giá';
@@ -1506,6 +1534,7 @@
               <button class="icon-btn" title="Xoá toàn bộ dữ liệu" onclick="resetAllData()">
                 <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
               </button>` : ''}
+            ${printerBtnHtml}
             ${installBtnHtml}
             ${logoutBtnHtml}
           </div>`;
@@ -1515,15 +1544,15 @@
         renderMenuPriceScreen(bodyEl);
       } else if (state.currentTab === 2 && isAdmin()) {
         titleEl.textContent = 'Lịch Sử DB & Audit';
-        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${installBtnHtml}${logoutBtnHtml}</div>`;
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         renderHistoryScreen(bodyEl);
       } else if (state.currentTab === 3 && isAdmin()) {
         titleEl.textContent = 'Báo Cáo Doanh Thu';
-        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${installBtnHtml}${logoutBtnHtml}</div>`;
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         renderReportsScreen(bodyEl);
       } else if (state.currentTab === 4 && isAdmin()) {
         titleEl.textContent = 'Quản Lý Nhân Viên';
-        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${installBtnHtml}${logoutBtnHtml}</div>`;
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         fabEl.style.display = 'flex';
         document.getElementById('mainFabIcon').textContent = 'person_add';
         document.getElementById('mainFabLabel').textContent = 'Tạo nhân viên';
@@ -1934,6 +1963,9 @@
                   </span>
                   <div style="display:flex;align-items:center;gap:4px">
                     <span class="status-badge ${badgeClass}">${badgeText}</span>
+                    <button class="icon-btn" style="padding:3px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')">
+                      <span class="material-symbols-rounded" style="font-size:17px;color:var(--indigo)">print</span>
+                    </button>
                     ${isAdmin() ? `
                       <button class="icon-btn" style="padding:3px" title="Admin sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')">
                         <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span>
@@ -2740,6 +2772,9 @@
       closeCustomizeSheet();
       render();
       showSnackbar(`Đã lưu 1 món (${formatVnd(rec.totalAmount)}) vào Database!`);
+      if (state.printer.autoPrint) {
+        printOrderRecords([rec], true);
+      }
     }
 
     function clearCart() { state.cart = []; render(); }
@@ -2755,6 +2790,9 @@
       saveStorage();
       render();
       showSnackbar(`Đã lưu ${count} món (${formatVnd(total)}) vào Database!`);
+      if (state.printer.autoPrint) {
+        printOrderRecords(items, true);
+      }
     }
 
     // Session Orders Bottom Sheet (For Staff & Admin to fix/modify without exposing DB)
@@ -2780,6 +2818,9 @@
               Size ${o.size} • Đường ${o.sugarLevel} • ${o.iceLevel} • ${o.toppings.length ? 'Topping: ' + escapeHtml(o.toppings.join(', ')) : 'Không topping'}
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button class="btn-text" style="font-size:12.5px" onclick="printRecordById('${o.id}')">
+                <span class="material-symbols-rounded" style="font-size:16px">print</span> In 50x30
+              </button>
               <button class="btn-text" style="color:var(--danger);font-size:12.5px" onclick="openVoidOrderDialog('${o.id}')">
                 <span class="material-symbols-rounded" style="font-size:16px">cancel</span> Huỷ đơn
               </button>
@@ -3463,9 +3504,190 @@
       catch (_) { showSnackbar(`Link truy cập: ${url}`); }
     }
 
+    // ==========================================
+    // DIRECT USB THERMAL PRINTER BRIDGE (50x30mm)
+    // ==========================================
+    function getPrintBridgeBase() {
+      if (
+        !IS_NATIVE_APK &&
+        (window.location.hostname === 'localhost' ||
+          window.location.hostname === '127.0.0.1' ||
+          window.location.port === '8090')
+      ) {
+        return window.location.origin;
+      }
+      return 'http://localhost:8090';
+    }
+
+    function savePrinterConfig() {
+      localStorage.setItem(
+        STORAGE_KEYS.printerCfg,
+        JSON.stringify({
+          autoPrint: state.printer.autoPrint,
+          command: state.printer.command,
+        })
+      );
+    }
+
+    function updatePrinterPillDom() {
+      const dot = document.getElementById('printerDot');
+      if (dot) dot.style.background = state.printer.connected ? '#2e7d32' : '#9e9e9e';
+    }
+
+    async function checkPrinterStatus(refreshDialog = false) {
+      try {
+        const res = await fetch(`${getPrintBridgeBase()}/api/printer/status`);
+        const data = await res.json();
+        state.printer.connected = Boolean(data.connected);
+        state.printer.devicePath = data.devicePath || '';
+        state.printer.printerModel = data.printerModel || 'ANTECH AP3120USE';
+        state.printer.lastStatus = state.printer.connected
+          ? 'Đã kết nối USB'
+          : 'Không tìm thấy máy in USB';
+      } catch (_) {
+        state.printer.connected = false;
+        state.printer.devicePath = '';
+        state.printer.lastStatus = 'Chưa chạy usb_print_server.py trên máy tính (port 8090)';
+      }
+      updatePrinterPillDom();
+      if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
+        renderPrinterDialogContent();
+      }
+    }
+
+    async function printOrderRecords(records, silent = false, forceCommand = null) {
+      if (!records || !records.length) return false;
+      const command = forceCommand || state.printer.command || 'ESCPOS';
+      try {
+        const res = await fetch(`${getPrintBridgeBase()}/api/printer/print`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command,
+            orders: records,
+            isTest: false,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        state.printer.connected = true;
+        state.printer.devicePath = data.devicePath || state.printer.devicePath;
+        state.printer.lastBytes = data.bytesWritten || 0;
+        state.printer.previewTs = Date.now();
+        state.printer.lastStatus = `Đã in ${data.ticketsPrinted} tem 50x30 (${data.command}, ${data.bytesWritten} bytes)`;
+        updatePrinterPillDom();
+        showSnackbar(`Đã in ${data.ticketsPrinted} bill 50x30 (${data.command}) ra ANTECH AP3120USE!`);
+        return true;
+      } catch (err) {
+        if (!silent) {
+          showSnackbar(`Lỗi in USB: ${err.message || err}`);
+        }
+        state.printer.lastStatus = `Lỗi in: ${err.message || err}`;
+        return false;
+      }
+    }
+
+    function printRecordById(recordId) {
+      const rec = state.salesRecords.find((r) => r.id === recordId);
+      if (!rec) return;
+      printOrderRecords([rec], false);
+    }
+
+    async function testPrint50x30(cmd) {
+      const testOrder = {
+        drinkName: 'Cà phê kem buôn mê',
+        size: 'M',
+        sugarLevel: '70%',
+        iceLevel: 'Ít đá',
+        toppings: ['Kem Muối'],
+        quantity: 1,
+        totalAmount: 34000,
+        createdAt: new Date().toISOString(),
+      };
+      const ok = await printOrderRecords([testOrder], false, cmd);
+      if (ok && document.getElementById('editDialogOverlay').classList.contains('open')) {
+        renderPrinterDialogContent();
+      }
+    }
+
+    function setPrinterCommand(cmd) {
+      state.printer.command = cmd === 'TSPL' ? 'TSPL' : 'ESCPOS';
+      savePrinterConfig();
+      renderPrinterDialogContent();
+    }
+
+    function toggleAutoPrint(checked) {
+      state.printer.autoPrint = Boolean(checked);
+      savePrinterConfig();
+    }
+
+    function renderPrinterDialogContent() {
+      const p = state.printer;
+      const previewUrl = p.previewTs
+        ? `${getPrintBridgeBase()}/last_printed_50x30.png?t=${p.previewTs}`
+        : `${getPrintBridgeBase()}/last_printed_50x30.png`;
+
+      document.getElementById('editDialogContent').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <h3 style="font-size:15.5px;font-weight:800">Máy In Bill USB (50 x 30 mm)</h3>
+          <button class="icon-btn" style="width:30px;height:30px" onclick="closeEditDialog()">
+            <span class="material-symbols-rounded" style="font-size:20px">close</span>
+          </button>
+        </div>
+
+        <div style="padding:9px 11px;border-radius:12px;margin-bottom:10px;border:1px solid ${p.connected ? '#a5d6a7' : '#ffcc80'};background:${p.connected ? '#e8f5e9' : '#fff3e0'};font-size:12px;line-height:1.4">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <strong>${escapeHtml(p.printerModel)}</strong>
+            <span class="status-badge ${p.connected ? 'badge-active' : 'badge-adjusted'}">${p.connected ? 'ĐÃ KẾT NỐI USB' : 'CHƯA KẾT NỐI'}</span>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:3px;word-break:break-all">
+            Khổ giấy: <strong>50 x 30 mm (203 DPI)</strong>${p.devicePath ? `<br/>Cổng: <code>USB\\VID_0FE6&amp;PID_811E</code>` : ''}
+          </div>
+          ${p.lastStatus ? `<div style="font-size:11px;margin-top:4px;font-weight:600;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
+        </div>
+
+        <div class="input-group" style="margin-bottom:9px">
+          <label>Chuẩn lệnh in đang bật trên máy ANTECH</label>
+          <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:4px 0 0">
+            <button type="button" class="chip ${p.command === 'ESCPOS' ? 'selected' : ''}" onclick="setPrinterCommand('ESCPOS')">ESC/POS (Theo tem)</button>
+            <button type="button" class="chip ${p.command === 'TSPL' ? 'selected' : ''}" onclick="setPrinterCommand('TSPL')">TSPL (Tem decal)</button>
+          </div>
+        </div>
+
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:10px;cursor:pointer">
+          <input type="checkbox" ${p.autoPrint ? 'checked' : ''} onchange="toggleAutoPrint(this.checked)" />
+          Tự động in bill 50x30 ngay khi bấm Lưu đơn
+        </label>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+          <button type="button" class="btn-primary" style="padding:9px 10px;font-size:12px" onclick="testPrint50x30('ESCPOS')">
+            <span class="material-symbols-rounded" style="font-size:16px">print</span>
+            In Test ESC/POS
+          </button>
+          <button type="button" class="btn-outlined" style="padding:9px 10px;font-size:12px" onclick="testPrint50x30('TSPL')">
+            <span class="material-symbols-rounded" style="font-size:16px">print</span>
+            In Test TSPL
+          </button>
+        </div>
+
+        <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
+          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap 50x30mm</div>
+          <img src="${previewUrl}" alt="Mẫu bill 50x30mm" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" onerror="this.style.display='none'" />
+        </div>`;
+    }
+
+    function openPrinterDialog() {
+      renderPrinterDialogContent();
+      document.getElementById('editDialogOverlay').classList.add('open');
+      checkPrinterStatus(true);
+    }
+
     // Boot
     loadStorage();
     render();
+    checkPrinterStatus(false);
   </script>
 </body>
 </html>
