@@ -353,12 +353,13 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         scale = min(w / 368.0, h / 200.0)
         scale = max(0.72, min(1.35, scale))
 
-        f_hdr = _make_font(max(13, int(15 * scale)), bold=True)
-        f_small = _make_font(max(12, int(14 * scale)), bold=False)
-        f_drink = _make_font(max(17, int(21 * scale)), bold=True)
-        f_opt = _make_font(max(13, int(16 * scale)), bold=False)
-        f_total_lbl = _make_font(max(13, int(16 * scale)), bold=True)
-        f_total_val = _make_font(max(18, int(22 * scale)), bold=True)
+        f_hdr = _make_font(max(12, int(14 * scale)), bold=True)
+        f_small = _make_font(max(11, int(13 * scale)), bold=False)
+        f_cust = _make_font(max(13, int(15 * scale)), bold=True)
+        f_drink = _make_font(max(16, int(19 * scale)), bold=True)
+        f_opt = _make_font(max(12, int(15 * scale)), bold=False)
+        f_total_lbl = _make_font(max(12, int(15 * scale)), bold=True)
+        f_total_val = _make_font(max(17, int(21 * scale)), bold=True)
 
         pad_x = 8
         created_at = order.get('createdAt') or ''
@@ -369,21 +370,38 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             time_str = datetime.now().strftime('%H:%M %d/%m')
 
         cup_suffix = f' • Ly {cup_index}/{cup_total}' if cup_total > 1 else ''
-        hdr_bottom = max(24, int(26 * scale))
-        _draw_text(hdc, f_hdr, 'POS BÁN NƯỚC', pad_x, 3, w // 2 + 12, hdr_bottom, DT_LEFT)
-        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 4, w - pad_x, hdr_bottom, DT_RIGHT)
+        hdr_bottom = max(21, int(22 * scale))
+        _draw_text(hdc, f_hdr, 'CÀ CÊ', pad_x, 2, w // 2 + 12, hdr_bottom, DT_LEFT)
+        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 3, w - pad_x, hdr_bottom, DT_RIGHT)
 
-        rule1_y = hdr_bottom + 2
+        rule1_y = hdr_bottom + 1
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule1_y, w - pad_x, rule1_y + 2)), black_brush)
+
+        cust_raw = str(order.get('customerName') or '').strip()
+        cust_label = f'Khách: {cust_raw}' if cust_raw else 'Khách: Khách lẻ'
+        pm_raw = str(order.get('paymentMethod') or 'CASH').upper()
+        pm_tag = '[CK]' if pm_raw == 'TRANSFER' else '[TM]'
+
+        cust_top = rule1_y + 3
+        cust_h = max(18, int(20 * scale))
+        pm_w = max(46, int(52 * scale))
+        _draw_text(
+            hdc, f_cust, cust_label,
+            pad_x, cust_top, w - pad_x - pm_w, cust_top + cust_h, DT_LEFT | DT_END_ELLIPSIS
+        )
+        _draw_text(
+            hdc, f_cust, pm_tag,
+            w - pad_x - pm_w, cust_top, w - pad_x, cust_top + cust_h, DT_RIGHT
+        )
 
         qty = int(order.get('quantity') or 1)
         drink_name = str(order.get('drinkName') or 'Đồ uống')
         size = str(order.get('size') or 'M')
 
-        footer_h = max(32, int(38 * scale))
-        rule2_y = h - footer_h - 4
-        body_top = rule1_y + 5
-        drink_bottom = min(rule2_y - 34, body_top + int(50 * scale))
+        footer_h = max(30, int(35 * scale))
+        rule2_y = h - footer_h - 3
+        body_top = cust_top + cust_h + 2
+        drink_bottom = min(rule2_y - 32, body_top + int(44 * scale))
 
         _draw_text(
             hdc, f_drink, f'{qty}x {drink_name} ({size})',
@@ -391,7 +409,7 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         )
 
         opt_top = drink_bottom + 2
-        opt_line_h = max(18, int(21 * scale))
+        opt_line_h = max(17, int(19 * scale))
         sugar = str(order.get('sugarLevel') or '100%')
         ice = str(order.get('iceLevel') or 'Bình thường')
         _draw_text(
@@ -400,7 +418,7 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         )
 
         top_top = opt_top + opt_line_h + 1
-        if top_top + 14 < rule2_y:
+        if top_top + 13 < rule2_y:
             toppings = order.get('toppings') or []
             top_text = '+ ' + ', '.join(str(t) for t in toppings) if toppings else 'Không topping'
             _draw_text(
@@ -411,7 +429,7 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + 2)), black_brush)
         _draw_text(
             hdc, f_total_lbl, f'TỔNG ({paper_key}):',
-            pad_x, rule2_y + 8, w // 2, h - 2, DT_LEFT
+            pad_x, rule2_y + 7, w // 2, h - 2, DT_LEFT
         )
         _draw_text(
             hdc, f_total_val, format_vnd(order.get('totalAmount', 0)),
@@ -422,7 +440,7 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         buf = (ctypes.c_ubyte * (w * h * 4)).from_address(bits_ptr.value)
         raw_bgra = bytes(buf)
 
-        for font in (f_hdr, f_small, f_drink, f_opt, f_total_lbl, f_total_val):
+        for font in (f_hdr, f_small, f_cust, f_drink, f_opt, f_total_lbl, f_total_val):
             gdi32.DeleteObject(font)
     finally:
         gdi32.SelectObject(hdc, old_bmp)

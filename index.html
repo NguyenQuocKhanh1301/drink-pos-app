@@ -1133,11 +1133,14 @@
       menuSubTab: 0,
       posCategory: 'ALL',
       posSearchQuery: '',
+      currentCustomerName: '',
+      currentPaymentMethod: 'CASH', // CASH | TRANSFER
       menuCategoryFilter: 'ALL',
       menuSearchQuery: '',
       historyFilter: 'ALL', // ALL | ACTIVE | AUDIT
       reportPeriod: 'weekly',
       selectedPeriodKey: '__ALL__',
+      reportStaffFilter: '__ALL__',
       reportFromDate: toIsoDate(new Date(_now.getFullYear(), _now.getMonth() - 2, 1)),
       reportToDate: toIsoDate(_now),
       compareMode: false,
@@ -1178,6 +1181,10 @@
 
     function isAdmin() {
       return Boolean(state.currentUser && state.currentUser.role === 'admin');
+    }
+
+    function formatPaymentMethod(pm) {
+      return String(pm || 'CASH').toUpperCase() === 'TRANSFER' ? 'Chuyển khoản' : 'Tiền mặt';
     }
 
     function loadStorage() {
@@ -1711,6 +1718,46 @@
       render();
     }
 
+    function onCustomerNameInput(val) {
+      state.currentCustomerName = val;
+      const trimmed = val.trim();
+      for (const item of state.cart) {
+        item.customerName = trimmed;
+      }
+      const newCustBtn = document.getElementById('newCustomerBtn');
+      if (newCustBtn) {
+        newCustBtn.style.display = (trimmed || state.cart.length > 0) ? 'inline-flex' : 'none';
+      }
+      const cartLabel = document.getElementById('cartCustomerSummary');
+      if (cartLabel) {
+        cartLabel.textContent = `${trimmed ? 'Khách: ' + trimmed : 'Khách lẻ'} • ${formatPaymentMethod(state.currentPaymentMethod)}`;
+      }
+    }
+
+    function setCurrentPaymentMethod(pm) {
+      state.currentPaymentMethod = pm === 'TRANSFER' ? 'TRANSFER' : 'CASH';
+      for (const item of state.cart) {
+        item.paymentMethod = state.currentPaymentMethod;
+      }
+      const cashBtn = document.getElementById('payCashBtn');
+      const trfBtn = document.getElementById('payTransferBtn');
+      if (cashBtn) cashBtn.classList.toggle('selected', state.currentPaymentMethod !== 'TRANSFER');
+      if (trfBtn) trfBtn.classList.toggle('selected', state.currentPaymentMethod === 'TRANSFER');
+      const cartLabel = document.getElementById('cartCustomerSummary');
+      if (cartLabel) {
+        const cust = state.currentCustomerName.trim();
+        cartLabel.textContent = `${cust ? 'Khách: ' + cust : 'Khách lẻ'} • ${formatPaymentMethod(state.currentPaymentMethod)}`;
+      }
+    }
+
+    function startNewCustomerCycle() {
+      state.currentCustomerName = '';
+      state.currentPaymentMethod = 'CASH';
+      state.cart = [];
+      render();
+      showSnackbar('Đã làm mới chu kỳ cho khách tiếp theo');
+    }
+
     function renderPosScreen(bodyEl, cartEl) {
       const activeDrinks = state.drinks.filter((d) => d.isActive);
       const idSet = new Set(state.sessionOrderIds);
@@ -1740,6 +1787,42 @@
           </button>
         </div>`;
 
+      const customerCycleHtml = activeDrinks.length === 0 ? '' : `
+        <div style="margin:8px 14px 4px;padding:9px 11px;border-radius:14px;background:var(--card-bg);border:1px solid var(--border);box-shadow:var(--shadow-sm)">
+          <div style="display:flex;align-items:center;gap:6px;margin-bottom:7px">
+            <span class="material-symbols-rounded" style="font-size:18px;color:var(--primary)">person</span>
+            <input
+              type="text"
+              id="posCustomerInput"
+              class="input-field"
+              style="padding:6px 10px;font-size:12.5px;border-radius:9px;flex:1"
+              value="${escapeHtml(state.currentCustomerName)}"
+              oninput="onCustomerNameInput(this.value)"
+              placeholder="Tên khách (giữ suốt khi chọn nhiều món)..."
+              aria-label="Tên khách hàng"
+            />
+            <button
+              type="button"
+              id="newCustomerBtn"
+              class="btn-text"
+              style="font-size:11.5px;padding:4px 7px;white-space:nowrap;${(state.currentCustomerName.trim() || state.cart.length > 0) ? '' : 'display:none'}"
+              onclick="startNewCustomerCycle()"
+              title="Làm mới cho khách tiếp theo"
+            >
+              Khách mới
+            </button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="font-size:11.5px;font-weight:700;color:var(--text-muted);white-space:nowrap">Thanh toán:</span>
+            <button type="button" id="payCashBtn" class="chip ${state.currentPaymentMethod !== 'TRANSFER' ? 'selected' : ''}" style="flex:1;padding:5px 8px;font-size:11.5px" onclick="setCurrentPaymentMethod('CASH')">
+              Tiền mặt
+            </button>
+            <button type="button" id="payTransferBtn" class="chip ${state.currentPaymentMethod === 'TRANSFER' ? 'selected' : ''}" style="flex:1;padding:5px 8px;font-size:11.5px" onclick="setCurrentPaymentMethod('TRANSFER')">
+              Chuyển khoản
+            </button>
+          </div>
+        </div>`;
+
       if (activeDrinks.length === 0) {
         bodyEl.innerHTML = `
           ${apkBannerHtml}
@@ -1764,6 +1847,7 @@
         bodyEl.innerHTML = `
           ${apkBannerHtml}
           ${sessionBannerHtml}
+          ${customerCycleHtml}
           <div class="pos-filter-bar">
             <div class="search-box">
               <span class="material-symbols-rounded search-icon">search</span>
@@ -1806,14 +1890,18 @@
 
       if (state.cart.length > 0) {
         const cartTotal = state.cart.reduce((s, r) => s + r.totalAmount, 0);
+        const custText = state.currentCustomerName.trim() ? `Khách: ${escapeHtml(state.currentCustomerName.trim())}` : 'Khách lẻ';
         cartEl.innerHTML = `
           <div class="cart-bar">
-            <div class="cart-header">
-              <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px">
+            <div class="cart-header" style="margin-bottom:4px">
+              <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px">
                 <span class="material-symbols-rounded" style="color:var(--primary)">shopping_bag</span>
                 Đơn đang chọn (${state.cart.length} món)
               </div>
               <button class="btn-text" onclick="clearCart()">Xoá giỏ</button>
+            </div>
+            <div id="cartCustomerSummary" style="font-size:11.5px;font-weight:700;color:var(--primary-dark);margin-bottom:6px">
+              ${custText} • ${formatPaymentMethod(state.currentPaymentMethod)}
             </div>
             <div class="cart-items">
               ${state.cart.map((item, idx) => `
@@ -1830,7 +1918,7 @@
             </div>
             <button class="btn-primary" style="width:100%" onclick="saveCartToDatabase()">
               <span class="material-symbols-rounded" style="font-size:18px">check_circle</span>
-              Lưu Đơn Vào Database • ${formatVnd(cartTotal)}
+              Lưu Đơn &amp; Kết Thúc Khách • ${formatVnd(cartTotal)}
             </button>
           </div>`;
       }
@@ -1999,6 +2087,12 @@
                   <div class="${isMuted ? 'strike' : ''}" style="font-weight:700;font-size:14.5px">${rec.quantity}x ${escapeHtml(rec.drinkName)}</div>
                   <div class="${isMuted ? 'strike' : ''}" style="font-weight:800;font-size:15px;color:var(--primary)">${formatVnd(rec.totalAmount)}</div>
                 </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:4px;font-size:11.5px">
+                  <span style="font-weight:700;color:var(--primary-dark)">Khách: ${escapeHtml(rec.customerName || 'Khách lẻ')}</span>
+                  <span class="status-badge" style="background:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#e3f2fd' : '#e8f5e9'};color:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#1565c0' : '#1b5e20'}">
+                    ${formatPaymentMethod(rec.paymentMethod)}
+                  </span>
+                </div>
                 <div style="font-size:12px;color:var(--text-muted);line-height:1.4">
                   Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${escapeHtml(topText)} • Tạo bởi: @${escapeHtml(rec.createdBy || 'admin')}
                 </div>
@@ -2022,6 +2116,19 @@
 
       document.getElementById('editDialogContent').innerHTML = `
         <h3 style="margin-bottom:10px;font-size:16px">Admin: Sửa Bản Ghi DB</h3>
+        <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:8px">
+          <div class="input-group">
+            <label>Tên khách</label>
+            <input class="input-field" id="admEditCustomer" value="${escapeHtml(rec.customerName || '')}" placeholder="Khách lẻ" />
+          </div>
+          <div class="input-group">
+            <label>Thanh toán</label>
+            <select class="select-box" id="admEditPayment">
+              <option value="CASH" ${(rec.paymentMethod || 'CASH') !== 'TRANSFER' ? 'selected' : ''}>Tiền mặt</option>
+              <option value="TRANSFER" ${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? 'selected' : ''}>Chuyển khoản</option>
+            </select>
+          </div>
+        </div>
         <div class="input-group">
           <label>Tên món</label>
           <input class="input-field" id="admEditDrink" value="${escapeHtml(rec.drinkName)}" />
@@ -2087,6 +2194,8 @@
       const rec = state.salesRecords.find((r) => r.id === recordId);
       if (!rec) return;
 
+      const customerName = document.getElementById('admEditCustomer').value.trim();
+      const paymentMethod = document.getElementById('admEditPayment').value === 'TRANSFER' ? 'TRANSFER' : 'CASH';
       const drinkName = document.getElementById('admEditDrink').value.trim();
       const size = document.getElementById('admEditSize').value;
       const status = document.getElementById('admEditStatus').value;
@@ -2113,6 +2222,8 @@
         nextCreatedAt = updated.toISOString();
       }
 
+      rec.customerName = customerName;
+      rec.paymentMethod = paymentMethod;
       rec.drinkName = drinkName;
       rec.size = size;
       rec.status = status;
@@ -2171,9 +2282,53 @@
       state.sessionOrderIds = state.sessionOrderIds.filter((id) => !idSet.has(id));
     }
 
+    function getReportStaffOptions() {
+      const map = new Map();
+      for (const u of state.users) {
+        map.set(u.username, {
+          id: u.id,
+          username: u.username,
+          displayName: u.displayName || u.username,
+          role: u.role || 'staff',
+        });
+      }
+      for (const r of state.salesRecords) {
+        const uname = r.createdBy || 'admin';
+        if (!map.has(uname)) {
+          map.set(uname, {
+            id: r.createdById || uname,
+            username: uname,
+            displayName: uname,
+            role: uname === 'admin' ? 'admin' : 'staff',
+          });
+        }
+      }
+      return Array.from(map.values());
+    }
+
+    function getReportScopedRecords() {
+      if (!state.reportStaffFilter || state.reportStaffFilter === '__ALL__') {
+        return state.salesRecords;
+      }
+      return state.salesRecords.filter((r) => (r.createdBy || 'admin') === state.reportStaffFilter);
+    }
+
+    function setReportStaffFilter(username) {
+      state.reportStaffFilter = username || '__ALL__';
+      state.selectedPeriodKey = '__ALL__';
+      state.compareKeyA = null;
+      state.compareKeyB = null;
+      render();
+    }
+
     function renderReportsScreen(bodyEl) {
+      const staffOptions = getReportStaffOptions();
+      const validStaff = staffOptions.some((s) => s.username === state.reportStaffFilter);
+      if (!validStaff) state.reportStaffFilter = '__ALL__';
+
+      const scopedRecords = getReportScopedRecords();
       const buckets = aggregateReportsInRange(
-        state.salesRecords,
+        scopedRecords,
         state.reportPeriod,
         state.reportFromDate,
         state.reportToDate
@@ -2189,6 +2344,34 @@
       const totalCups = filtered.reduce((s, b) => s + b.totalCups, 0);
       const totalOrders = filtered.reduce((s, b) => s + b.orderCount, 0);
       const avgPerOrder = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
+
+      // Payment method & per-staff ID summary within active range/period
+      const startBound = parseLocalDate(state.reportFromDate, false);
+      const endBound = parseLocalDate(state.reportToDate, true);
+      const inRangeActiveAll = state.salesRecords.filter((r) => {
+        if ((r.status || 'ACTIVE') !== 'ACTIVE') return false;
+        const d = new Date(r.createdAt);
+        if (d < startBound || d > endBound) return false;
+        if (activeKey !== '__ALL__' && getPeriodMeta(d, state.reportPeriod).key !== activeKey) return false;
+        return true;
+      });
+      const inRangeScoped = state.reportStaffFilter === '__ALL__'
+        ? inRangeActiveAll
+        : inRangeActiveAll.filter((r) => (r.createdBy || 'admin') === state.reportStaffFilter);
+
+      const cashOrders = inRangeScoped.filter((r) => (r.paymentMethod || 'CASH') !== 'TRANSFER');
+      const transferOrders = inRangeScoped.filter((r) => (r.paymentMethod || 'CASH') === 'TRANSFER');
+      const cashRev = cashOrders.reduce((s, r) => s + r.totalAmount, 0);
+      const transferRev = transferOrders.reduce((s, r) => s + r.totalAmount, 0);
+
+      const staffStats = staffOptions.map((st) => {
+        const recs = inRangeActiveAll.filter((r) => (r.createdBy || 'admin') === st.username);
+        const rev = recs.reduce((s, r) => s + r.totalAmount, 0);
+        const cups = recs.reduce((s, r) => s + r.quantity, 0);
+        const cash = recs.filter((r) => (r.paymentMethod || 'CASH') !== 'TRANSFER').reduce((s, r) => s + r.totalAmount, 0);
+        const trf = recs.filter((r) => (r.paymentMethod || 'CASH') === 'TRANSFER').reduce((s, r) => s + r.totalAmount, 0);
+        return { ...st, orderCount: recs.length, cups, revenue: rev, cash, transfer: trf };
+      });
 
       const topDrinks = combineTopDrinks(filtered);
       const chartBuckets = buckets.slice(0, 6).reverse();
@@ -2239,7 +2422,7 @@
               <button class="chip ${isPreset('SIX_M') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('SIX_M')">6 tháng</button>
               <button class="chip ${isPreset('YEAR') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('YEAR')">Năm ${thisYear}</button>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
               <div>
                 <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Từ ngày</div>
                 <input type="date" class="input-field" style="padding:7px 8px;font-size:12px" value="${state.reportFromDate}" aria-label="Từ ngày" onchange="setReportFromDate(this.value)" />
@@ -2248,6 +2431,16 @@
                 <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Đến ngày</div>
                 <input type="date" class="input-field" style="padding:7px 8px;font-size:12px" value="${state.reportToDate}" aria-label="Đến ngày" onchange="setReportToDate(this.value)" />
               </div>
+            </div>
+            <div>
+              <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Báo cáo theo ID nhân viên</div>
+              <select class="select-box" id="reportStaffSelect" style="padding:8px 10px;font-size:12.5px" aria-label="Lọc theo ID nhân viên" onchange="setReportStaffFilter(this.value)">
+                <option value="__ALL__" ${state.reportStaffFilter === '__ALL__' ? 'selected' : ''}>Tất cả nhân viên (${staffOptions.length})</option>
+                ${staffOptions.map((u) => `
+                  <option value="${escapeHtml(u.username)}" ${state.reportStaffFilter === u.username ? 'selected' : ''}>
+                    ${escapeHtml(u.displayName)} (@${escapeHtml(u.username)} • ID: ${escapeHtml(u.id)})
+                  </option>`).join('')}
+              </select>
             </div>
           </div>
 
@@ -2274,6 +2467,34 @@
               <div class="kpi-label">TB / đơn</div>
               <div class="kpi-val" style="color:var(--indigo)">${formatVnd(avgPerOrder)}</div>
             </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="kpi-card" style="background:#f4fbf6;border-color:#c8e6c9">
+              <div class="kpi-label" style="color:#1b5e20;font-weight:700">Tiền mặt (${cashOrders.length} đơn)</div>
+              <div class="kpi-val" style="color:#1b5e20">${formatVnd(cashRev)}</div>
+            </div>
+            <div class="kpi-card" style="background:#f3f8fe;border-color:#bbdefb">
+              <div class="kpi-label" style="color:#1565c0;font-weight:700">Chuyển khoản (${transferOrders.length} đơn)</div>
+              <div class="kpi-val" style="color:#1565c0">${formatVnd(transferRev)}</div>
+            </div>
+          </div>
+
+          <div class="section-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+              <div class="section-title" style="margin-bottom:0">Doanh thu theo từng ID Nhân viên</div>
+              ${state.reportStaffFilter !== '__ALL__' ? `<button class="btn-text" style="font-size:11.5px;padding:2px 6px" onclick="setReportStaffFilter('__ALL__')">Xem tất cả</button>` : ''}
+            </div>
+            ${staffStats.map((st) => `
+              <div class="period-row ${state.reportStaffFilter === st.username ? 'selected' : ''}" onclick="setReportStaffFilter(state.reportStaffFilter === '${escapeHtml(st.username)}' ? '__ALL__' : '${escapeHtml(st.username)}')">
+                <div style="min-width:0;flex:1">
+                  <div style="font-weight:700;font-size:13px">${escapeHtml(st.displayName)} <span style="color:var(--text-muted);font-weight:600">(@${escapeHtml(st.username)})</span></div>
+                  <div style="font-size:11px;color:var(--text-muted)">ID: ${escapeHtml(st.id)} • ${st.orderCount} đơn • ${st.cups} ly</div>
+                  ${st.orderCount > 0 ? `<div style="font-size:11px;color:var(--text-muted)">TM: ${formatVnd(st.cash)} • CK: ${formatVnd(st.transfer)}</div>` : ''}
+                </div>
+                <div style="font-weight:800;font-size:13.5px;color:var(--primary);flex-shrink:0">${st.orderCount > 0 ? formatVnd(st.revenue) : ''}</div>
+              </div>
+            `).join('')}
           </div>
 
           ${buckets.length === 0 ? `
@@ -2563,7 +2784,7 @@
     function getRecordsInPeriod(periodKey) {
       const startBound = parseLocalDate(state.reportFromDate, false);
       const endBound = parseLocalDate(state.reportToDate, true);
-      return state.salesRecords.filter((rec) => {
+      return getReportScopedRecords().filter((rec) => {
         if ((rec.status || 'ACTIVE') !== 'ACTIVE') return false;
         const d = new Date(rec.createdAt);
         if (d < startBound || d > endBound) return false;
@@ -2574,7 +2795,7 @@
     function openPeriodOrdersDialog(periodKey) {
       if (!isAdmin()) return;
       const buckets = aggregateReportsInRange(
-        state.salesRecords,
+        getReportScopedRecords(),
         state.reportPeriod,
         state.reportFromDate,
         state.reportToDate
@@ -2734,10 +2955,36 @@
           <span style="font-weight:600;font-size:14px">Thành tiền:</span>
           <strong style="font-size:19px;color:var(--primary)">${formatVnd(total)}</strong>
         </div>
+        <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:8px;margin-bottom:10px">
+          <input
+            type="text"
+            class="input-field"
+            id="sheetCustomerInput"
+            style="padding:8px 10px;font-size:12.5px"
+            value="${escapeHtml(state.currentCustomerName)}"
+            oninput="onSheetCustomerInput(this.value)"
+            placeholder="Tên khách..."
+            aria-label="Tên khách"
+          />
+          <select class="select-box" style="padding:8px;font-size:12px" onchange="setSheetPaymentMethod(this.value)">
+            <option value="CASH" ${state.currentPaymentMethod !== 'TRANSFER' ? 'selected' : ''}>Tiền mặt</option>
+            <option value="TRANSFER" ${state.currentPaymentMethod === 'TRANSFER' ? 'selected' : ''}>Chuyển khoản</option>
+          </select>
+        </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
           <button class="btn-outlined" onclick="addSheetToCart()"><span class="material-symbols-rounded" style="font-size:18px">add_shopping_cart</span>Thêm vào giỏ</button>
           <button class="btn-primary" onclick="saveSheetImmediately()"><span class="material-symbols-rounded" style="font-size:18px">save</span>Lưu đơn ngay</button>
         </div>`;
+    }
+
+    function onSheetCustomerInput(val) {
+      onCustomerNameInput(val);
+      const topInput = document.getElementById('posCustomerInput');
+      if (topInput) topInput.value = val;
+    }
+
+    function setSheetPaymentMethod(pm) {
+      setCurrentPaymentMethod(pm);
     }
 
     function toggleSheetTopping(id) {
@@ -2764,8 +3011,11 @@
         toppings: chosenToppings.map((t) => t.name),
         quantity: st.quantity,
         totalAmount: total,
+        customerName: state.currentCustomerName.trim(),
+        paymentMethod: state.currentPaymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH',
         status: 'ACTIVE',
         createdBy: state.currentUser ? state.currentUser.username : 'admin',
+        createdById: state.currentUser ? state.currentUser.id : 'admin-default',
         parentRecordId: null,
         replacedById: null,
         adjustmentReason: null,
@@ -2780,13 +3030,15 @@
       state.cart.push(rec);
       closeCustomizeSheet();
       render();
-      showSnackbar(`Đã thêm ${rec.drinkName} vào đơn hiện tại`);
+      showSnackbar(`Đã thêm ${rec.drinkName}${rec.customerName ? ` (Khách: ${rec.customerName})` : ''} vào đơn`);
     }
 
     function saveSheetImmediately() {
       const rec = buildRecordFromSheet();
       state.salesRecords.unshift(rec);
       state.sessionOrderIds.unshift(rec.id);
+      state.currentCustomerName = '';
+      state.currentPaymentMethod = 'CASH';
       saveStorage();
       closeCustomizeSheet();
       render();
@@ -2800,12 +3052,20 @@
     function removeCartItem(idx) { state.cart.splice(idx, 1); render(); }
     function saveCartToDatabase() {
       if (!state.cart.length) return;
+      const finalCustomer = state.currentCustomerName.trim();
+      const finalPayment = state.currentPaymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
       const total = state.cart.reduce((s, r) => s + r.totalAmount, 0);
       const count = state.cart.length;
-      const items = state.cart.slice().reverse();
+      const items = state.cart.slice().reverse().map((r) => ({
+        ...r,
+        customerName: finalCustomer,
+        paymentMethod: finalPayment,
+      }));
       state.salesRecords.unshift(...items);
       state.sessionOrderIds.unshift(...items.map((r) => r.id));
       state.cart = [];
+      state.currentCustomerName = '';
+      state.currentPaymentMethod = 'CASH';
       saveStorage();
       render();
       showSnackbar(`Đã lưu ${count} món (${formatVnd(total)}) vào Database!`);
@@ -2832,6 +3092,9 @@
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
               <strong style="font-size:14.5px">${o.quantity}x ${escapeHtml(o.drinkName)}</strong>
               <strong style="color:var(--primary)">${formatVnd(o.totalAmount)}</strong>
+            </div>
+            <div style="font-size:11.5px;font-weight:700;color:var(--primary-dark);margin-bottom:3px">
+              Khách: ${escapeHtml(o.customerName || 'Khách lẻ')} • ${formatPaymentMethod(o.paymentMethod)}
             </div>
             <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
               Size ${o.size} • Đường ${o.sugarLevel} • ${o.iceLevel} • ${o.toppings.length ? 'Topping: ' + escapeHtml(o.toppings.join(', ')) : 'Không topping'}
@@ -3000,8 +3263,11 @@
         toppings: chosenToppings.map((t) => t.name),
         quantity: ms.quantity,
         totalAmount: newTotal,
+        customerName: orig.customerName || '',
+        paymentMethod: orig.paymentMethod || 'CASH',
         status: 'ACTIVE',
         createdBy: actor,
+        createdById: state.currentUser ? state.currentUser.id : (orig.createdById || actor),
         parentRecordId: orig.id,
         replacedById: null,
         adjustmentReason: reason,
@@ -3655,6 +3921,8 @@
         toppings: ['Kem Muối'],
         quantity: 1,
         totalAmount: 34000,
+        customerName: state.currentCustomerName.trim() || 'Anh Minh',
+        paymentMethod: state.currentPaymentMethod || 'CASH',
         createdAt: new Date().toISOString(),
       };
       const ok = await printOrderRecords([testOrder], false, cmd);
