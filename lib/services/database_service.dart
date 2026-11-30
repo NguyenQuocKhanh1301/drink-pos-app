@@ -67,6 +67,20 @@ class DatabaseService extends ChangeNotifier {
     return ReportAggregator.aggregate(_salesRecords, type);
   }
 
+  List<PeriodReportBucket> getReportBucketsInRange(
+    ReportPeriodType type,
+    DateTime fromDate,
+    DateTime toDate,
+  ) {
+    if (!isAdmin) return const [];
+    return ReportAggregator.aggregateInRange(
+      _salesRecords,
+      type,
+      fromDate,
+      toDate,
+    );
+  }
+
   int get totalAuditActions => isAdmin ? _auditLogs.length : 0;
 
   int get totalAuditReducedAmount {
@@ -541,6 +555,74 @@ class DatabaseService extends ChangeNotifier {
 
     await _saveLocalCache();
     notifyListeners();
+  }
+
+  /// Admin sửa trực tiếp bản ghi trong Database (chỉnh tên món, size, số lượng, số tiền, trạng thái)
+  Future<void> adminUpdateSaleRecord(SaleRecord updated) async {
+    if (!isAdmin) return;
+
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!
+          .from('sales_records')
+          .update(updated.toJson())
+          .eq('id', updated.id);
+    }
+
+    final idx = _salesRecords.indexWhere((r) => r.id == updated.id);
+    if (idx >= 0) {
+      _salesRecords[idx] = updated;
+    }
+    await _saveLocalCache();
+    notifyListeners();
+  }
+
+  /// Admin xoá vĩnh viễn 1 bản ghi khỏi DB (gỡ liên kết audit logs liên quan)
+  Future<void> adminDeleteSaleRecord(String recordId) async {
+    if (!isAdmin) return;
+
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!
+          .from('order_audit_logs')
+          .delete()
+          .or('original_record_id.eq.$recordId,new_record_id.eq.$recordId');
+      await _supabase!
+          .from('sales_records')
+          .update({'parent_record_id': null})
+          .eq('parent_record_id', recordId);
+      await _supabase!
+          .from('sales_records')
+          .update({'replaced_by_id': null})
+          .eq('replaced_by_id', recordId);
+      await _supabase!.from('sales_records').delete().eq('id', recordId);
+    }
+
+    _salesRecords.removeWhere((r) => r.id == recordId);
+    _auditLogs.removeWhere(
+      (l) => l.originalRecordId == recordId || l.newRecordId == recordId,
+    );
+    _sessionOrderIds.remove(recordId);
+
+    await _saveLocalCache();
+    notifyListeners();
+  }
+
+  /// Admin xoá toàn bộ các bản ghi trong khoảng thời gian [start, endExclusive) từ Báo cáo
+  Future<void> adminDeleteRecordsInPeriod(
+    DateTime start,
+    DateTime endExclusive,
+  ) async {
+    if (!isAdmin) return;
+    final targetIds = _salesRecords
+        .where((r) {
+          final local = r.createdAt.toLocal();
+          return !local.isBefore(start) && local.isBefore(endExclusive);
+        })
+        .map((r) => r.id)
+        .toList();
+
+    for (final id in targetIds) {
+      await adminDeleteSaleRecord(id);
+    }
   }
 
   void _ensureDefaultAdminExists() {

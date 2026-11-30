@@ -16,6 +16,173 @@ class SalesHistoryScreen extends StatefulWidget {
 class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   String _filterMode = 'ALL'; // ALL | ACTIVE | AUDIT
 
+  Future<void> _openAdminEditDialog(SaleRecord rec) async {
+    final nameCtrl = TextEditingController(text: rec.drinkName);
+    final qtyCtrl = TextEditingController(text: rec.quantity.toString());
+    final amountCtrl = TextEditingController(text: rec.totalAmount.toString());
+    String size = rec.size;
+    String status = rec.status;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text('Sửa Bản Ghi DB (Admin)'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Tên món',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            value: size,
+                            decoration: const InputDecoration(
+                              labelText: 'Size',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            items: const [
+                              DropdownMenuItem(value: 'M', child: Text('Size M')),
+                              DropdownMenuItem(value: 'L', child: Text('Size L')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) setDialogState(() => size = v);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: qtyCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Số lượng',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: amountCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Số tiền (VNĐ)',
+                        suffixText: '₫',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: status,
+                      decoration: const InputDecoration(
+                        labelText: 'Trạng thái',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: SaleRecordStatus.active,
+                          child: Text('ACTIVE (Hiệu lực)'),
+                        ),
+                        DropdownMenuItem(
+                          value: SaleRecordStatus.adjusted,
+                          child: Text('ADJUSTED (Đã điều chỉnh)'),
+                        ),
+                        DropdownMenuItem(
+                          value: SaleRecordStatus.voided,
+                          child: Text('VOIDED (Đã huỷ)'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setDialogState(() => status = v);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Huỷ'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    final qty = int.tryParse(qtyCtrl.text.trim()) ?? 1;
+                    final amount = int.tryParse(amountCtrl.text.trim()) ?? 0;
+                    if (name.isEmpty || qty <= 0 || amount < 0) return;
+
+                    Navigator.of(ctx).pop();
+                    await widget.db.adminUpdateSaleRecord(
+                      rec.copyWith(
+                        drinkName: name,
+                        size: size,
+                        quantity: qty,
+                        totalAmount: amount,
+                        status: status,
+                      ),
+                    );
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Đã cập nhật bản ghi trong Database'),
+                      ),
+                    );
+                  },
+                  child: const Text('Lưu DB'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _confirmDeleteRecord(SaleRecord rec) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xoá Bản Ghi DB'),
+        content: Text(
+          'Bạn có chắc muốn xoá vĩnh viễn đơn "${rec.quantity}x ${rec.drinkName}" khỏi Database?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Huỷ'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Xoá vĩnh viễn'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.db.adminDeleteSaleRecord(rec.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Đã xoá bản ghi khỏi Database')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final currencyFmt =
@@ -180,6 +347,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                         record: rec,
                         currencyFmt: currencyFmt,
                         dateTimeFmt: dateTimeFmt,
+                        onEdit: () => _openAdminEditDialog(rec),
+                        onDelete: () => _confirmDeleteRecord(rec),
                       );
                     },
                   ),
@@ -194,11 +363,15 @@ class _SaleAuditCard extends StatelessWidget {
   final SaleRecord record;
   final NumberFormat currencyFmt;
   final DateFormat dateTimeFmt;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   const _SaleAuditCard({
     required this.record,
     required this.currencyFmt,
     required this.dateTimeFmt,
+    required this.onEdit,
+    required this.onDelete,
   });
 
   @override
@@ -238,27 +411,47 @@ class _SaleAuditCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: badgeBg,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    badgeLabel,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: badgeFg,
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        badgeLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: badgeFg,
+                        ),
+                      ),
                     ),
-                  ),
+                    IconButton(
+                      tooltip: 'Sửa trực tiếp DB',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      onPressed: onEdit,
+                    ),
+                    IconButton(
+                      tooltip: 'Xoá khỏi DB',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                        color: Colors.redAccent,
+                      ),
+                      onPressed: onDelete,
+                    ),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [

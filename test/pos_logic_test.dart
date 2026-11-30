@@ -230,6 +230,45 @@ void main() {
       // Báo cáo doanh thu chỉ tính đơn ACTIVE (20.000đ)
       final weekly = db.getReportBuckets(ReportPeriodType.weekly);
       expect(weekly.first.totalRevenue, 20000);
+
+      // Admin sửa trực tiếp và xoá bản ghi khỏi DB
+      final target = db.activeSalesRecords.first;
+      await db.adminUpdateSaleRecord(target.copyWith(totalAmount: 25000));
+      expect(db.activeSalesRecords.first.totalAmount, 25000);
+
+      await db.adminDeleteSaleRecord(target.id);
+      expect(db.salesRecords.length, 1);
+    });
+
+    test('Range thời gian sinh đủ các kỳ và để trống kỳ chưa có đơn', () {
+      final records = [
+        SaleRecord(
+          id: 'r-nov',
+          createdAt: DateTime(2026, 11, 15, 10, 0),
+          drinkName: 'Trà đào cam sả',
+          size: 'M',
+          sugarLevel: '100%',
+          iceLevel: 'Bình thường',
+          toppings: const [],
+          quantity: 1,
+          totalAmount: 30000,
+        ),
+      ];
+
+      final months = ReportAggregator.aggregateInRange(
+        records,
+        ReportPeriodType.monthly,
+        DateTime(2026, 9, 1),
+        DateTime(2026, 11, 30),
+      );
+      // 3 tháng: 11/2026 (có đơn), 10/2026 (trống), 09/2026 (trống)
+      expect(months.length, 3);
+      expect(months[0].key, '2026-11');
+      expect(months[0].hasOrders, true);
+      expect(months[1].key, '2026-10');
+      expect(months[1].hasOrders, false);
+      expect(months[2].key, '2026-09');
+      expect(months[2].hasOrders, false);
     });
   });
 }
