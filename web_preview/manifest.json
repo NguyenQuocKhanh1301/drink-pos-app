@@ -1,0 +1,19 @@
+{
+  "name": "POS Bán Nước",
+  "short_name": "POS Nước",
+  "description": "Ứng dụng Mobile POS chọn món, thiết lập giá, lưu lịch sử đơn hàng và báo cáo Tuần/Tháng/Quý.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7faf9",
+  "theme_color": "#00796b",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

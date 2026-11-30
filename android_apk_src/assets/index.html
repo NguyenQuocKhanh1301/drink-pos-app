@@ -1,0 +1,2160 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>POS Bán Nước - Giao Diện Mobile</title>
+  <meta name="theme-color" content="#00796b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="POS Nước" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @font-face {
+      font-family: 'Material Symbols Rounded';
+      font-style: normal;
+      font-weight: 400;
+      src: url('./material-symbols.woff2') format('woff2');
+    }
+    :root {
+      --primary: #00796b;
+      --primary-dark: #004d40;
+      --primary-light: #e0f2f1;
+      --primary-container: #b2dfdb;
+      --surface: #f7faf9;
+      --card-bg: #ffffff;
+      --text-main: #1b2422;
+      --text-muted: #5c6b68;
+      --border: #dfe7e5;
+      --orange: #e65100;
+      --orange-bg: #fff3e0;
+      --indigo: #3949ab;
+      --danger: #d32f2f;
+      --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.06);
+      --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+      background: linear-gradient(135deg, #e8f1ef 0%, #d5e5e2 100%);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .phone-frame {
+      width: 100%;
+      max-width: 430px;
+      height: 850px;
+      max-height: calc(100vh - 32px);
+      background: var(--surface);
+      border-radius: 34px;
+      border: 8px solid #1e2726;
+      box-shadow: 0 24px 60px rgba(15, 35, 32, 0.25);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    @media (max-width: 520px) {
+      body {
+        padding: 0;
+        background: var(--surface);
+        display: block;
+      }
+      .phone-frame {
+        max-width: 100%;
+        height: 100vh;
+        height: 100dvh;
+        max-height: 100dvh;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+
+    .install-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--primary);
+      background: var(--primary-light);
+      color: var(--primary-dark);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s;
+    }
+    .install-pill-btn:hover {
+      background: var(--primary-container);
+    }
+
+    .qr-box {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 8px 0;
+    }
+    .url-copy-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 10px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--primary-dark);
+    }
+    .guide-step {
+      background: #f8fbfa;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      line-height: 1.38;
+      margin-bottom: 6px;
+      color: var(--text-main);
+    }
+
+    .material-symbols-rounded {
+      font-family: 'Material Symbols Rounded';
+      font-weight: normal;
+      font-style: normal;
+      font-size: 24px;
+      line-height: 1;
+      letter-spacing: normal;
+      text-transform: none;
+      display: inline-block;
+      white-space: nowrap;
+      word-wrap: normal;
+      direction: ltr;
+      -webkit-font-feature-settings: 'liga';
+      font-feature-settings: 'liga';
+      -webkit-font-smoothing: antialiased;
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      user-select: none;
+      vertical-align: middle;
+    }
+    .icon-filled {
+      font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+
+    /* App Bar */
+    .app-bar {
+      background: var(--card-bg);
+      padding: 14px 16px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      gap: 8px;
+    }
+    .app-bar-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      background: #fff8e1;
+      border: 1px solid #ffe082;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #b26a00;
+      white-space: nowrap;
+    }
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text-main);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s;
+    }
+    .icon-btn:hover {
+      background: #eef4f3;
+    }
+
+    /* Main Content Area */
+    .screen-body {
+      flex: 1;
+      overflow-y: auto;
+      position: relative;
+      padding-bottom: 16px;
+    }
+    .screen-body::-webkit-scrollbar {
+      width: 5px;
+    }
+    .screen-body::-webkit-scrollbar-thumb {
+      background: #c5d4d1;
+      border-radius: 4px;
+    }
+
+    /* Navigation Bar */
+    .nav-bar {
+      height: 70px;
+      background: var(--card-bg);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      flex-shrink: 0;
+      padding: 6px 4px;
+    }
+    .nav-item {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      position: relative;
+    }
+    .nav-pill {
+      width: 56px;
+      height: 30px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: background 0.2s, color 0.2s;
+    }
+    .nav-item.active {
+      color: var(--primary-dark);
+    }
+    .nav-item.active .nav-pill {
+      background: var(--primary-container);
+      color: var(--primary-dark);
+    }
+    .nav-badge {
+      position: absolute;
+      top: -4px;
+      right: 2px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--danger);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* POS Grid */
+    .drinks-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      padding: 14px;
+    }
+    .drink-card {
+      background: var(--card-bg);
+      border-radius: 16px;
+      padding: 14px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 148px;
+      transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
+      font-family: inherit;
+    }
+    .drink-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+      border-color: var(--primary);
+    }
+    .drink-avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: var(--primary-light);
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 10px;
+    }
+    .drink-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin-bottom: 6px;
+      line-height: 1.3;
+    }
+    .drink-price-m {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--primary);
+    }
+    .drink-price-l {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Cart Bar */
+    .cart-bar {
+      background: var(--card-bg);
+      border-top: 1px solid var(--border);
+      padding: 12px 14px;
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+      flex-shrink: 0;
+    }
+    .cart-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .cart-items {
+      max-height: 92px;
+      overflow-y: auto;
+      margin-bottom: 10px;
+    }
+    .cart-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      padding: 3px 0;
+      gap: 6px;
+    }
+
+    /* Buttons */
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 11px 16px;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s;
+    }
+    .btn-primary:hover {
+      background: var(--primary-dark);
+    }
+    .btn-outlined {
+      background: transparent;
+      color: var(--primary);
+      border: 1.5px solid var(--primary);
+      border-radius: 999px;
+      padding: 10px 14px;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-outlined:hover {
+      background: var(--primary-light);
+    }
+    .btn-text {
+      background: transparent;
+      border: none;
+      color: var(--primary);
+      font-family: inherit;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+
+    /* Sub-tabs (Menu & Price) */
+    .sub-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--card-bg);
+      border-bottom: 1px solid var(--border);
+    }
+    .sub-tab {
+      border: none;
+      background: transparent;
+      padding: 12px;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      border-bottom: 2.5px solid transparent;
+    }
+    .sub-tab.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+    }
+
+    .list-container {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .list-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: var(--shadow-sm);
+    }
+    .list-card-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      flex: 1;
+    }
+    .fab {
+      position: absolute;
+      right: 16px;
+      bottom: 84px;
+      background: var(--primary-container);
+      color: var(--primary-dark);
+      border: none;
+      border-radius: 16px;
+      padding: 12px 18px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      box-shadow: 0 6px 18px rgba(0, 77, 64, 0.25);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 15;
+    }
+    .fab:hover {
+      background: #9dd4cf;
+    }
+
+    /* History Summary Banner */
+    .hero-banner {
+      margin: 14px 14px 8px;
+      padding: 16px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #00695c, #00897b);
+      color: #fff;
+      display: grid;
+      grid-template-columns: 1fr 1px 1fr;
+      align-items: center;
+      text-align: center;
+      box-shadow: var(--shadow-sm);
+    }
+    .hero-divider {
+      height: 38px;
+      background: rgba(255, 255, 255, 0.3);
+    }
+    .hero-label {
+      font-size: 12px;
+      opacity: 0.85;
+      margin-bottom: 4px;
+    }
+    .hero-value {
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .history-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    .history-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+    .history-time {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .history-amount {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--primary);
+    }
+    .history-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .history-opts {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    /* Reports Screen */
+    .reports-pad {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .segmented-ctrl {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border: 1px solid #90a4a1;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--card-bg);
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      padding: 9px 6px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-main);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      border-right: 1px solid #cfd8d6;
+      transition: background 0.15s;
+    }
+    .seg-btn:last-child {
+      border-right: none;
+    }
+    .seg-btn.active {
+      background: var(--primary-container);
+      color: var(--primary-dark);
+      font-weight: 700;
+    }
+
+    .select-box {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #9fb3af;
+      background: var(--card-bg);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .kpi-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin: 4px 0 2px;
+    }
+    .kpi-val {
+      font-size: 13px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .section-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    .section-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    /* Bar Chart */
+    .bar-chart {
+      height: 150px;
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      padding-top: 8px;
+    }
+    .bar-col {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      cursor: pointer;
+    }
+    .bar-val {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--primary-dark);
+      margin-bottom: 4px;
+      text-align: center;
+    }
+    .bar-fill {
+      width: 100%;
+      background: var(--primary);
+      border-radius: 6px 6px 0 0;
+      transition: height 0.25s ease, background 0.2s;
+      min-height: 10px;
+    }
+    .bar-col.dimmed .bar-fill {
+      background: var(--primary-container);
+    }
+    .bar-col.dimmed .bar-val {
+      color: var(--text-muted);
+    }
+    .bar-label {
+      font-size: 10.5px;
+      margin-top: 6px;
+      font-weight: 600;
+      color: var(--text-main);
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    /* Top Drinks */
+    .top-drink-row {
+      margin-bottom: 10px;
+    }
+    .top-drink-row:last-child {
+      margin-bottom: 0;
+    }
+    .top-drink-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 5px;
+      font-size: 12.5px;
+    }
+    .rank-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--primary-light);
+      color: var(--primary-dark);
+      font-weight: 800;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .rank-badge.rank-1 {
+      background: #ffecb3;
+      color: #8d6e00;
+    }
+    .progress-track {
+      height: 6px;
+      background: #e4ecea;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      border-radius: 4px;
+    }
+
+    /* Period Bucket Table Rows */
+    .period-row {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fafcfb;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      cursor: pointer;
+    }
+    .period-row:last-child {
+      margin-bottom: 0;
+    }
+    .period-row.selected {
+      background: var(--primary-light);
+      border-color: var(--primary);
+    }
+
+    /* Modal / Bottom Sheet */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(16, 28, 26, 0.48);
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 40;
+    }
+    .overlay.open {
+      display: flex;
+    }
+    .overlay.center {
+      align-items: center;
+      padding: 14px;
+    }
+    .bottom-sheet {
+      width: 100%;
+      max-height: 88%;
+      background: var(--card-bg);
+      border-radius: 24px 24px 0 0;
+      padding: 18px;
+      overflow-y: auto;
+      animation: slideUp 0.2s ease-out;
+    }
+    .dialog-box {
+      width: 100%;
+      max-height: calc(100% - 12px);
+      overflow-y: auto;
+      background: var(--card-bg);
+      border-radius: 20px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow-md);
+    }
+    @keyframes slideUp {
+      from { transform: translateY(30px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 8px 0 14px;
+    }
+    .chip {
+      border: 1px solid #b9c9c6;
+      background: #fff;
+      color: var(--text-main);
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.selected {
+      background: var(--primary-container);
+      border-color: var(--primary);
+      color: var(--primary-dark);
+    }
+
+    .qty-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 6px 0 14px;
+    }
+    .qty-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .qty-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid #9fb3af;
+      background: #fff;
+      cursor: pointer;
+      font-size: 18px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .total-banner {
+      background: var(--primary-light);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .input-group {
+      margin-bottom: 12px;
+    }
+    .input-group label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .input-field {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #b5c7c4;
+      border-radius: 10px;
+      font-family: inherit;
+      font-size: 14px;
+    }
+
+    /* Snackbar */
+    .snackbar {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 82px;
+      background: #1b5e20;
+      color: #fff;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      z-index: 60;
+      display: none;
+    }
+    .snackbar.show {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="phone-frame" role="application" aria-label="Ứng dụng POS Bán Nước">
+    <header class="app-bar">
+      <div class="app-bar-title" id="appBarTitle">Chọn Món Bán Nước (POS)</div>
+      <div id="appBarAction">
+        <span class="status-chip">
+          <span class="material-symbols-rounded" style="font-size:15px">storage</span>
+          Local Mode
+        </span>
+      </div>
+    </header>
+
+    <main class="screen-body" id="screenBody"></main>
+
+    <div id="cartBarContainer"></div>
+
+    <button class="fab" id="menuFab" style="display:none" onclick="openAddEditFromFab()">
+      <span class="material-symbols-rounded">add</span>
+      Thêm mới
+    </button>
+
+    <div class="snackbar" id="snackbar"></div>
+
+    <nav class="nav-bar" aria-label="Điều hướng chính">
+      <button class="nav-item active" data-tab="0" onclick="switchTab(0)">
+        <div class="nav-pill">
+          <span class="material-symbols-rounded icon-filled">point_of_sale</span>
+        </div>
+        <span>Chọn món</span>
+      </button>
+      <button class="nav-item" data-tab="1" onclick="switchTab(1)">
+        <div class="nav-pill">
+          <span class="material-symbols-rounded">price_change</span>
+        </div>
+        <span>Thiết lập giá</span>
+      </button>
+      <button class="nav-item" data-tab="2" onclick="switchTab(2)">
+        <div class="nav-pill">
+          <span class="material-symbols-rounded">receipt_long</span>
+          <span class="nav-badge" id="historyBadge">0</span>
+        </div>
+        <span>Lịch sử DB</span>
+      </button>
+      <button class="nav-item" data-tab="3" onclick="switchTab(3)">
+        <div class="nav-pill">
+          <span class="material-symbols-rounded">bar_chart</span>
+        </div>
+        <span>Báo cáo</span>
+      </button>
+    </nav>
+
+    <!-- Bottom Sheet Chọn Tùy Chỉnh Món -->
+    <div class="overlay" id="customizeOverlay" onclick="if(event.target===this) closeCustomizeSheet()">
+      <div class="bottom-sheet" id="customizeSheet"></div>
+    </div>
+
+    <!-- Dialog Thêm / Sửa Món & Topping -->
+    <div class="overlay center" id="editDialogOverlay" onclick="if(event.target===this) closeEditDialog()">
+      <div class="dialog-box" id="editDialogContent"></div>
+    </div>
+
+    <!-- Dialog Cài Đặt App Lên Điện Thoại & QR Code -->
+    <div class="overlay center" id="installDialogOverlay" onclick="if(event.target===this) closeInstallDialog()">
+      <div class="dialog-box" id="installDialogContent"></div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEYS = {
+      drinks: 'web_pos_drinks_v2',
+      toppings: 'web_pos_toppings_v2',
+      sales: 'web_pos_sales_v2',
+    };
+
+    const DEFAULT_DRINKS = [];
+    const DEFAULT_TOPPINGS = [];
+
+    function buildSeedSales() {
+      return [];
+    }
+
+    const state = {
+      currentTab: 0,
+      menuSubTab: 0, // 0: drinks, 1: toppings
+      reportPeriod: 'weekly', // weekly | monthly | quarterly
+      selectedPeriodKey: '__ALL__',
+      drinks: [],
+      toppings: [],
+      salesRecords: [],
+      cart: [],
+      sheetState: null,
+    };
+
+    function loadStorage() {
+      localStorage.removeItem('web_pos_drinks_v1');
+      localStorage.removeItem('web_pos_toppings_v1');
+      localStorage.removeItem('web_pos_sales_v1');
+
+      const d = localStorage.getItem(STORAGE_KEYS.drinks);
+      const t = localStorage.getItem(STORAGE_KEYS.toppings);
+      const s = localStorage.getItem(STORAGE_KEYS.sales);
+
+      state.drinks = d ? JSON.parse(d) : structuredClone(DEFAULT_DRINKS);
+      state.toppings = t ? JSON.parse(t) : structuredClone(DEFAULT_TOPPINGS);
+      state.salesRecords = s ? JSON.parse(s) : buildSeedSales();
+      saveStorage();
+    }
+
+    function resetAllData() {
+      state.drinks = [];
+      state.toppings = [];
+      state.salesRecords = [];
+      state.cart = [];
+      state.selectedPeriodKey = '__ALL__';
+      saveStorage();
+      render();
+      showSnackbar('Đã xoá toàn bộ dữ liệu về trạng thái trắng');
+    }
+
+    function saveStorage() {
+      localStorage.setItem(STORAGE_KEYS.drinks, JSON.stringify(state.drinks));
+      localStorage.setItem(STORAGE_KEYS.toppings, JSON.stringify(state.toppings));
+      localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(state.salesRecords));
+      updateBadge();
+    }
+
+    function updateBadge() {
+      const badge = document.getElementById('historyBadge');
+      badge.textContent = state.salesRecords.length;
+      badge.style.display = state.salesRecords.length > 0 ? 'flex' : 'none';
+    }
+
+    function formatVnd(amount) {
+      return Number(amount || 0).toLocaleString('vi-VN') + ' ₫';
+    }
+
+    function formatCompactVnd(amount) {
+      if (amount >= 1000000) {
+        return (amount / 1000000).toFixed(1).replace('.0', '') + 'Tr';
+      }
+      if (amount >= 1000) {
+        return Math.round(amount / 1000) + 'k';
+      }
+      return String(amount);
+    }
+
+    function formatDateTime(iso) {
+      const d = new Date(iso);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} - ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function showSnackbar(message) {
+      const el = document.getElementById('snackbar');
+      el.textContent = message;
+      el.classList.add('show');
+      clearTimeout(window._snackTimer);
+      window._snackTimer = setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    function switchTab(idx) {
+      state.currentTab = idx;
+      document.querySelectorAll('.nav-item').forEach((btn, i) => {
+        btn.classList.toggle('active', i === idx);
+        const icon = btn.querySelector('.material-symbols-rounded');
+        icon.classList.toggle('icon-filled', i === idx);
+      });
+      render();
+    }
+
+    // ==========================================
+    // REPORT AGGREGATOR (Weekly / Monthly / Quarterly)
+    // ==========================================
+    function getIsoWeekInfo(date) {
+      const utc = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+      const dayNum = utc.getUTCDay() || 7;
+      utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+      const weekNo = Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+      return { year: utc.getUTCFullYear(), week: weekNo };
+    }
+
+    function aggregateReports(records, type) {
+      const map = new Map();
+      const pad = (n) => String(n).padStart(2, '0');
+      const ddMm = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+
+      for (const rec of records) {
+        const local = new Date(rec.createdAt);
+        let key, label, shortLabel, startDate;
+
+        if (type === 'weekly') {
+          const weekday = local.getDay() === 0 ? 7 : local.getDay();
+          const monday = new Date(local.getFullYear(), local.getMonth(), local.getDate() - (weekday - 1));
+          const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+          const iso = getIsoWeekInfo(monday);
+          startDate = monday;
+          key = `${iso.year}-W${pad(iso.week)}`;
+          label = monday.getFullYear() === sunday.getFullYear()
+            ? `Tuần ${ddMm(monday)} - ${ddMm(sunday)}/${sunday.getFullYear()}`
+            : `Tuần ${ddMm(monday)}/${monday.getFullYear()} - ${ddMm(sunday)}/${sunday.getFullYear()}`;
+          shortLabel = `T${ddMm(monday)}`;
+        } else if (type === 'monthly') {
+          const y = local.getFullYear();
+          const m = local.getMonth() + 1;
+          startDate = new Date(y, m - 1, 1);
+          key = `${y}-${pad(m)}`;
+          label = `Tháng ${pad(m)}/${y}`;
+          shortLabel = `T${m}/${y % 100}`;
+        } else {
+          const y = local.getFullYear();
+          const m = local.getMonth() + 1;
+          const q = Math.floor((m - 1) / 3) + 1;
+          const startM = (q - 1) * 3 + 1;
+          const endM = q * 3;
+          startDate = new Date(y, startM - 1, 1);
+          key = `${y}-Q${q}`;
+          label = `Quý ${q}/${y} (T${startM} - T${endM})`;
+          shortLabel = `Q${q}/${y % 100}`;
+        }
+
+        if (!map.has(key)) {
+          map.set(key, {
+            key,
+            label,
+            shortLabel,
+            startDate,
+            totalRevenue: 0,
+            totalCups: 0,
+            orderCount: 0,
+            drinks: {},
+          });
+        }
+        const b = map.get(key);
+        b.totalRevenue += rec.totalAmount;
+        b.totalCups += rec.quantity;
+        b.orderCount += 1;
+        if (!b.drinks[rec.drinkName]) {
+          b.drinks[rec.drinkName] = { drinkName: rec.drinkName, cups: 0, revenue: 0 };
+        }
+        b.drinks[rec.drinkName].cups += rec.quantity;
+        b.drinks[rec.drinkName].revenue += rec.totalAmount;
+      }
+
+      return Array.from(map.values()).sort((a, b) => b.startDate - a.startDate);
+    }
+
+    function combineTopDrinks(buckets) {
+      const combined = {};
+      for (const b of buckets) {
+        for (const stat of Object.values(b.drinks)) {
+          if (!combined[stat.drinkName]) {
+            combined[stat.drinkName] = { ...stat };
+          } else {
+            combined[stat.drinkName].cups += stat.cups;
+            combined[stat.drinkName].revenue += stat.revenue;
+          }
+        }
+      }
+      return Object.values(combined).sort((a, b) => b.revenue - a.revenue || b.cups - a.cups);
+    }
+
+    // ==========================================
+    // RENDER SCREENS
+    // ==========================================
+    function render() {
+      const titleEl = document.getElementById('appBarTitle');
+      const actionEl = document.getElementById('appBarAction');
+      const bodyEl = document.getElementById('screenBody');
+      const cartEl = document.getElementById('cartBarContainer');
+      const fabEl = document.getElementById('menuFab');
+
+      cartEl.innerHTML = '';
+      fabEl.style.display = 'none';
+
+      const installBtnHtml = IS_NATIVE_APK ? '' : `
+        <button class="install-pill-btn" id="installPhoneBtn" onclick="openInstallDialog()" title="Cài đặt ứng dụng lên điện thoại">
+          <span class="material-symbols-rounded" style="font-size:15px">install_mobile</span>
+          Cài lên ĐT
+        </button>`;
+
+      if (state.currentTab === 0) {
+        titleEl.textContent = 'Chọn Món (POS)';
+        actionEl.innerHTML = `
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="status-chip" style="${IS_NATIVE_APK ? 'background:#e8f5e9;border-color:#a5d6a7;color:#1b5e20' : ''}">
+              <span class="material-symbols-rounded" style="font-size:14px">${IS_NATIVE_APK ? 'android' : 'storage'}</span>
+              ${IS_NATIVE_APK ? 'Android App' : 'Local'}
+            </span>
+            ${installBtnHtml}
+          </div>`;
+        renderPosScreen(bodyEl, cartEl);
+      } else if (state.currentTab === 1) {
+        titleEl.textContent = 'Thiết Lập Thực Đơn & Giá';
+        const hasAnyData = state.drinks.length > 0 || state.toppings.length > 0 || state.salesRecords.length > 0;
+        actionEl.innerHTML = `
+          <div style="display:flex;align-items:center;gap:4px">
+            ${hasAnyData ? `
+              <button class="icon-btn" title="Xoá toàn bộ dữ liệu" onclick="resetAllData()">
+                <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
+              </button>` : ''}
+            ${installBtnHtml}
+          </div>`;
+        fabEl.style.display = 'flex';
+        renderMenuPriceScreen(bodyEl);
+      } else if (state.currentTab === 2) {
+        titleEl.textContent = 'Lịch Sử Bán Hàng (DB)';
+        actionEl.innerHTML = `
+          <div style="display:flex;align-items:center;gap:4px">
+            ${installBtnHtml}
+            <button class="icon-btn" title="Tải lại" onclick="render()">
+              <span class="material-symbols-rounded">refresh</span>
+            </button>
+          </div>`;
+        renderHistoryScreen(bodyEl);
+      } else {
+        titleEl.textContent = 'Báo Cáo Doanh Thu';
+        actionEl.innerHTML = `
+          <div style="display:flex;align-items:center;gap:4px">
+            ${installBtnHtml}
+            <button class="icon-btn" title="Làm mới số liệu" onclick="render()">
+              <span class="material-symbols-rounded">refresh</span>
+            </button>
+          </div>`;
+        renderReportsScreen(bodyEl);
+      }
+    }
+
+    function renderPosScreen(bodyEl, cartEl) {
+      const activeDrinks = state.drinks.filter((d) => d.isActive);
+      const apkBannerHtml = IS_NATIVE_APK ? '' : `
+        <div style="margin:12px 14px 0;padding:10px 12px;border-radius:14px;background:linear-gradient(135deg,#00695c,#00897b);color:#fff;display:flex;align-items:center;gap:10px;box-shadow:var(--shadow-sm)">
+          <span class="material-symbols-rounded" style="font-size:26px">android</span>
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700;font-size:12.5px">Cài lên điện thoại Android</div>
+            <div style="font-size:11px;opacity:0.9">Bấm để tải file cài đặt (.apk)</div>
+          </div>
+          <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" style="background:#fff;color:#004d40;padding:7px 12px;border-radius:999px;font-size:12px;font-weight:800;text-decoration:none;white-space:nowrap">
+            Tải APK
+          </a>
+        </div>`;
+
+      if (activeDrinks.length === 0) {
+        bodyEl.innerHTML = `
+          ${apkBannerHtml}
+          <div style="padding:48px 24px;text-align:center;color:var(--text-muted)">
+            <span class="material-symbols-rounded" style="font-size:44px;color:#b0c4c0;margin-bottom:8px">local_cafe</span>
+            <div style="font-weight:700;font-size:15px;color:var(--text-main);margin-bottom:6px">Chưa có món nước nào</div>
+            <div style="font-size:13px;line-height:1.45;margin-bottom:14px">Hãy sang tab <strong>Thiết lập giá</strong> để tự thêm các món nước và bảng giá cho quán của bạn.</div>
+            <button class="btn-outlined" onclick="switchTab(1)">
+              <span class="material-symbols-rounded" style="font-size:18px">price_change</span>
+              Thiết lập món & giá
+            </button>
+          </div>`;
+      } else {
+        bodyEl.innerHTML = `
+          ${apkBannerHtml}
+          <div class="drinks-grid">
+            ${activeDrinks.map((d) => `
+              <button class="drink-card" onclick="openCustomizeSheet('${d.id}')">
+                <div class="drink-avatar">
+                  <span class="material-symbols-rounded">local_cafe</span>
+                </div>
+                <div>
+                  <div class="drink-name">${d.name}</div>
+                  <div class="drink-price-m">Size M: ${formatVnd(d.basePrice)}</div>
+                  <div class="drink-price-l">Size L: +${formatVnd(d.sizeLExtra)}</div>
+                </div>
+              </button>
+            `).join('')}
+          </div>`;
+      }
+
+      if (state.cart.length > 0) {
+        const cartTotal = state.cart.reduce((s, r) => s + r.totalAmount, 0);
+        cartEl.innerHTML = `
+          <div class="cart-bar">
+            <div class="cart-header">
+              <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px">
+                <span class="material-symbols-rounded" style="color:var(--primary)">shopping_bag</span>
+                Đơn đang chọn (${state.cart.length} món)
+              </div>
+              <button class="btn-text" onclick="clearCart()">Xoá giỏ</button>
+            </div>
+            <div class="cart-items">
+              ${state.cart.map((item, idx) => `
+                <div class="cart-row">
+                  <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                    ${item.quantity}x ${item.drinkName} (${item.size})
+                  </span>
+                  <strong>${formatVnd(item.totalAmount)}</strong>
+                  <button class="icon-btn" style="width:24px;height:24px" onclick="removeCartItem(${idx})">
+                    <span class="material-symbols-rounded" style="font-size:16px">close</span>
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+            <button class="btn-primary" style="width:100%" onclick="saveCartToDatabase()">
+              <span class="material-symbols-rounded" style="font-size:18px">check_circle</span>
+              Lưu Đơn Vào Database • ${formatVnd(cartTotal)}
+            </button>
+          </div>`;
+      }
+    }
+
+    function renderMenuPriceScreen(bodyEl) {
+      const itemsHtml = state.menuSubTab === 0
+        ? state.drinks.map((d) => `
+            <div class="list-card">
+              <div class="list-card-left">
+                <div class="drink-avatar" style="margin:0;flex-shrink:0;${d.isActive ? '' : 'background:#eee;color:#999'}">
+                  <span class="material-symbols-rounded">local_drink</span>
+                </div>
+                <div style="min-width:0">
+                  <div style="font-weight:700;font-size:14px;${d.isActive ? '' : 'text-decoration:line-through;color:#888'}">${d.name}</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Size M: ${formatVnd(d.basePrice)} • Size L: +${formatVnd(d.sizeLExtra)}</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:2px">
+                <button class="icon-btn" onclick="openDrinkDialog('${d.id}')" title="Sửa giá">
+                  <span class="material-symbols-rounded" style="font-size:20px">edit</span>
+                </button>
+                <button class="icon-btn" onclick="deleteDrink('${d.id}')" title="Xoá món">
+                  <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
+                </button>
+              </div>
+            </div>
+          `).join('')
+        : state.toppings.map((t) => `
+            <div class="list-card">
+              <div class="list-card-left">
+                <div class="drink-avatar" style="margin:0;flex-shrink:0;background:var(--orange-bg);color:var(--orange)">
+                  <span class="material-symbols-rounded">add_circle</span>
+                </div>
+                <div style="min-width:0">
+                  <div style="font-weight:700;font-size:14px">${t.name}</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Giá thêm: +${formatVnd(t.price)}</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:2px">
+                <button class="icon-btn" onclick="openToppingDialog('${t.id}')" title="Sửa giá">
+                  <span class="material-symbols-rounded" style="font-size:20px">edit</span>
+                </button>
+                <button class="icon-btn" onclick="deleteTopping('${t.id}')" title="Xoá">
+                  <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
+                </button>
+              </div>
+            </div>
+          `).join('');
+
+      bodyEl.innerHTML = `
+        <div class="sub-tabs">
+          <button class="sub-tab ${state.menuSubTab === 0 ? 'active' : ''}" onclick="state.menuSubTab=0;render()">
+            Món nước (${state.drinks.length})
+          </button>
+          <button class="sub-tab ${state.menuSubTab === 1 ? 'active' : ''}" onclick="state.menuSubTab=1;render()">
+            Topping (${state.toppings.length})
+          </button>
+        </div>
+        <div class="list-container" style="padding-bottom:76px">
+          ${itemsHtml || `
+            <div style="padding:44px 20px;text-align:center;color:var(--text-muted)">
+              <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">
+                ${state.menuSubTab === 0 ? 'Danh sách món nước đang trống' : 'Danh sách topping đang trống'}
+              </div>
+              <div style="font-size:12.5px">Bấm nút <strong>+ Thêm mới</strong> bên dưới để thiết lập tên và giá tiền.</div>
+            </div>`}
+        </div>`;
+    }
+
+    function renderHistoryScreen(bodyEl) {
+      const totalCups = state.salesRecords.reduce((s, r) => s + r.quantity, 0);
+      const totalRevenue = state.salesRecords.reduce((s, r) => s + r.totalAmount, 0);
+
+      bodyEl.innerHTML = `
+        <div class="hero-banner">
+          <div>
+            <div class="hero-label">Tổng số ly đã bán</div>
+            <div class="hero-value">${totalCups} ly</div>
+          </div>
+          <div class="hero-divider"></div>
+          <div>
+            <div class="hero-label">Tổng doanh thu</div>
+            <div class="hero-value">${formatVnd(totalRevenue)}</div>
+          </div>
+        </div>
+        <div class="list-container">
+          ${state.salesRecords.length === 0 ? `
+            <div style="padding:40px 20px;text-align:center;color:var(--text-muted)">
+              <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có đơn hàng nào</div>
+              <div style="font-size:12.5px">Các món bạn chọn và lưu ở tab <strong>Chọn món</strong> sẽ hiển thị tại đây.</div>
+            </div>` : state.salesRecords.map((rec) => {
+            const topText = rec.toppings.length ? `Topping: ${rec.toppings.join(', ')}` : 'Không topping';
+            return `
+              <div class="history-card">
+                <div class="history-top">
+                  <span class="history-time">
+                    <span class="material-symbols-rounded" style="font-size:15px">schedule</span>
+                    ${formatDateTime(rec.createdAt)}
+                  </span>
+                  <span class="history-amount">${formatVnd(rec.totalAmount)}</span>
+                </div>
+                <div class="history-title">${rec.quantity}x ${rec.drinkName}</div>
+                <div class="history-opts">Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${topText}</div>
+              </div>`;
+          }).join('')}
+        </div>`;
+    }
+
+    function renderReportsScreen(bodyEl) {
+      const buckets = aggregateReports(state.salesRecords, state.reportPeriod);
+      const validKeys = new Set(buckets.map((b) => b.key));
+      const activeKey = validKeys.has(state.selectedPeriodKey) ? state.selectedPeriodKey : '__ALL__';
+
+      const filtered = activeKey === '__ALL__'
+        ? buckets
+        : buckets.filter((b) => b.key === activeKey);
+
+      const totalRevenue = filtered.reduce((s, b) => s + b.totalRevenue, 0);
+      const totalCups = filtered.reduce((s, b) => s + b.totalCups, 0);
+      const totalOrders = filtered.reduce((s, b) => s + b.orderCount, 0);
+      const avgPerOrder = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
+
+      const topDrinks = combineTopDrinks(filtered);
+      const chartBuckets = buckets.slice(0, 6).reverse();
+      const maxRev = Math.max(1, ...chartBuckets.map((b) => b.totalRevenue));
+      const periodTitle = state.reportPeriod === 'weekly' ? 'Tuần' : (state.reportPeriod === 'monthly' ? 'Tháng' : 'Quý');
+
+      bodyEl.innerHTML = `
+        <div class="reports-pad">
+          <!-- Segmented Button: Tuần / Tháng / Quý -->
+          <div class="segmented-ctrl" role="tablist" aria-label="Kỳ báo cáo">
+            <button class="seg-btn ${state.reportPeriod === 'weekly' ? 'active' : ''}" onclick="setReportPeriod('weekly')">
+              <span class="material-symbols-rounded" style="font-size:16px">date_range</span>
+              Theo Tuần
+            </button>
+            <button class="seg-btn ${state.reportPeriod === 'monthly' ? 'active' : ''}" onclick="setReportPeriod('monthly')">
+              <span class="material-symbols-rounded" style="font-size:16px">calendar_month</span>
+              Theo Tháng
+            </button>
+            <button class="seg-btn ${state.reportPeriod === 'quarterly' ? 'active' : ''}" onclick="setReportPeriod('quarterly')">
+              <span class="material-symbols-rounded" style="font-size:16px">analytics</span>
+              Theo Quý
+            </button>
+          </div>
+
+          <!-- Dropdown lọc kỳ chi tiết -->
+          <select class="select-box" aria-label="Lọc kỳ chi tiết" onchange="setSelectedPeriodKey(this.value)">
+            <option value="__ALL__" ${activeKey === '__ALL__' ? 'selected' : ''}>
+              Tất cả các ${periodTitle} (${buckets.length})
+            </option>
+            ${buckets.map((b) => `
+              <option value="${b.key}" ${activeKey === b.key ? 'selected' : ''}>${b.label}</option>
+            `).join('')}
+          </select>
+
+          <!-- 3 Thẻ KPI -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="material-symbols-rounded" style="font-size:20px;color:var(--primary)">payments</span>
+              <div class="kpi-label">Doanh thu</div>
+              <div class="kpi-val" style="color:var(--primary)">${formatVnd(totalRevenue)}</div>
+            </div>
+            <div class="kpi-card">
+              <span class="material-symbols-rounded" style="font-size:20px;color:var(--orange)">local_cafe</span>
+              <div class="kpi-label">Tổng số ly</div>
+              <div class="kpi-val" style="color:var(--orange)">${totalCups} ly</div>
+            </div>
+            <div class="kpi-card">
+              <span class="material-symbols-rounded" style="font-size:20px;color:var(--indigo)">receipt</span>
+              <div class="kpi-label">TB / đơn</div>
+              <div class="kpi-val" style="color:var(--indigo)">${formatVnd(avgPerOrder)}</div>
+            </div>
+          </div>
+
+          ${buckets.length === 0 ? `
+            <div class="section-card" style="text-align:center;padding:34px 18px;color:var(--text-muted)">
+              <span class="material-symbols-rounded" style="font-size:40px;color:#b0c4c0;margin-bottom:6px">bar_chart</span>
+              <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có dữ liệu báo cáo</div>
+              <div style="font-size:12.5px;line-height:1.45">Doanh thu và số lượng ly theo từng <strong>Tuần / Tháng / Quý</strong> sẽ tự động tổng hợp ngay khi có đơn hàng được lưu.</div>
+            </div>
+          ` : `
+          <!-- Biểu đồ cột so sánh doanh thu -->
+          <div class="section-card">
+            <div class="section-title">Biểu đồ doanh thu theo ${periodTitle}</div>
+            <div class="bar-chart">
+              ${chartBuckets.map((b) => {
+                const barPx = Math.max(10, Math.round((b.totalRevenue / maxRev) * 102));
+                const isHighlighted = activeKey === '__ALL__' || activeKey === b.key;
+                return `
+                  <div class="bar-col ${isHighlighted ? '' : 'dimmed'}" onclick="togglePeriodBar('${b.key}')">
+                    <div class="bar-val">${formatCompactVnd(b.totalRevenue)}</div>
+                    <div class="bar-fill" style="height:${barPx}px"></div>
+                    <div class="bar-label">${b.shortLabel}</div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Top món bán chạy -->
+          <div class="section-card">
+            <div class="section-title">Top món bán chạy</div>
+            ${topDrinks.map((item, idx) => {
+              const ratio = totalRevenue > 0 ? (item.revenue / totalRevenue) * 100 : 0;
+              return `
+                <div class="top-drink-row">
+                  <div class="top-drink-head">
+                    <span class="rank-badge ${idx === 0 ? 'rank-1' : ''}">${idx + 1}</span>
+                    <span style="flex:1;font-weight:600">${item.drinkName}</span>
+                    <span style="font-weight:700;font-size:11.5px">${item.cups} ly • ${formatVnd(item.revenue)} (${ratio.toFixed(1)}%)</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" style="width:${ratio.toFixed(1)}%"></div>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+
+          <!-- Bảng chi tiết từng Tuần / Tháng / Quý -->
+          <div class="section-card">
+            <div class="section-title">Chi tiết từng ${periodTitle}</div>
+            ${buckets.map((b) => {
+              const isSel = activeKey === b.key;
+              return `
+                <div class="period-row ${isSel ? 'selected' : ''}" onclick="togglePeriodBar('${b.key}')">
+                  <div>
+                    <div style="font-weight:700;font-size:13.5px">${b.label}</div>
+                    <div style="font-size:12px;color:var(--text-muted)">${b.orderCount} đơn • ${b.totalCups} ly</div>
+                  </div>
+                  <div style="font-weight:800;font-size:14px;color:var(--primary)">${formatVnd(b.totalRevenue)}</div>
+                </div>`;
+            }).join('')}
+          </div>
+          `}
+        </div>`;
+    }
+
+    function setReportPeriod(period) {
+      state.reportPeriod = period;
+      state.selectedPeriodKey = '__ALL__';
+      render();
+    }
+
+    function setSelectedPeriodKey(key) {
+      state.selectedPeriodKey = key;
+      render();
+    }
+
+    function togglePeriodBar(key) {
+      state.selectedPeriodKey = state.selectedPeriodKey === key ? '__ALL__' : key;
+      render();
+    }
+
+    // ==========================================
+    // CUSTOMIZE DRINK SHEET
+    // ==========================================
+    function openCustomizeSheet(drinkId) {
+      const drink = state.drinks.find((d) => d.id === drinkId);
+      if (!drink) return;
+      state.sheetState = {
+        drink,
+        size: 'M',
+        sugar: '100%',
+        ice: 'Bình thường',
+        toppingIds: new Set(),
+        quantity: 1,
+      };
+      renderCustomizeSheet();
+      document.getElementById('customizeOverlay').classList.add('open');
+    }
+
+    function closeCustomizeSheet() {
+      document.getElementById('customizeOverlay').classList.remove('open');
+      state.sheetState = null;
+    }
+
+    function computeSheetTotal() {
+      const st = state.sheetState;
+      const sizeExtra = st.size === 'L' ? st.drink.sizeLExtra : 0;
+      const chosenToppings = state.toppings.filter((t) => st.toppingIds.has(t.id));
+      const topSum = chosenToppings.reduce((s, t) => s + t.price, 0);
+      return {
+        chosenToppings,
+        total: (st.drink.basePrice + sizeExtra + topSum) * st.quantity,
+      };
+    }
+
+    function renderCustomizeSheet() {
+      const st = state.sheetState;
+      if (!st) return;
+      const { total } = computeSheetTotal();
+      const activeToppings = state.toppings.filter((t) => t.isActive);
+
+      document.getElementById('customizeSheet').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <h2 style="font-size:18px;font-weight:800">${st.drink.name}</h2>
+          <button class="icon-btn" onclick="closeCustomizeSheet()">
+            <span class="material-symbols-rounded">close</span>
+          </button>
+        </div>
+        <hr style="border:none;border-top:1px solid var(--border);margin-bottom:12px" />
+
+        <strong style="font-size:13px">1. Chọn Size</strong>
+        <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr">
+          <button class="chip ${st.size === 'M' ? 'selected' : ''}" onclick="state.sheetState.size='M';renderCustomizeSheet()">
+            Size M (${formatVnd(st.drink.basePrice)})
+          </button>
+          <button class="chip ${st.size === 'L' ? 'selected' : ''}" onclick="state.sheetState.size='L';renderCustomizeSheet()">
+            Size L (+${formatVnd(st.drink.sizeLExtra)})
+          </button>
+        </div>
+
+        <strong style="font-size:13px">2. Mức đường</strong>
+        <div class="chip-wrap">
+          ${['100%', '70%', '50%', '30%', '0%'].map((s) => `
+            <button class="chip ${st.sugar === s ? 'selected' : ''}" onclick="state.sheetState.sugar='${s}';renderCustomizeSheet()">${s}</button>
+          `).join('')}
+        </div>
+
+        <strong style="font-size:13px">3. Mức đá</strong>
+        <div class="chip-wrap">
+          ${['Bình thường', 'Ít đá', 'Không đá'].map((ice) => `
+            <button class="chip ${st.ice === ice ? 'selected' : ''}" onclick="state.sheetState.ice='${ice}';renderCustomizeSheet()">${ice}</button>
+          `).join('')}
+        </div>
+
+        <strong style="font-size:13px">4. Topping thêm</strong>
+        <div class="chip-wrap">
+          ${activeToppings.map((t) => `
+            <button class="chip ${st.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleSheetTopping('${t.id}')">
+              ${t.name} (+${formatVnd(t.price)})
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="qty-row">
+          <strong style="font-size:14px">Số lượng ly</strong>
+          <div class="qty-ctrl">
+            <button class="qty-btn" onclick="changeSheetQty(-1)">-</button>
+            <strong style="font-size:17px">${st.quantity}</strong>
+            <button class="qty-btn" onclick="changeSheetQty(1)">+</button>
+          </div>
+        </div>
+
+        <div class="total-banner">
+          <span style="font-weight:600;font-size:14px">Thành tiền:</span>
+          <strong style="font-size:19px;color:var(--primary)">${formatVnd(total)}</strong>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <button class="btn-outlined" onclick="addSheetToCart()">
+            <span class="material-symbols-rounded" style="font-size:18px">add_shopping_cart</span>
+            Thêm vào giỏ
+          </button>
+          <button class="btn-primary" onclick="saveSheetImmediately()">
+            <span class="material-symbols-rounded" style="font-size:18px">save</span>
+            Lưu đơn ngay
+          </button>
+        </div>`;
+    }
+
+    function toggleSheetTopping(id) {
+      if (state.sheetState.toppingIds.has(id)) {
+        state.sheetState.toppingIds.delete(id);
+      } else {
+        state.sheetState.toppingIds.add(id);
+      }
+      renderCustomizeSheet();
+    }
+
+    function changeSheetQty(delta) {
+      state.sheetState.quantity = Math.max(1, state.sheetState.quantity + delta);
+      renderCustomizeSheet();
+    }
+
+    function buildRecordFromSheet() {
+      const st = state.sheetState;
+      const { chosenToppings, total } = computeSheetTotal();
+      return {
+        id: 'sale-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
+        createdAt: new Date().toISOString(),
+        drinkName: st.drink.name,
+        size: st.size,
+        sugarLevel: st.sugar,
+        iceLevel: st.ice,
+        toppings: chosenToppings.map((t) => t.name),
+        quantity: st.quantity,
+        totalAmount: total,
+      };
+    }
+
+    function addSheetToCart() {
+      const rec = buildRecordFromSheet();
+      state.cart.push(rec);
+      closeCustomizeSheet();
+      render();
+      showSnackbar(`Đã thêm ${rec.drinkName} vào đơn hiện tại`);
+    }
+
+    function saveSheetImmediately() {
+      const rec = buildRecordFromSheet();
+      state.salesRecords.unshift(rec);
+      saveStorage();
+      closeCustomizeSheet();
+      render();
+      showSnackbar(`Đã lưu 1 món (${formatVnd(rec.totalAmount)}) vào Database!`);
+    }
+
+    function clearCart() {
+      state.cart = [];
+      render();
+    }
+
+    function removeCartItem(idx) {
+      state.cart.splice(idx, 1);
+      render();
+    }
+
+    function saveCartToDatabase() {
+      if (!state.cart.length) return;
+      const total = state.cart.reduce((s, r) => s + r.totalAmount, 0);
+      const count = state.cart.length;
+      state.salesRecords.unshift(...state.cart.slice().reverse());
+      state.cart = [];
+      saveStorage();
+      render();
+      showSnackbar(`Đã lưu ${count} món (${formatVnd(total)}) vào Database!`);
+    }
+
+    // ==========================================
+    // MENU & PRICE DIALOGS
+    // ==========================================
+    function openAddEditFromFab() {
+      if (state.menuSubTab === 0) openDrinkDialog();
+      else openToppingDialog();
+    }
+
+    function openDrinkDialog(id) {
+      const existing = id ? state.drinks.find((d) => d.id === id) : null;
+      document.getElementById('editDialogContent').innerHTML = `
+        <h3 style="margin-bottom:14px;font-size:17px">${existing ? 'Thiết Lập Giá Món' : 'Thêm Món Nước Mới'}</h3>
+        <div class="input-group">
+          <label>Tên món nước</label>
+          <input class="input-field" id="dlgDrinkName" value="${existing ? existing.name : ''}" placeholder="VD: Trà sữa Ô Long" />
+        </div>
+        <div class="input-group">
+          <label>Giá tiền Size M (VNĐ)</label>
+          <input class="input-field" type="number" id="dlgDrinkBase" value="${existing ? existing.basePrice : 25000}" />
+        </div>
+        <div class="input-group">
+          <label>Phụ thu Size L (+VNĐ)</label>
+          <input class="input-field" type="number" id="dlgDrinkExtra" value="${existing ? existing.sizeLExtra : 5000}" />
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;margin-bottom:16px">
+          <input type="checkbox" id="dlgDrinkActive" ${!existing || existing.isActive ? 'checked' : ''} />
+          Đang mở bán
+        </label>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="btn-text" onclick="closeEditDialog()">Huỷ</button>
+          <button class="btn-primary" onclick="saveDrinkDialog('${existing ? existing.id : ''}')">Lưu Giá</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function saveDrinkDialog(existingId) {
+      const name = document.getElementById('dlgDrinkName').value.trim();
+      const basePrice = parseInt(document.getElementById('dlgDrinkBase').value, 10);
+      const sizeLExtra = parseInt(document.getElementById('dlgDrinkExtra').value, 10) || 0;
+      const isActive = document.getElementById('dlgDrinkActive').checked;
+      if (!name || isNaN(basePrice) || basePrice < 0) return;
+
+      if (existingId) {
+        const idx = state.drinks.findIndex((d) => d.id === existingId);
+        if (idx >= 0) state.drinks[idx] = { id: existingId, name, basePrice, sizeLExtra, isActive };
+      } else {
+        state.drinks.push({ id: 'd-' + Date.now(), name, basePrice, sizeLExtra, isActive });
+      }
+      saveStorage();
+      closeEditDialog();
+      render();
+      showSnackbar(`Đã lưu giá món "${name}"`);
+    }
+
+    function deleteDrink(id) {
+      state.drinks = state.drinks.filter((d) => d.id !== id);
+      saveStorage();
+      render();
+    }
+
+    function openToppingDialog(id) {
+      const existing = id ? state.toppings.find((t) => t.id === id) : null;
+      document.getElementById('editDialogContent').innerHTML = `
+        <h3 style="margin-bottom:14px;font-size:17px">${existing ? 'Thiết Lập Giá Topping' : 'Thêm Topping Mới'}</h3>
+        <div class="input-group">
+          <label>Tên Topping</label>
+          <input class="input-field" id="dlgTopName" value="${existing ? existing.name : ''}" placeholder="VD: Trân châu hoàng kim" />
+        </div>
+        <div class="input-group">
+          <label>Giá tiền cộng thêm (VNĐ)</label>
+          <input class="input-field" type="number" id="dlgTopPrice" value="${existing ? existing.price : 5000}" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+          <button class="btn-text" onclick="closeEditDialog()">Huỷ</button>
+          <button class="btn-primary" onclick="saveToppingDialog('${existing ? existing.id : ''}')">Lưu Topping</button>
+        </div>`;
+      document.getElementById('editDialogOverlay').classList.add('open');
+    }
+
+    function saveToppingDialog(existingId) {
+      const name = document.getElementById('dlgTopName').value.trim();
+      const price = parseInt(document.getElementById('dlgTopPrice').value, 10);
+      if (!name || isNaN(price) || price < 0) return;
+
+      if (existingId) {
+        const idx = state.toppings.findIndex((t) => t.id === existingId);
+        if (idx >= 0) state.toppings[idx] = { id: existingId, name, price, isActive: true };
+      } else {
+        state.toppings.push({ id: 't-' + Date.now(), name, price, isActive: true });
+      }
+      saveStorage();
+      closeEditDialog();
+      render();
+      showSnackbar(`Đã lưu giá topping "${name}"`);
+    }
+
+    function deleteTopping(id) {
+      state.toppings = state.toppings.filter((t) => t.id !== id);
+      saveStorage();
+      render();
+    }
+
+    function closeEditDialog() {
+      document.getElementById('editDialogOverlay').classList.remove('open');
+    }
+
+    // ==========================================
+    // PWA INSTALL & OFFLINE QR CODE GENERATOR
+    // ==========================================
+    const IS_NATIVE_APK = window.location.protocol === 'file:';
+    const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
+    const LAN_MOBILE_URL = 'http://192.168.100.206:8090';
+    let deferredInstallPrompt = null;
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+
+    if (!IS_NATIVE_APK && 'serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    const QR_GF_EXP = new Uint8Array(512);
+    const QR_GF_LOG = new Uint8Array(256);
+    (function () {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        QR_GF_EXP[i] = x;
+        QR_GF_LOG[x] = i;
+        x <<= 1;
+        if (x & 0x100) x ^= 0x11d;
+      }
+      for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+    })();
+
+    function qrGfMul(a, b) {
+      return a === 0 || b === 0 ? 0 : QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+    }
+
+    function qrRsEc(data, ecCount) {
+      let gen = [1];
+      for (let i = 0; i < ecCount; i++) {
+        const next = new Array(gen.length + 1).fill(0);
+        const root = QR_GF_EXP[i];
+        for (let j = 0; j < gen.length; j++) {
+          next[j] ^= gen[j];
+          next[j + 1] ^= qrGfMul(gen[j], root);
+        }
+        gen = next;
+      }
+      const res = new Uint8Array(data.length + ecCount);
+      res.set(data);
+      for (let i = 0; i < data.length; i++) {
+        const coef = res[i];
+        if (coef !== 0) {
+          for (let j = 1; j < gen.length; j++) {
+            res[i + j] ^= qrGfMul(gen[j], coef);
+          }
+        }
+      }
+      return Array.from(res.slice(data.length));
+    }
+
+    function qrMaskFn(mask, r, c) {
+      switch (mask) {
+        case 0: return (r + c) % 2 === 0;
+        case 1: return r % 2 === 0;
+        case 2: return c % 3 === 0;
+        case 3: return (r + c) % 3 === 0;
+        case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+        case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+        case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+        case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
+      }
+    }
+
+    function qrFormatBits(ecBits, mask) {
+      const d = (ecBits << 3) | mask;
+      let r = d << 10;
+      for (let i = 14; i >= 10; i--) {
+        if ((r >> i) & 1) r ^= 0x537 << (i - 10);
+      }
+      return ((d << 10) | r) ^ 0x5412;
+    }
+
+    function qrPenalty(mat) {
+      const n = mat.length;
+      let pen = 0;
+      for (let r = 0; r < n; r++) {
+        let run = 1;
+        for (let c = 1; c < n; c++) {
+          if (mat[r][c] === mat[r][c - 1]) {
+            run++;
+            if (run === 5) pen += 3;
+            else if (run > 5) pen += 1;
+          } else run = 1;
+        }
+      }
+      for (let c = 0; c < n; c++) {
+        let run = 1;
+        for (let r = 1; r < n; r++) {
+          if (mat[r][c] === mat[r - 1][c]) {
+            run++;
+            if (run === 5) pen += 3;
+            else if (run > 5) pen += 1;
+          } else run = 1;
+        }
+      }
+      for (let r = 0; r < n - 1; r++) {
+        for (let c = 0; c < n - 1; c++) {
+          const v = mat[r][c];
+          if (v === mat[r][c + 1] && v === mat[r + 1][c] && v === mat[r + 1][c + 1]) pen += 3;
+        }
+      }
+      return pen;
+    }
+
+    function buildQrSvg(text, pxSize = 156) {
+      const bytes = new TextEncoder().encode(text);
+      const specs = [
+        { size: 21, dataCw: 19, ecCw: 7, align: false },
+        { size: 25, dataCw: 34, ecCw: 10, align: true },
+        { size: 29, dataCw: 55, ecCw: 15, align: true },
+        { size: 33, dataCw: 80, ecCw: 20, align: true },
+      ];
+      const spec = specs.find((s) => bytes.length <= s.dataCw - 2) || specs[specs.length - 1];
+      const n = spec.size;
+
+      const bits = [];
+      const pushBits = (val, len) => {
+        for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+      };
+      pushBits(0b0100, 4);
+      pushBits(bytes.length, 8);
+      for (const b of bytes) pushBits(b, 8);
+      const maxDataBits = spec.dataCw * 8;
+      for (let i = 0; i < 4 && bits.length < maxDataBits; i++) bits.push(0);
+      while (bits.length % 8 !== 0) bits.push(0);
+      const padBytes = [0xec, 0x11];
+      let padIdx = 0;
+      while (bits.length < maxDataBits) {
+        pushBits(padBytes[padIdx % 2], 8);
+        padIdx++;
+      }
+      const dataBytes = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let v = 0;
+        for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
+        dataBytes.push(v);
+      }
+      const ecBytes = qrRsEc(dataBytes, spec.ecCw);
+      const allBits = [];
+      for (const b of [...dataBytes, ...ecBytes]) {
+        for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
+      }
+      for (let i = 0; i < 7; i++) allBits.push(0);
+
+      const base = Array.from({ length: n }, () => new Array(n).fill(null));
+      const reserved = Array.from({ length: n }, () => new Array(n).fill(false));
+      const setFixed = (r, c, v) => {
+        base[r][c] = v ? 1 : 0;
+        reserved[r][c] = true;
+      };
+      const drawFinder = (r0, c0) => {
+        for (let dr = -1; dr <= 7; dr++) {
+          for (let dc = -1; dc <= 7; dc++) {
+            const r = r0 + dr, c = c0 + dc;
+            if (r < 0 || r >= n || c < 0 || c >= n) continue;
+            const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+            const dark = inOuter && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+            setFixed(r, c, dark);
+          }
+        }
+      };
+      drawFinder(0, 0);
+      drawFinder(0, n - 7);
+      drawFinder(n - 7, 0);
+
+      if (spec.align) {
+        const ar = n - 7, ac = n - 7;
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            const dark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
+            setFixed(ar + dr, ac + dc, dark);
+          }
+        }
+      }
+      for (let i = 8; i < n - 8; i++) {
+        setFixed(6, i, i % 2 === 0);
+        setFixed(i, 6, i % 2 === 0);
+      }
+      setFixed(n - 8, 8, 1);
+
+      for (let i = 0; i <= 8; i++) {
+        if (i !== 6) {
+          reserved[8][i] = true;
+          reserved[i][8] = true;
+        }
+      }
+      for (let i = 0; i < 8; i++) reserved[8][n - 1 - i] = true;
+      for (let i = 0; i < 7; i++) reserved[n - 1 - i][8] = true;
+
+      let bitIdx = 0;
+      let up = true;
+      for (let col = n - 1; col > 0; col -= 2) {
+        if (col === 6) col--;
+        for (let i = 0; i < n; i++) {
+          const r = up ? n - 1 - i : i;
+          for (let dc = 0; dc < 2; dc++) {
+            const c = col - dc;
+            if (!reserved[r][c]) {
+              base[r][c] = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
+            }
+          }
+        }
+        up = !up;
+      }
+
+      let bestMat = null;
+      let bestPen = Infinity;
+      for (let mask = 0; mask < 8; mask++) {
+        const mat = base.map((row, r) => row.map((v, c) => (reserved[r][c] ? v : v ^ (qrMaskFn(mask, r, c) ? 1 : 0))));
+        const fmt = qrFormatBits(1, mask);
+        for (let i = 0; i <= 5; i++) {
+          mat[8][i] = (fmt >> (14 - i)) & 1;
+          mat[i][8] = (fmt >> i) & 1;
+        }
+        mat[8][7] = (fmt >> 8) & 1;
+        mat[8][8] = (fmt >> 7) & 1;
+        mat[7][8] = (fmt >> 6) & 1;
+        for (let i = 0; i < 7; i++) mat[n - 1 - i][8] = (fmt >> (14 - i)) & 1;
+        for (let i = 0; i < 8; i++) mat[8][n - 8 + i] = (fmt >> (7 - i)) & 1;
+
+        const pen = qrPenalty(mat);
+        if (pen < bestPen) {
+          bestPen = pen;
+          bestMat = mat;
+        }
+      }
+
+      let rects = '';
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (bestMat[r][c]) {
+            rects += `<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="#004d40"/>`;
+          }
+        }
+      }
+      const total = n + 4;
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="${pxSize}" height="${pxSize}" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff" rx="2"/>${rects}</svg>`;
+    }
+
+    function getMobileUrl() {
+      const host = window.location.hostname;
+      if (host && host.endsWith('github.io')) {
+        return GITHUB_PAGES_URL;
+      }
+      if (host && host !== 'localhost' && host !== '127.0.0.1') {
+        return window.location.origin;
+      }
+      return GITHUB_PAGES_URL;
+    }
+
+    function openInstallDialog() {
+      const baseUrl = getMobileUrl();
+      const shareUrl = `${baseUrl}/`;
+      const qrSvg = buildQrSvg(shareUrl, 124);
+      const canOneTap = Boolean(deferredInstallPrompt);
+
+      document.getElementById('installDialogContent').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+          <h3 style="font-size:15px;font-weight:800">Cài Đặt Lên Điện Thoại (iOS & Android)</h3>
+          <button class="icon-btn" style="width:30px;height:30px" onclick="closeInstallDialog()">
+            <span class="material-symbols-rounded" style="font-size:20px">close</span>
+          </button>
+        </div>
+        <p style="font-size:11.5px;color:var(--text-muted);line-height:1.35">
+          Quét mã QR hoặc gửi link HTTPS bên dưới qua Zalo để dùng mọi nơi (Wi-Fi / 4G / 5G):
+        </p>
+
+        <div class="qr-box">
+          ${qrSvg}
+          <span style="font-size:10.5px;color:var(--text-muted);margin-top:4px">Quét bằng Camera hoặc Zalo trên iPhone / Android</span>
+        </div>
+
+        <div class="url-copy-row">
+          <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">link</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${shareUrl}</span>
+          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${shareUrl}')">Sao chép</button>
+        </div>
+
+        ${canOneTap ? `
+          <button class="btn-primary" style="width:100%;margin-bottom:6px;padding:9px 14px" onclick="triggerPwaInstall()">
+            <span class="material-symbols-rounded" style="font-size:18px">install_mobile</span>
+            Cài Đặt PWA Ngay
+          </button>
+        ` : ''}
+
+        <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-primary" style="width:100%;margin-bottom:8px;padding:9px 14px;text-decoration:none">
+          <span class="material-symbols-rounded" style="font-size:18px">download</span>
+          Tải File APK Android (POS_Ban_Nuoc.apk)
+        </a>
+
+        <div class="guide-step">
+          <strong>iPhone / iPad (Safari):</strong> Mở link trên bằng Safari → bấm nút <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>.
+        </div>
+        <div class="guide-step">
+          <strong>Android:</strong> Bấm nút <strong>Tải File APK</strong> ở trên (hoặc chọn <em>Cài đặt ứng dụng</em> trong menu Chrome <strong>⋮</strong>).
+        </div>`;
+      document.getElementById('installDialogOverlay').classList.add('open');
+    }
+
+    function closeInstallDialog() {
+      document.getElementById('installDialogOverlay').classList.remove('open');
+    }
+
+    async function triggerPwaInstall() {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      closeInstallDialog();
+    }
+
+    async function copyMobileUrl(url) {
+      try {
+        await navigator.clipboard.writeText(url);
+        showSnackbar(`Đã sao chép: ${url}`);
+      } catch (_) {
+        showSnackbar(`Link truy cập: ${url}`);
+      }
+    }
+
+    // Boot
+    loadStorage();
+    render();
+  </script>
+</body>
+</html>

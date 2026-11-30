@@ -1,0 +1,11 @@
+# Build outputs & local caches
+android_apk_src/bin/
+android_apk_src/gen/
+android_apk_src/obj/
+.dart_tool/
+.packages
+build/
+*.iml
+.idea/
+.DS_Store
+Thumbs.db
