@@ -270,5 +270,23 @@ void main() {
       expect(months[2].key, '2026-09');
       expect(months[2].hasOrders, false);
     });
+
+    test('Khởi tạo mặc định nạp đủ 70 món (7 danh mục) & 13 topping từ Canva',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = DatabaseService();
+      await db.initialize();
+
+      expect(db.drinks.length, 70);
+      expect(db.toppings.length, 13);
+      for (final cat in DatabaseService.menuCategories) {
+        expect(db.drinks.where((d) => d.category == cat), isNotEmpty);
+      }
+      expect(
+        DatabaseService.normalizeSearch('Cà phê kem buôn mê')
+            .contains('buon me'),
+        true,
+      );
+    });
   });
 }

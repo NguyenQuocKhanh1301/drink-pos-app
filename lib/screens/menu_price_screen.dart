@@ -33,6 +33,11 @@ class _MenuPriceScreenState extends State<MenuPriceScreen>
   }
 
   Future<void> _showDrinkDialog({Drink? existing}) async {
+    final categories = [...DatabaseService.menuCategories, 'Khác'];
+    String selectedCategory = existing?.category ?? categories.first;
+    if (!categories.contains(selectedCategory)) {
+      categories.add(selectedCategory);
+    }
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final basePriceCtrl = TextEditingController(
       text: existing != null ? existing.basePrice.toString() : '25000',
@@ -55,6 +60,22 @@ class _MenuPriceScreenState extends State<MenuPriceScreen>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    DropdownButtonFormField<String>(
+                      value: selectedCategory,
+                      decoration: const InputDecoration(
+                        labelText: 'Danh mục',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: categories
+                          .map(
+                            (c) => DropdownMenuItem(value: c, child: Text(c)),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setDialogState(() => selectedCategory = v);
+                      },
+                    ),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: nameCtrl,
                       decoration: const InputDecoration(
@@ -119,6 +140,7 @@ class _MenuPriceScreenState extends State<MenuPriceScreen>
                     Navigator.of(ctx).pop();
                     await widget.db.upsertDrink(
                       id: existing?.id,
+                      category: selectedCategory,
                       name: name,
                       basePrice: basePrice,
                       sizeLExtra: sizeLExtra,
@@ -256,7 +278,7 @@ class _MenuPriceScreenState extends State<MenuPriceScreen>
                     ),
                   ),
                   subtitle: Text(
-                    'Giá Size M: ${_currencyFmt.format(drink.basePrice)}  •  Size L: +${_currencyFmt.format(drink.sizeLExtra)}',
+                    '${drink.category}  •  ${drink.sizeLExtra > 0 ? 'Size M/L: ${_currencyFmt.format(drink.basePrice)} • L/XL: +${_currencyFmt.format(drink.sizeLExtra)}' : 'Giá: ${_currencyFmt.format(drink.basePrice)}'}',
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,

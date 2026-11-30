@@ -13,11 +13,143 @@ import '../models/sale_record.dart';
 import '../models/topping.dart';
 
 class DatabaseService extends ChangeNotifier {
-  static const String _drinksStorageKey = 'pos_drinks_cache_v2';
-  static const String _toppingsStorageKey = 'pos_toppings_cache_v2';
+  static const String _drinksStorageKey = 'pos_drinks_cache_v3';
+  static const String _toppingsStorageKey = 'pos_toppings_cache_v3';
   static const String _salesStorageKey = 'pos_sales_records_cache_v3';
   static const String _usersStorageKey = 'pos_app_users_cache_v1';
   static const String _auditLogsStorageKey = 'pos_audit_logs_cache_v1';
+
+  static const List<String> menuCategories = [
+    'Cà Phê',
+    'Cacao',
+    'Matcha Latte',
+    'Trà Trái Cây',
+    'Trà Sữa',
+    'Sữa Chua',
+    'Soda',
+  ];
+
+  static String normalizeSearch(String input) {
+    const viet =
+        'àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ';
+    const latin =
+        'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+    var res = input.toLowerCase();
+    for (var i = 0; i < viet.length; i++) {
+      res = res.replaceAll(viet[i], latin[i]);
+    }
+    return res.replaceAll('chan trau', 'tran chau').trim();
+  }
+
+  static List<Drink> defaultCanvaDrinks() {
+    final now = DateTime(2026, 1, 1);
+    const raw = <(String, String, String, int, int)>[
+      ('cf-01', 'Cà Phê', 'Cà phê kem buôn mê', 29000, 6000),
+      ('cf-02', 'Cà Phê', 'Cà phê đen (phin)', 15000, 3000),
+      ('cf-03', 'Cà Phê', 'Cà phê sữa (phin)', 20000, 10000),
+      ('cf-04', 'Cà Phê', 'Cà phê muối', 25000, 10000),
+      ('cf-05', 'Cà Phê', 'Phindi hạnh nhân (sữa TH)', 28000, 12000),
+      ('cf-06', 'Cà Phê', 'Bạc xỉu', 20000, 10000),
+      ('cf-07', 'Cà Phê', 'Bạc xỉu kem muối', 25000, 10000),
+      ('cf-08', 'Cà Phê', 'Bạc xỉu sốt caramel muối', 28000, 12000),
+      ('cf-09', 'Cà Phê', 'Bạc xỉu kem buôn mê', 28000, 12000),
+      ('cf-10', 'Cà Phê', 'Sữa tươi cà phê', 20000, 7000),
+      ('cf-11', 'Cà Phê', 'Sữa tươi cà phê kem buôn mê', 28000, 10000),
+      ('cf-12', 'Cà Phê', 'Sữa tươi sương sáo', 18000, 7000),
+      ('cf-13', 'Cà Phê', 'Sữa tươi sương sáo cà phê', 25000, 10000),
+      ('cf-14', 'Cà Phê', 'Sữa tươi cà phê bạc hà', 25000, 10000),
+      ('cf-15', 'Cà Phê', 'Sữa tươi cà phê sốt caramel muối', 30000, 12000),
+      ('cc-01', 'Cacao', 'Cacao sữa (sữa đặc)', 25000, 10000),
+      ('cc-02', 'Cacao', 'Sữa tươi cacao', 25000, 10000),
+      ('cc-03', 'Cacao', 'Cacao kem muối', 30000, 10000),
+      ('cc-04', 'Cacao', 'Cacao kem muối oreo', 35000, 13000),
+      ('cc-05', 'Cacao', 'Cacao kem buôn mê', 30000, 13000),
+      ('cc-06', 'Cacao', 'Cacao sốt dẻo', 25000, 10000),
+      ('cc-07', 'Cacao', 'Cacao bạc hà', 28000, 9000),
+      ('cc-08', 'Cacao', 'Cacao sữa chuối', 25000, 10000),
+      ('cc-09', 'Cacao', 'Cacao dầm full topping (trân châu đen, flan, oreo)', 35000, 0),
+      ('mc-01', 'Matcha Latte', 'Matcha MK4', 38000, 12000),
+      ('mc-02', 'Matcha Latte', 'Matcha Đài', 25000, 10000),
+      ('mc-03', 'Matcha Latte', 'Matcha Olong', 25000, 10000),
+      ('mc-04', 'Matcha Latte', 'Matcha Uji', 30000, 12000),
+      ('mc-05', 'Matcha Latte', 'Matcha Uji Jasmine', 30000, 12000),
+      ('mc-06', 'Matcha Latte', 'Matcha Fuji 01', 35000, 13000),
+      ('mc-07', 'Matcha Latte', 'Matcha Satoen', 35000, 13000),
+      ('mc-08', 'Matcha Latte', 'Matcha Tằng Vĩnh An (Việt Nam)', 35000, 13000),
+      ('mc-09', 'Matcha Latte', 'Houjicha (Trà rang)', 30000, 12000),
+      ('mc-10', 'Matcha Latte', 'Matcha kem muối oreo (đài)', 35000, 13000),
+      ('mc-11', 'Matcha Latte', 'Coco matcha (đài)', 28000, 12000),
+      ('mc-12', 'Matcha Latte', 'Cacao matcha (đài)', 25000, 10000),
+      ('ttc-01', 'Trà Trái Cây', 'Trà nho xanh (siêu nho)', 39000, 0),
+      ('ttc-02', 'Trà Trái Cây', 'Trà atiso mix nho', 35000, 0),
+      ('ttc-03', 'Trà Trái Cây', 'Trà atiso', 25000, 10000),
+      ('ttc-04', 'Trà Trái Cây', 'Trà atiso đào', 28000, 9000),
+      ('ttc-05', 'Trà Trái Cây', 'Trà đào', 20000, 5000),
+      ('ttc-06', 'Trà Trái Cây', 'Trà xoài chanh dây', 20000, 5000),
+      ('ttc-07', 'Trà Trái Cây', 'Trà ổi hồng', 20000, 5000),
+      ('ttc-08', 'Trà Trái Cây', 'Trà đào ổi hồng', 23000, 7000),
+      ('ttc-09', 'Trà Trái Cây', 'Trà vải', 20000, 0),
+      ('ttc-10', 'Trà Trái Cây', 'Hồng trà sốt tắc', 20000, 5000),
+      ('ttc-11', 'Trà Trái Cây', 'Hồng trà sốt chanh dây tươi', 13000, 4000),
+      ('ttc-12', 'Trà Trái Cây', 'Hồng trà chân trâu đen', 13000, 4000),
+      ('ts-01', 'Trà Sữa', 'Lục trà lài', 25000, 10000),
+      ('ts-02', 'Trà Sữa', 'Trà sữa truyền thống', 25000, 10000),
+      ('ts-03', 'Trà Sữa', 'Olong lài', 28000, 9000),
+      ('ts-04', 'Trà Sữa', 'Trà sữa gạo rang', 28000, 9000),
+      ('ts-05', 'Trà Sữa', 'Trà sữa xoài hạt nổ củ năng', 28000, 9000),
+      ('ts-06', 'Trà Sữa', 'Lài hạnh nhân', 30000, 9000),
+      ('ts-07', 'Trà Sữa', 'Sữa tươi chân trâu đường đen', 25000, 10000),
+      ('sc-01', 'Sữa Chua', 'Sữa chua đá', 23000, 0),
+      ('sc-02', 'Sữa Chua', 'Sữa chua dâu', 25000, 0),
+      ('sc-03', 'Sữa Chua', 'Sữa chua việt quất', 25000, 0),
+      ('sc-04', 'Sữa Chua', 'Sữa chua xoài', 25000, 0),
+      ('sc-05', 'Sữa Chua', 'Sữa chua ổi', 25000, 0),
+      ('sc-06', 'Sữa Chua', 'Sữa chua đào', 25000, 0),
+      ('sc-07', 'Sữa Chua', 'Sữa chua kem dẻo phô mai sấy', 35000, 0),
+      ('sc-08', 'Sữa Chua', 'Sữa chua kem dẻo dâu sấy thăng hoa', 39000, 0),
+      ('sd-01', 'Soda', 'Soda chanh', 30000, 0),
+      ('sd-02', 'Soda', 'Soda việt quất', 30000, 0),
+      ('sd-03', 'Soda', 'Soda bạc hà', 30000, 0),
+      ('sd-04', 'Soda', 'Soda dâu', 30000, 0),
+      ('sd-05', 'Soda', 'Soda đào', 30000, 0),
+      ('sd-06', 'Soda', 'Soda xoài', 30000, 0),
+      ('sd-07', 'Soda', 'Soda ổi', 30000, 0),
+    ];
+    return raw
+        .map(
+          (e) => Drink(
+            id: e.$1,
+            category: e.$2,
+            name: e.$3,
+            basePrice: e.$4,
+            sizeLExtra: e.$5,
+            isActive: true,
+            updatedAt: now,
+          ),
+        )
+        .toList();
+  }
+
+  static List<Topping> defaultCanvaToppings() {
+    const raw = <(String, String, int)>[
+      ('top-01', 'Trân Châu Đen', 3000),
+      ('top-02', 'Trân Châu Trắng', 3000),
+      ('top-03', 'Bánh FLAN', 3000),
+      ('top-04', 'Thạch Cà Phê', 3000),
+      ('top-05', 'Thạch Sương Sáo', 3000),
+      ('top-06', 'Thạch Dừa', 3000),
+      ('top-07', 'Thạch Vải', 3000),
+      ('top-08', 'Thạch Đào', 3000),
+      ('top-09', 'Thạch Nổ Củ Năng Hồng', 5000),
+      ('top-10', 'Kem Muối', 5000),
+      ('top-11', 'Kem Dẻo Phomai', 5000),
+      ('top-12', 'Vụn Bánh Oreo', 5000),
+      ('top-13', 'Đổi OATSIDE / Mix dâu, xoài', 5000),
+    ];
+    return raw
+        .map((e) => Topping(id: e.$1, name: e.$2, price: e.$3, isActive: true))
+        .toList();
+  }
 
   final Uuid _uuid = const Uuid();
   bool _isLoading = false;
@@ -274,6 +406,7 @@ class DatabaseService extends ChangeNotifier {
 
   Future<void> upsertDrink({
     String? id,
+    String category = 'Cà Phê',
     required String name,
     required int basePrice,
     required int sizeLExtra,
@@ -282,6 +415,7 @@ class DatabaseService extends ChangeNotifier {
     if (!isAdmin) return;
     final drink = Drink(
       id: id ?? _uuid.v4(),
+      category: category.trim().isEmpty ? 'Khác' : category.trim(),
       name: name.trim(),
       basePrice: basePrice,
       sizeLExtra: sizeLExtra,
@@ -646,6 +780,8 @@ class DatabaseService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('pos_drinks_cache_v1');
     await prefs.remove('pos_toppings_cache_v1');
+    await prefs.remove('pos_drinks_cache_v2');
+    await prefs.remove('pos_toppings_cache_v2');
     await prefs.remove('pos_sales_records_cache_v1');
     await prefs.remove('pos_sales_records_cache_v2');
 
@@ -669,6 +805,9 @@ class DatabaseService extends ChangeNotifier {
     } else {
       _drinks = [];
     }
+    if (_drinks.isEmpty) {
+      _drinks = defaultCanvaDrinks();
+    }
 
     final toppingsRaw = prefs.getString(_toppingsStorageKey);
     if (toppingsRaw != null && toppingsRaw.isNotEmpty) {
@@ -678,6 +817,9 @@ class DatabaseService extends ChangeNotifier {
           .toList();
     } else {
       _toppings = [];
+    }
+    if (_toppings.isEmpty) {
+      _toppings = defaultCanvaToppings();
     }
 
     final salesRaw = prefs.getString(_salesStorageKey);

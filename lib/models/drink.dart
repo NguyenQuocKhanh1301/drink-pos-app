@@ -1,13 +1,15 @@
 class Drink {
   final String id;
+  final String category;
   final String name;
-  final int basePrice; // Giá gốc Size M (VNĐ)
-  final int sizeLExtra; // Phụ thu Size L (VNĐ)
+  final int basePrice; // Giá gốc Size M/vừa (VNĐ)
+  final int sizeLExtra; // Phụ thu Size L/XL (VNĐ, 0 nếu 1 size)
   final bool isActive;
   final DateTime updatedAt;
 
   const Drink({
     required this.id,
+    this.category = 'Cà Phê',
     required this.name,
     required this.basePrice,
     this.sizeLExtra = 5000,
@@ -21,6 +23,7 @@ class Drink {
 
   Drink copyWith({
     String? id,
+    String? category,
     String? name,
     int? basePrice,
     int? sizeLExtra,
@@ -29,6 +32,7 @@ class Drink {
   }) {
     return Drink(
       id: id ?? this.id,
+      category: category ?? this.category,
       name: name ?? this.name,
       basePrice: basePrice ?? this.basePrice,
       sizeLExtra: sizeLExtra ?? this.sizeLExtra,
@@ -40,6 +44,9 @@ class Drink {
   factory Drink.fromJson(Map<String, dynamic> json) {
     return Drink(
       id: json['id'].toString(),
+      category: (json['category'] as String?)?.trim().isNotEmpty == true
+          ? (json['category'] as String).trim()
+          : 'Khác',
       name: json['name'] as String,
       basePrice: (json['base_price'] as num).toInt(),
       sizeLExtra: (json['size_l_extra'] as num?)?.toInt() ?? 5000,
@@ -53,6 +60,7 @@ class Drink {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'category': category,
       'name': name,
       'base_price': basePrice,
       'size_l_extra': sizeLExtra,

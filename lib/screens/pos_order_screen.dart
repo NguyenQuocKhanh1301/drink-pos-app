@@ -26,7 +26,16 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
   final NumberFormat _currencyFmt =
       NumberFormat.currency(locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
   final List<SaleRecord> _cart = [];
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+  String _selectedCategory = 'ALL';
   bool _isSaving = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   int get _cartTotalAmount =>
       _cart.fold<int>(0, (sum, item) => sum + item.totalAmount);
@@ -647,6 +656,15 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
   @override
   Widget build(BuildContext context) {
     final activeDrinks = widget.db.drinks.where((d) => d.isActive).toList();
+    final normQ = DatabaseService.normalizeSearch(_searchQuery);
+    final filteredDrinks = activeDrinks.where((d) {
+      if (_selectedCategory != 'ALL' && d.category != _selectedCategory) {
+        return false;
+      }
+      if (normQ.isEmpty) return true;
+      return DatabaseService.normalizeSearch(d.name).contains(normQ) ||
+          DatabaseService.normalizeSearch(d.category).contains(normQ);
+    }).toList();
     final sessionOrders = widget.db.sessionActiveOrders;
     final user = widget.db.currentUser;
 
@@ -716,6 +734,69 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
                 ],
               ),
             ),
+          if (activeDrinks.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    decoration: InputDecoration(
+                      hintText: 'Tìm nhanh món nước (VD: bạc xỉu, matcha...)',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                              icon: const Icon(Icons.close),
+                            )
+                          : null,
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text('Tất cả (${activeDrinks.length})'),
+                            selected: _selectedCategory == 'ALL',
+                            onSelected: (_) =>
+                                setState(() => _selectedCategory = 'ALL'),
+                          ),
+                        ),
+                        ...DatabaseService.menuCategories.map((cat) {
+                          final cnt = activeDrinks
+                              .where((d) => d.category == cat)
+                              .length;
+                          if (cnt == 0) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text('$cat ($cnt)'),
+                              selected: _selectedCategory == cat,
+                              onSelected: (_) =>
+                                  setState(() => _selectedCategory = cat),
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: activeDrinks.isEmpty
                 ? Center(
@@ -726,76 +807,127 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
                       textAlign: TextAlign.center,
                     ),
                   )
-                : GridView.builder(
-                    padding: const EdgeInsets.all(14),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 220,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 1.05,
-                    ),
-                    itemCount: activeDrinks.length,
-                    itemBuilder: (context, index) {
-                      final drink = activeDrinks[index];
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () => _openCustomizeSheet(drink),
-                        child: Card(
-                          elevation: 2,
-                          shape: RoundedRectangleBorder(
+                : filteredDrinks.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Không tìm thấy món phù hợp.'),
+                            const SizedBox(height: 8),
+                            FilledButton.tonal(
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() {
+                                  _searchQuery = '';
+                                  _selectedCategory = 'ALL';
+                                });
+                              },
+                              child: const Text('Xem tất cả món'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : GridView.builder(
+                        padding: const EdgeInsets.all(14),
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 220,
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 1.0,
+                        ),
+                        itemCount: filteredDrinks.length,
+                        itemBuilder: (context, index) {
+                          final drink = filteredDrinks[index];
+                          return InkWell(
                             borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                CircleAvatar(
-                                  backgroundColor: Colors.teal.shade50,
-                                  child: Icon(
-                                    Icons.local_cafe_rounded,
-                                    color: Colors.teal.shade700,
-                                  ),
-                                ),
-                                Column(
+                            onTap: () => _openCustomizeSheet(drink),
+                            child: Card(
+                              elevation: 2,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text(
-                                      drink.name,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 15,
-                                      ),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        CircleAvatar(
+                                          backgroundColor: Colors.teal.shade50,
+                                          child: Icon(
+                                            Icons.local_cafe_rounded,
+                                            color: Colors.teal.shade700,
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.teal.shade50,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            drink.category,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.teal.shade800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'Size M: ${_currencyFmt.format(drink.basePrice)}',
-                                      style: TextStyle(
-                                        color: Colors.teal.shade800,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Size L: +${_currencyFmt.format(drink.sizeLExtra)}',
-                                      style: TextStyle(
-                                        color: Colors.grey.shade600,
-                                        fontSize: 12,
-                                      ),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          drink.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 14.5,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          drink.sizeLExtra > 0
+                                              ? 'M/L: ${_currencyFmt.format(drink.basePrice)}'
+                                              : 'Giá: ${_currencyFmt.format(drink.basePrice)}',
+                                          style: TextStyle(
+                                            color: Colors.teal.shade800,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                        Text(
+                                          drink.sizeLExtra > 0
+                                              ? 'L/XL: +${_currencyFmt.format(drink.sizeLExtra)}'
+                                              : '1 kích cỡ',
+                                          style: TextStyle(
+                                            color: Colors.grey.shade600,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                          );
+                        },
+                      ),
           ),
           if (_cart.isNotEmpty) _buildCartSummaryBar(),
         ],
@@ -1006,29 +1138,38 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: ChoiceChip(
-                    label: Text(
-                      'Size M (${widget.currencyFmt.format(widget.drink.basePrice)})',
+            if (widget.drink.sizeLExtra > 0)
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Text(
+                        'Size vừa (${widget.currencyFmt.format(widget.drink.basePrice)})',
+                      ),
+                      selected: _selectedSize == 'M',
+                      onSelected: (_) => setState(() => _selectedSize = 'M'),
                     ),
-                    selected: _selectedSize == 'M',
-                    onSelected: (_) => setState(() => _selectedSize = 'M'),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ChoiceChip(
-                    label: Text(
-                      'Size L (+${widget.currencyFmt.format(widget.drink.sizeLExtra)})',
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Text(
+                        'Size lớn (+${widget.currencyFmt.format(widget.drink.sizeLExtra)})',
+                      ),
+                      selected: _selectedSize == 'L',
+                      onSelected: (_) => setState(() => _selectedSize = 'L'),
                     ),
-                    selected: _selectedSize == 'L',
-                    onSelected: (_) => setState(() => _selectedSize = 'L'),
                   ),
+                ],
+              )
+            else
+              ChoiceChip(
+                label: Text(
+                  'Tiêu chuẩn (${widget.currencyFmt.format(widget.drink.basePrice)})',
                 ),
-              ],
-            ),
+                selected: true,
+                onSelected: (_) {},
+              ),
             const SizedBox(height: 14),
             const Text(
               '2. Mức đường',
