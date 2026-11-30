@@ -4,6 +4,11 @@ class SaleRecordStatus {
   static const String voided = 'VOIDED';
 }
 
+class PaymentMethod {
+  static const String cash = 'CASH';
+  static const String transfer = 'TRANSFER';
+}
+
 class SaleRecord {
   final String id;
   final DateTime createdAt; // Ngày giờ tạo đơn
@@ -14,6 +19,8 @@ class SaleRecord {
   final List<String> toppings; // Danh sách tên topping
   final int quantity; // Số lượng ly
   final int totalAmount; // Số tiền (VNĐ)
+  final String customerName; // Tên khách trong chu kỳ đơn
+  final String paymentMethod; // 'CASH' | 'TRANSFER'
 
   // Các trường kiểm toán theo Plan 1 (Sổ cái bất biến)
   final String status; // 'ACTIVE' | 'ADJUSTED' | 'VOIDED'
@@ -35,6 +42,8 @@ class SaleRecord {
     required this.toppings,
     required this.quantity,
     required this.totalAmount,
+    this.customerName = '',
+    this.paymentMethod = PaymentMethod.cash,
     this.status = SaleRecordStatus.active,
     this.createdBy = 'admin',
     this.parentRecordId,
@@ -48,6 +57,8 @@ class SaleRecord {
   bool get isActive => status == SaleRecordStatus.active;
   bool get isAdjusted => status == SaleRecordStatus.adjusted;
   bool get isVoided => status == SaleRecordStatus.voided;
+  bool get isTransfer => paymentMethod.toUpperCase() == PaymentMethod.transfer;
+  String get paymentMethodLabel => isTransfer ? 'Chuyển khoản' : 'Tiền mặt';
 
   /// Chuỗi hiển thị tóm tắt tuỳ chọn của món
   String get optionsSummary {
@@ -68,6 +79,8 @@ class SaleRecord {
     List<String>? toppings,
     int? quantity,
     int? totalAmount,
+    String? customerName,
+    String? paymentMethod,
     String? status,
     String? createdBy,
     String? parentRecordId,
@@ -87,6 +100,8 @@ class SaleRecord {
       toppings: toppings ?? this.toppings,
       quantity: quantity ?? this.quantity,
       totalAmount: totalAmount ?? this.totalAmount,
+      customerName: customerName ?? this.customerName,
+      paymentMethod: paymentMethod ?? this.paymentMethod,
       status: status ?? this.status,
       createdBy: createdBy ?? this.createdBy,
       parentRecordId: parentRecordId ?? this.parentRecordId,
@@ -128,6 +143,8 @@ class SaleRecord {
       toppings: parsedToppings,
       quantity: (json['quantity'] as num?)?.toInt() ?? 1,
       totalAmount: (json['total_amount'] as num).toInt(),
+      customerName: (json['customer_name'] as String?) ?? '',
+      paymentMethod: (json['payment_method'] as String?) ?? PaymentMethod.cash,
       status: (json['status'] as String?) ?? SaleRecordStatus.active,
       createdBy: (json['created_by'] as String?) ?? 'admin',
       parentRecordId: json['parent_record_id']?.toString(),
@@ -152,6 +169,8 @@ class SaleRecord {
       'toppings': toppings,
       'quantity': quantity,
       'total_amount': totalAmount,
+      'customer_name': customerName,
+      'payment_method': paymentMethod,
       'status': status,
       'created_by': createdBy,
       'parent_record_id': parentRecordId,

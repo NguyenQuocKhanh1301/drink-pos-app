@@ -288,5 +288,72 @@ void main() {
         true,
       );
     });
+
+    test('Lưu Tên khách, Tiền mặt / Chuyển khoản và lọc Báo cáo theo ID nhân viên',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = DatabaseService();
+      await db.initialize();
+      expect(db.login('admin', 'admin123'), isNull);
+      await db.createStaffUser(
+        username: 'nv01',
+        password: '123',
+        displayName: 'Nhân viên 01',
+      );
+      await db.createStaffUser(
+        username: 'nv02',
+        password: '123',
+        displayName: 'Nhân viên 02',
+      );
+
+      final drink = db.drinks.first;
+
+      db.logout();
+      expect(db.login('nv01', '123'), isNull);
+      final o1 = db.buildSaleRecord(
+        drink: drink,
+        size: 'M',
+        sugarLevel: '100%',
+        iceLevel: 'Bình thường',
+        selectedToppings: const [],
+        quantity: 2,
+        customerName: 'Anh Minh',
+        paymentMethod: PaymentMethod.transfer,
+      );
+      await db.saveSaleRecords([o1]);
+
+      db.logout();
+      expect(db.login('nv02', '123'), isNull);
+      final o2 = db.buildSaleRecord(
+        drink: drink,
+        size: 'M',
+        sugarLevel: '70%',
+        iceLevel: 'Ít đá',
+        selectedToppings: const [],
+        quantity: 1,
+        customerName: 'Chị Lan',
+        paymentMethod: PaymentMethod.cash,
+      );
+      await db.saveSaleRecords([o2]);
+
+      db.logout();
+      expect(db.login('admin', 'admin123'), isNull);
+      expect(db.activeSalesRecords.length, 2);
+      expect(o1.customerName, 'Anh Minh');
+      expect(o1.paymentMethod, PaymentMethod.transfer);
+      expect(o2.customerName, 'Chị Lan');
+      expect(o2.paymentMethod, PaymentMethod.cash);
+
+      final nv01Buckets = db.getReportBucketsInRange(
+        ReportPeriodType.monthly,
+        DateTime(2026, 1, 1),
+        DateTime(2026, 12, 31),
+        staffUsername: 'nv01',
+      );
+      final popNv01 = nv01Buckets.where((b) => b.hasOrders).toList();
+      expect(popNv01.length, 1);
+      expect(popNv01.first.totalCups, 2);
+      expect(popNv01.first.totalRevenue, drink.basePrice * 2);
+    });
   });
 }

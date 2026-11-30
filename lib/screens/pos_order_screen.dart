@@ -27,18 +27,39 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
       NumberFormat.currency(locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
   final List<SaleRecord> _cart = [];
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _customerNameCtrl = TextEditingController();
   String _searchQuery = '';
   String _selectedCategory = 'ALL';
+  String _paymentMethod = PaymentMethod.cash;
   bool _isSaving = false;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _customerNameCtrl.dispose();
     super.dispose();
   }
 
   int get _cartTotalAmount =>
       _cart.fold<int>(0, (sum, item) => sum + item.totalAmount);
+
+  void _syncCustomerToCart() {
+    final name = _customerNameCtrl.text.trim();
+    for (var i = 0; i < _cart.length; i++) {
+      _cart[i] = _cart[i].copyWith(
+        customerName: name,
+        paymentMethod: _paymentMethod,
+      );
+    }
+  }
+
+  void _startNewCustomerCycle() {
+    setState(() {
+      _customerNameCtrl.clear();
+      _paymentMethod = PaymentMethod.cash;
+      _cart.clear();
+    });
+  }
 
   void _openCustomizeSheet(Drink drink) {
     showModalBottomSheet<void>(
@@ -51,18 +72,35 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
           availableToppings:
               widget.db.toppings.where((t) => t.isActive).toList(),
           currencyFmt: _currencyFmt,
+          initialCustomerName: _customerNameCtrl.text.trim(),
+          initialPaymentMethod: _paymentMethod,
+          onCustomerChanged: (custName, payMethod) {
+            setState(() {
+              _customerNameCtrl.text = custName;
+              _paymentMethod = payMethod;
+              _syncCustomerToCart();
+            });
+          },
           onSaveImmediately: (record) async {
             Navigator.of(ctx).pop();
             await _saveRecordsToDatabase([record]);
+            if (mounted) {
+              _startNewCustomerCycle();
+            }
           },
           onAddToCart: (record) {
             Navigator.of(ctx).pop();
             setState(() {
+              _customerNameCtrl.text = record.customerName;
+              _paymentMethod = record.paymentMethod;
+              _syncCustomerToCart();
               _cart.add(record);
             });
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text('Đã thêm ${record.drinkName} vào đơn hiện tại'),
+                content: Text(
+                  'Đã thêm ${record.drinkName}${record.customerName.isNotEmpty ? " (Khách: ${record.customerName})" : ""} vào đơn',
+                ),
                 duration: const Duration(seconds: 2),
               ),
             );
@@ -161,7 +199,16 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 4),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Khách: ${order.customerName.isEmpty ? "Khách lẻ" : order.customerName} • ${order.paymentMethodLabel}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.teal.shade700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
                                   Text(
                                     order.optionsSummary,
                                     style: TextStyle(
@@ -740,6 +787,80 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Card(
+                    elevation: 0,
+                    color: Colors.teal.shade50,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _customerNameCtrl,
+                                  onChanged: (_) => setState(_syncCustomerToCart),
+                                  decoration: const InputDecoration(
+                                    hintText:
+                                        'Tên khách (giữ suốt 1 chu kỳ chọn nhiều món)...',
+                                    prefixIcon: Icon(Icons.person_outline),
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              if (_customerNameCtrl.text.isNotEmpty ||
+                                  _cart.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                TextButton(
+                                  onPressed: _startNewCustomerCycle,
+                                  child: const Text('Khách mới'),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              const Text(
+                                'Thanh toán: ',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Expanded(
+                                child: ChoiceChip(
+                                  label: const Text('Tiền mặt'),
+                                  selected:
+                                      _paymentMethod == PaymentMethod.cash,
+                                  onSelected: (_) => setState(() {
+                                    _paymentMethod = PaymentMethod.cash;
+                                    _syncCustomerToCart();
+                                  }),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: ChoiceChip(
+                                  label: const Text('Chuyển khoản'),
+                                  selected:
+                                      _paymentMethod == PaymentMethod.transfer,
+                                  onSelected: (_) => setState(() {
+                                    _paymentMethod = PaymentMethod.transfer;
+                                    _syncCustomerToCart();
+                                  }),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   TextField(
                     controller: _searchCtrl,
                     onChanged: (v) => setState(() => _searchQuery = v),
@@ -1015,13 +1136,19 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
               onPressed: _isSaving
                   ? null
                   : () async {
-                      final itemsToSave = List<SaleRecord>.from(_cart);
-                      setState(() => _cart.clear());
+                      final cust = _customerNameCtrl.text.trim();
+                      final itemsToSave = _cart
+                          .map((r) => r.copyWith(
+                                customerName: cust,
+                                paymentMethod: _paymentMethod,
+                              ))
+                          .toList();
                       await _saveRecordsToDatabase(itemsToSave);
+                      if (mounted) _startNewCustomerCycle();
                     },
               icon: const Icon(Icons.check_circle_outline),
               label: Text(
-                'Lưu Đơn Vào Database • ${_currencyFmt.format(_cartTotalAmount)}',
+                'Lưu Đơn & Kết Thúc Khách • ${_currencyFmt.format(_cartTotalAmount)}',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
@@ -1036,6 +1163,10 @@ class _DrinkCustomizeSheet extends StatefulWidget {
   final Drink drink;
   final List<Topping> availableToppings;
   final NumberFormat currencyFmt;
+  final String initialCustomerName;
+  final String initialPaymentMethod;
+  final void Function(String customerName, String paymentMethod)
+      onCustomerChanged;
   final ValueChanged<SaleRecord> onSaveImmediately;
   final ValueChanged<SaleRecord> onAddToCart;
   final SaleRecord Function({
@@ -1045,12 +1176,17 @@ class _DrinkCustomizeSheet extends StatefulWidget {
     required String iceLevel,
     required List<Topping> selectedToppings,
     required int quantity,
+    String customerName,
+    String paymentMethod,
   }) buildRecord;
 
   const _DrinkCustomizeSheet({
     required this.drink,
     required this.availableToppings,
     required this.currencyFmt,
+    required this.initialCustomerName,
+    required this.initialPaymentMethod,
+    required this.onCustomerChanged,
     required this.onSaveImmediately,
     required this.onAddToCart,
     required this.buildRecord,
@@ -1073,6 +1209,22 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
   String _selectedIce = 'Bình thường';
   final Set<String> _selectedToppingIds = {};
   int _quantity = 1;
+  late final TextEditingController _sheetCustomerCtrl;
+  late String _sheetPaymentMethod;
+
+  @override
+  void initState() {
+    super.initState();
+    _sheetCustomerCtrl =
+        TextEditingController(text: widget.initialCustomerName);
+    _sheetPaymentMethod = widget.initialPaymentMethod;
+  }
+
+  @override
+  void dispose() {
+    _sheetCustomerCtrl.dispose();
+    super.dispose();
+  }
 
   List<Topping> get _chosenToppings => widget.availableToppings
       .where((t) => _selectedToppingIds.contains(t.id))
@@ -1094,6 +1246,8 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
       iceLevel: _selectedIce,
       selectedToppings: _chosenToppings,
       quantity: _quantity,
+      customerName: _sheetCustomerCtrl.text.trim(),
+      paymentMethod: _sheetPaymentMethod,
     );
   }
 
@@ -1291,7 +1445,52 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _sheetCustomerCtrl,
+                    onChanged: (v) =>
+                        widget.onCustomerChanged(v, _sheetPaymentMethod),
+                    decoration: const InputDecoration(
+                      labelText: 'Tên khách',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: DropdownButtonFormField<String>(
+                    value: _sheetPaymentMethod,
+                    decoration: const InputDecoration(
+                      labelText: 'Thanh toán',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: PaymentMethod.cash,
+                        child: Text('Tiền mặt'),
+                      ),
+                      DropdownMenuItem(
+                        value: PaymentMethod.transfer,
+                        child: Text('Chuyển khoản'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() => _sheetPaymentMethod = v);
+                      widget.onCustomerChanged(_sheetCustomerCtrl.text, v);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(

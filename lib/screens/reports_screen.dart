@@ -25,6 +25,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   ReportPeriodType _periodType = ReportPeriodType.weekly;
   String _selectedPeriodKey = _allPeriodsKey;
+  String _selectedStaffUsername = _allPeriodsKey;
   late DateTime _fromDate;
   late DateTime _toDate;
   bool _compareMode = false;
@@ -288,8 +289,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final buckets =
-        widget.db.getReportBucketsInRange(_periodType, _fromDate, _toDate);
+    final staffList = widget.db.users;
+    final buckets = widget.db.getReportBucketsInRange(
+      _periodType,
+      _fromDate,
+      _toDate,
+      staffUsername: _selectedStaffUsername,
+    );
     final validKeys = buckets.map((b) => b.key).toSet();
     final activeKey =
         validKeys.contains(_selectedPeriodKey) ? _selectedPeriodKey : _allPeriodsKey;
@@ -297,6 +303,25 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final filteredBuckets = activeKey == _allPeriodsKey
         ? buckets
         : buckets.where((b) => b.key == activeKey).toList();
+
+    final startBound = DateTime(_fromDate.year, _fromDate.month, _fromDate.day);
+    final endBound =
+        DateTime(_toDate.year, _toDate.month, _toDate.day, 23, 59, 59, 999);
+    final activeInRange = widget.db.activeSalesRecords.where((r) {
+      final local = r.createdAt.toLocal();
+      if (local.isBefore(startBound) || local.isAfter(endBound)) return false;
+      if (_selectedStaffUsername != _allPeriodsKey &&
+          r.createdBy != _selectedStaffUsername) {
+        return false;
+      }
+      return true;
+    }).toList();
+    final cashRev = activeInRange
+        .where((r) => !r.isTransfer)
+        .fold<int>(0, (s, r) => s + r.totalAmount);
+    final transferRev = activeInRange
+        .where((r) => r.isTransfer)
+        .fold<int>(0, (s, r) => s + r.totalAmount);
 
     final totalRevenue =
         filteredBuckets.fold<int>(0, (sum, b) => sum + b.totalRevenue);
@@ -424,6 +449,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: _selectedStaffUsername,
+                    decoration: const InputDecoration(
+                      labelText: 'Báo cáo theo ID nhân viên',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: _allPeriodsKey,
+                        child: Text('Tất cả nhân viên (${staffList.length})'),
+                      ),
+                      ...staffList.map(
+                        (u) => DropdownMenuItem(
+                          value: u.username,
+                          child: Text(
+                            '${u.displayName} (@${u.username} • ID: ${u.id})',
+                          ),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() {
+                          _selectedStaffUsername = v;
+                          _selectedPeriodKey = _allPeriodsKey;
+                          _compareKeyA = null;
+                          _compareKeyB = null;
+                        });
+                      }
+                    },
+                  ),
                 ],
               ),
             ),
@@ -503,6 +561,85 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _KpiCard(
+                  title: 'Tiền mặt',
+                  value: _currencyFmt.format(cashRev),
+                  icon: Icons.payments,
+                  color: Colors.green.shade700,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _KpiCard(
+                  title: 'Chuyển khoản',
+                  value: _currencyFmt.format(transferRev),
+                  icon: Icons.account_balance,
+                  color: Colors.blue.shade700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          Card(
+            elevation: 1,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Doanh thu theo từng ID Nhân viên',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  const SizedBox(height: 8),
+                  ...staffList.map((u) {
+                    final uRecs = widget.db.activeSalesRecords.where((r) {
+                      final local = r.createdAt.toLocal();
+                      if (local.isBefore(startBound) || local.isAfter(endBound)) {
+                        return false;
+                      }
+                      return r.createdBy == u.username;
+                    }).toList();
+                    final uRev =
+                        uRecs.fold<int>(0, (s, r) => s + r.totalAmount);
+                    final uCups =
+                        uRecs.fold<int>(0, (s, r) => s + r.quantity);
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      selected: _selectedStaffUsername == u.username,
+                      onTap: () => setState(() {
+                        _selectedStaffUsername =
+                            _selectedStaffUsername == u.username
+                                ? _allPeriodsKey
+                                : u.username;
+                        _selectedPeriodKey = _allPeriodsKey;
+                      }),
+                      title: Text(
+                        '${u.displayName} (@${u.username})',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        'ID: ${u.id} • ${uRecs.length} đơn • $uCups ly',
+                      ),
+                      trailing: Text(
+                        uRecs.isNotEmpty ? _currencyFmt.format(uRev) : '',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.teal.shade800,
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: 14),
 

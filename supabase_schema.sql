@@ -50,6 +50,8 @@ create table if not exists public.sales_records (
     toppings text[] not null default '{}',
     quantity integer not null default 1 check (quantity > 0),
     total_amount integer not null check (total_amount >= 0),
+    customer_name text not null default '',
+    payment_method text not null default 'CASH' check (payment_method in ('CASH', 'TRANSFER')),
     status text not null default 'ACTIVE' check (status in ('ACTIVE', 'ADJUSTED', 'VOIDED')),
     created_by text not null default 'admin',
     parent_record_id uuid references public.sales_records(id),
@@ -61,6 +63,8 @@ create table if not exists public.sales_records (
 );
 
 -- Bổ sung cột nếu bảng sales_records đã tồn tại từ phiên bản trước
+alter table public.sales_records add column if not exists customer_name text not null default '';
+alter table public.sales_records add column if not exists payment_method text not null default 'CASH';
 alter table public.sales_records add column if not exists status text not null default 'ACTIVE';
 alter table public.sales_records add column if not exists created_by text not null default 'admin';
 alter table public.sales_records add column if not exists parent_record_id uuid references public.sales_records(id);
@@ -169,3 +173,20 @@ select
 from public.order_audit_logs
 group by performed_by
 order by last_action_at desc;
+
+-- View báo cáo doanh thu theo từng ID / tài khoản nhân viên & phương thức thanh toán
+create or replace view public.staff_sales_report as
+select
+    coalesce(u.id::text, sr.created_by) as staff_id,
+    sr.created_by as staff_username,
+    coalesce(u.display_name, sr.created_by) as staff_name,
+    count(*)::integer as total_orders,
+    coalesce(sum(sr.quantity), 0)::integer as total_cups,
+    coalesce(sum(sr.total_amount) filter (where sr.payment_method = 'CASH'), 0)::integer as cash_revenue,
+    coalesce(sum(sr.total_amount) filter (where sr.payment_method = 'TRANSFER'), 0)::integer as transfer_revenue,
+    coalesce(sum(sr.total_amount), 0)::integer as total_revenue
+from public.sales_records sr
+left join public.app_users u on lower(u.username) = lower(sr.created_by)
+where sr.status = 'ACTIVE'
+group by 1, 2, 3
+order by total_revenue desc;

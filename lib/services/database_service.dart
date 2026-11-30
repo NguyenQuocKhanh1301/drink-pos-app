@@ -194,19 +194,29 @@ class DatabaseService extends ChangeNotifier {
     );
   }
 
-  List<PeriodReportBucket> getReportBuckets(ReportPeriodType type) {
+  List<PeriodReportBucket> getReportBuckets(
+    ReportPeriodType type, {
+    String? staffUsername,
+  }) {
     if (!isAdmin) return const [];
-    return ReportAggregator.aggregate(_salesRecords, type);
+    final scoped = (staffUsername == null || staffUsername == '__ALL__')
+        ? _salesRecords
+        : _salesRecords.where((r) => r.createdBy == staffUsername).toList();
+    return ReportAggregator.aggregate(scoped, type);
   }
 
   List<PeriodReportBucket> getReportBucketsInRange(
     ReportPeriodType type,
     DateTime fromDate,
-    DateTime toDate,
-  ) {
+    DateTime toDate, {
+    String? staffUsername,
+  }) {
     if (!isAdmin) return const [];
+    final scoped = (staffUsername == null || staffUsername == '__ALL__')
+        ? _salesRecords
+        : _salesRecords.where((r) => r.createdBy == staffUsername).toList();
     return ReportAggregator.aggregateInRange(
-      _salesRecords,
+      scoped,
       type,
       fromDate,
       toDate,
@@ -510,6 +520,8 @@ class DatabaseService extends ChangeNotifier {
     required String iceLevel,
     required List<Topping> selectedToppings,
     required int quantity,
+    String customerName = '',
+    String paymentMethod = PaymentMethod.cash,
   }) {
     final totalAmount = SaleRecord.calculateTotal(
       basePrice: drink.basePrice,
@@ -529,6 +541,10 @@ class DatabaseService extends ChangeNotifier {
       toppings: selectedToppings.map((t) => t.name).toList(),
       quantity: quantity,
       totalAmount: totalAmount,
+      customerName: customerName.trim(),
+      paymentMethod: paymentMethod == PaymentMethod.transfer
+          ? PaymentMethod.transfer
+          : PaymentMethod.cash,
       status: SaleRecordStatus.active,
       createdBy: _currentUser?.username ?? 'admin',
     );
@@ -568,6 +584,8 @@ class DatabaseService extends ChangeNotifier {
       toppings: newToppings.map((t) => t.name).toList(),
       quantity: newQuantity,
       totalAmount: newTotal,
+      customerName: original.customerName,
+      paymentMethod: original.paymentMethod,
       status: SaleRecordStatus.active,
       createdBy: actor,
       parentRecordId: original.id,

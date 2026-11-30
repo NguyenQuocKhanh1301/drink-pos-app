@@ -17,11 +17,13 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   String _filterMode = 'ALL'; // ALL | ACTIVE | AUDIT
 
   Future<void> _openAdminEditDialog(SaleRecord rec) async {
+    final customerCtrl = TextEditingController(text: rec.customerName);
     final nameCtrl = TextEditingController(text: rec.drinkName);
     final qtyCtrl = TextEditingController(text: rec.quantity.toString());
     final amountCtrl = TextEditingController(text: rec.totalAmount.toString());
     String size = rec.size;
     String status = rec.status;
+    String paymentMethod = rec.paymentMethod;
 
     await showDialog<void>(
       context: context,
@@ -34,6 +36,37 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    TextField(
+                      controller: customerCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Tên khách',
+                        hintText: 'Khách lẻ',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: paymentMethod,
+                      decoration: const InputDecoration(
+                        labelText: 'Thanh toán',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: PaymentMethod.cash,
+                          child: Text('Tiền mặt'),
+                        ),
+                        DropdownMenuItem(
+                          value: PaymentMethod.transfer,
+                          child: Text('Chuyển khoản'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setDialogState(() => paymentMethod = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: nameCtrl,
                       decoration: const InputDecoration(
@@ -129,6 +162,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                     Navigator.of(ctx).pop();
                     await widget.db.adminUpdateSaleRecord(
                       rec.copyWith(
+                        customerName: customerCtrl.text.trim(),
+                        paymentMethod: paymentMethod,
                         drinkName: name,
                         size: size,
                         quantity: qty,
@@ -481,6 +516,15 @@ class _SaleAuditCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
+            Text(
+              'Khách: ${record.customerName.isEmpty ? "Khách lẻ" : record.customerName} • ${record.paymentMethodLabel}',
+              style: TextStyle(
+                color: Colors.teal.shade800,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 2),
             Text(
               '${record.optionsSummary} • Tạo bởi: @${record.createdBy}',
               style: TextStyle(color: Colors.grey.shade700, fontSize: 12.5),
