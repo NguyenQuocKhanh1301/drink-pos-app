@@ -351,6 +351,97 @@
       margin-top: 2px;
     }
 
+    .pos-filter-bar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(247, 250, 249, 0.96);
+      backdrop-filter: blur(6px);
+      padding: 10px 14px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .search-box .search-icon {
+      position: absolute;
+      left: 11px;
+      color: var(--text-muted);
+      font-size: 19px;
+      pointer-events: none;
+    }
+    .search-input {
+      width: 100%;
+      padding: 9px 34px 9px 36px;
+      border: 1.5px solid #c5d4d1;
+      border-radius: 999px;
+      background: #fff;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text-main);
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(0, 121, 107, 0.12);
+    }
+    .search-clear-btn {
+      position: absolute;
+      right: 6px;
+      border: none;
+      background: #eef3f2;
+      color: var(--text-muted);
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .search-clear-btn.show { display: inline-flex; }
+    .cat-scroll {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .cat-scroll::-webkit-scrollbar { display: none; }
+    .cat-chip {
+      border: 1px solid #c5d4d1;
+      background: #fff;
+      color: var(--text-main);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .cat-chip.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .drink-cat-badge {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--primary-dark);
+      background: var(--primary-light);
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      max-width: 92px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     /* Cart Bar */
     .cart-bar {
       background: var(--card-bg);
@@ -890,11 +981,127 @@
   <script>
     const STORAGE_KEYS = {
       users: 'web_pos_users_v1',
-      drinks: 'web_pos_drinks_v2',
-      toppings: 'web_pos_toppings_v2',
+      drinks: 'web_pos_drinks_v3',
+      toppings: 'web_pos_toppings_v3',
       sales: 'web_pos_sales_v3',
       auditLogs: 'web_pos_audit_logs_v1',
     };
+
+    const MENU_CATEGORIES = [
+      'Cà Phê',
+      'Cacao',
+      'Matcha Latte',
+      'Trà Trái Cây',
+      'Trà Sữa',
+      'Sữa Chua',
+      'Soda',
+    ];
+
+    const DEFAULT_DRINKS = [
+      ['cf-01', 'Cà Phê', 'Cà phê kem buôn mê', 29000, 6000],
+      ['cf-02', 'Cà Phê', 'Cà phê đen (phin)', 15000, 3000],
+      ['cf-03', 'Cà Phê', 'Cà phê sữa (phin)', 20000, 10000],
+      ['cf-04', 'Cà Phê', 'Cà phê muối', 25000, 10000],
+      ['cf-05', 'Cà Phê', 'Phindi hạnh nhân (sữa TH)', 28000, 12000],
+      ['cf-06', 'Cà Phê', 'Bạc xỉu', 20000, 10000],
+      ['cf-07', 'Cà Phê', 'Bạc xỉu kem muối', 25000, 10000],
+      ['cf-08', 'Cà Phê', 'Bạc xỉu sốt caramel muối', 28000, 12000],
+      ['cf-09', 'Cà Phê', 'Bạc xỉu kem buôn mê', 28000, 12000],
+      ['cf-10', 'Cà Phê', 'Sữa tươi cà phê', 20000, 7000],
+      ['cf-11', 'Cà Phê', 'Sữa tươi cà phê kem buôn mê', 28000, 10000],
+      ['cf-12', 'Cà Phê', 'Sữa tươi sương sáo', 18000, 7000],
+      ['cf-13', 'Cà Phê', 'Sữa tươi sương sáo cà phê', 25000, 10000],
+      ['cf-14', 'Cà Phê', 'Sữa tươi cà phê bạc hà', 25000, 10000],
+      ['cf-15', 'Cà Phê', 'Sữa tươi cà phê sốt caramel muối', 30000, 12000],
+      ['cc-01', 'Cacao', 'Cacao sữa (sữa đặc)', 25000, 10000],
+      ['cc-02', 'Cacao', 'Sữa tươi cacao', 25000, 10000],
+      ['cc-03', 'Cacao', 'Cacao kem muối', 30000, 10000],
+      ['cc-04', 'Cacao', 'Cacao kem muối oreo', 35000, 13000],
+      ['cc-05', 'Cacao', 'Cacao kem buôn mê', 30000, 13000],
+      ['cc-06', 'Cacao', 'Cacao sốt dẻo', 25000, 10000],
+      ['cc-07', 'Cacao', 'Cacao bạc hà', 28000, 9000],
+      ['cc-08', 'Cacao', 'Cacao sữa chuối', 25000, 10000],
+      ['cc-09', 'Cacao', 'Cacao dầm full topping (trân châu đen, flan, oreo)', 35000, 0],
+      ['mc-01', 'Matcha Latte', 'Matcha MK4', 38000, 12000],
+      ['mc-02', 'Matcha Latte', 'Matcha Đài', 25000, 10000],
+      ['mc-03', 'Matcha Latte', 'Matcha Olong', 25000, 10000],
+      ['mc-04', 'Matcha Latte', 'Matcha Uji', 30000, 12000],
+      ['mc-05', 'Matcha Latte', 'Matcha Uji Jasmine', 30000, 12000],
+      ['mc-06', 'Matcha Latte', 'Matcha Fuji 01', 35000, 13000],
+      ['mc-07', 'Matcha Latte', 'Matcha Satoen', 35000, 13000],
+      ['mc-08', 'Matcha Latte', 'Matcha Tằng Vĩnh An (Việt Nam)', 35000, 13000],
+      ['mc-09', 'Matcha Latte', 'Houjicha (Trà rang)', 30000, 12000],
+      ['mc-10', 'Matcha Latte', 'Matcha kem muối oreo (đài)', 35000, 13000],
+      ['mc-11', 'Matcha Latte', 'Coco matcha (đài)', 28000, 12000],
+      ['mc-12', 'Matcha Latte', 'Cacao matcha (đài)', 25000, 10000],
+      ['ttc-01', 'Trà Trái Cây', 'Trà nho xanh (siêu nho)', 39000, 0],
+      ['ttc-02', 'Trà Trái Cây', 'Trà atiso mix nho', 35000, 0],
+      ['ttc-03', 'Trà Trái Cây', 'Trà atiso', 25000, 10000],
+      ['ttc-04', 'Trà Trái Cây', 'Trà atiso đào', 28000, 9000],
+      ['ttc-05', 'Trà Trái Cây', 'Trà đào', 20000, 5000],
+      ['ttc-06', 'Trà Trái Cây', 'Trà xoài chanh dây', 20000, 5000],
+      ['ttc-07', 'Trà Trái Cây', 'Trà ổi hồng', 20000, 5000],
+      ['ttc-08', 'Trà Trái Cây', 'Trà đào ổi hồng', 23000, 7000],
+      ['ttc-09', 'Trà Trái Cây', 'Trà vải', 20000, 0],
+      ['ttc-10', 'Trà Trái Cây', 'Hồng trà sốt tắc', 20000, 5000],
+      ['ttc-11', 'Trà Trái Cây', 'Hồng trà sốt chanh dây tươi', 13000, 4000],
+      ['ttc-12', 'Trà Trái Cây', 'Hồng trà chân trâu đen', 13000, 4000],
+      ['ts-01', 'Trà Sữa', 'Lục trà lài', 25000, 10000],
+      ['ts-02', 'Trà Sữa', 'Trà sữa truyền thống', 25000, 10000],
+      ['ts-03', 'Trà Sữa', 'Olong lài', 28000, 9000],
+      ['ts-04', 'Trà Sữa', 'Trà sữa gạo rang', 28000, 9000],
+      ['ts-05', 'Trà Sữa', 'Trà sữa xoài hạt nổ củ năng', 28000, 9000],
+      ['ts-06', 'Trà Sữa', 'Lài hạnh nhân', 30000, 9000],
+      ['ts-07', 'Trà Sữa', 'Sữa tươi chân trâu đường đen', 25000, 10000],
+      ['sc-01', 'Sữa Chua', 'Sữa chua đá', 23000, 0],
+      ['sc-02', 'Sữa Chua', 'Sữa chua dâu', 25000, 0],
+      ['sc-03', 'Sữa Chua', 'Sữa chua việt quất', 25000, 0],
+      ['sc-04', 'Sữa Chua', 'Sữa chua xoài', 25000, 0],
+      ['sc-05', 'Sữa Chua', 'Sữa chua ổi', 25000, 0],
+      ['sc-06', 'Sữa Chua', 'Sữa chua đào', 25000, 0],
+      ['sc-07', 'Sữa Chua', 'Sữa chua kem dẻo phô mai sấy', 35000, 0],
+      ['sc-08', 'Sữa Chua', 'Sữa chua kem dẻo dâu sấy thăng hoa', 39000, 0],
+      ['sd-01', 'Soda', 'Soda chanh', 30000, 0],
+      ['sd-02', 'Soda', 'Soda việt quất', 30000, 0],
+      ['sd-03', 'Soda', 'Soda bạc hà', 30000, 0],
+      ['sd-04', 'Soda', 'Soda dâu', 30000, 0],
+      ['sd-05', 'Soda', 'Soda đào', 30000, 0],
+      ['sd-06', 'Soda', 'Soda xoài', 30000, 0],
+      ['sd-07', 'Soda', 'Soda ổi', 30000, 0],
+    ].map(([id, category, name, basePrice, sizeLExtra]) => ({
+      id,
+      category,
+      name,
+      basePrice,
+      sizeLExtra,
+      isActive: true,
+    }));
+
+    const DEFAULT_TOPPINGS = [
+      ['top-01', 'Trân Châu Đen', 3000],
+      ['top-02', 'Trân Châu Trắng', 3000],
+      ['top-03', 'Bánh FLAN', 3000],
+      ['top-04', 'Thạch Cà Phê', 3000],
+      ['top-05', 'Thạch Sương Sáo', 3000],
+      ['top-06', 'Thạch Dừa', 3000],
+      ['top-07', 'Thạch Vải', 3000],
+      ['top-08', 'Thạch Đào', 3000],
+      ['top-09', 'Thạch Nổ Củ Năng Hồng', 5000],
+      ['top-10', 'Kem Muối', 5000],
+      ['top-11', 'Kem Dẻo Phomai', 5000],
+      ['top-12', 'Vụn Bánh Oreo', 5000],
+      ['top-13', 'Đổi OATSIDE / Mix dâu, xoài', 5000],
+    ].map(([id, name, price]) => ({ id, name, price, isActive: true }));
+
+    function normalizeVi(str) {
+      return String(str || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/chan trau/g, 'tran chau')
+        .trim();
+    }
 
     const ADJUSTMENT_REASONS = [
       'Nhập sai món / số lượng',
@@ -923,6 +1130,10 @@
       currentUser: null,
       currentTab: 0,
       menuSubTab: 0,
+      posCategory: 'ALL',
+      posSearchQuery: '',
+      menuCategoryFilter: 'ALL',
+      menuSearchQuery: '',
       historyFilter: 'ALL', // ALL | ACTIVE | AUDIT
       reportPeriod: 'weekly',
       selectedPeriodKey: '__ALL__',
@@ -949,6 +1160,8 @@
     function loadStorage() {
       localStorage.removeItem('web_pos_drinks_v1');
       localStorage.removeItem('web_pos_toppings_v1');
+      localStorage.removeItem('web_pos_drinks_v2');
+      localStorage.removeItem('web_pos_toppings_v2');
       localStorage.removeItem('web_pos_sales_v1');
       localStorage.removeItem('web_pos_sales_v2');
 
@@ -962,8 +1175,17 @@
       if (!state.users.some((x) => x.username.toLowerCase() === 'admin')) {
         state.users.unshift(structuredClone(DEFAULT_ADMIN));
       }
-      state.drinks = d ? JSON.parse(d) : [];
-      state.toppings = t ? JSON.parse(t) : [];
+      const parsedDrinks = d ? JSON.parse(d) : [];
+      state.drinks = (Array.isArray(parsedDrinks) && parsedDrinks.length > 0
+        ? parsedDrinks
+        : structuredClone(DEFAULT_DRINKS)
+      ).map((item) => ({ ...item, category: item.category || 'Khác' }));
+
+      const parsedToppings = t ? JSON.parse(t) : [];
+      state.toppings = Array.isArray(parsedToppings) && parsedToppings.length > 0
+        ? parsedToppings
+        : structuredClone(DEFAULT_TOPPINGS);
+
       state.salesRecords = s ? JSON.parse(s) : [];
       state.auditLogs = a ? JSON.parse(a) : [];
       saveStorage();
@@ -1353,6 +1575,94 @@
         </div>`;
     }
 
+    function filterDrinksList(list, category, query) {
+      const normQ = normalizeVi(query);
+      return list.filter((d) => {
+        if (category && category !== 'ALL' && (d.category || 'Khác') !== category) return false;
+        if (!normQ) return true;
+        return normalizeVi(d.name).includes(normQ) || normalizeVi(d.category).includes(normQ);
+      });
+    }
+
+    function getAvailableDrinkCategories(drinksList) {
+      const extraCats = Array.from(new Set(drinksList.map((d) => d.category || 'Khác')))
+        .filter((c) => !MENU_CATEGORIES.includes(c));
+      return [...MENU_CATEGORIES, ...extraCats];
+    }
+
+    function renderPosDrinksGridHtml() {
+      const activeDrinks = state.drinks.filter((d) => d.isActive);
+      const filtered = filterDrinksList(activeDrinks, state.posCategory, state.posSearchQuery);
+      if (filtered.length === 0) {
+        return `
+          <div style="padding:36px 20px;text-align:center;color:var(--text-muted)">
+            <span class="material-symbols-rounded" style="font-size:40px;color:#b0c4c0;margin-bottom:6px">search</span>
+            <div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:4px">Không tìm thấy món phù hợp</div>
+            <div style="font-size:12px;margin-bottom:12px">Thử từ khoá khác hoặc chọn danh mục <strong>Tất cả</strong>.</div>
+            ${(state.posSearchQuery || state.posCategory !== 'ALL') ? `
+              <button class="btn-tonal" onclick="resetPosFilters()">Xem tất cả món (${activeDrinks.length})</button>
+            ` : ''}
+          </div>`;
+      }
+      return `
+        <div class="drinks-grid">
+          ${filtered.map((d) => `
+            <button class="drink-card" onclick="openCustomizeSheet('${d.id}')">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px;margin-bottom:8px">
+                <div class="drink-avatar" style="margin-bottom:0;width:36px;height:36px;flex-shrink:0">
+                  <span class="material-symbols-rounded" style="font-size:20px">local_cafe</span>
+                </div>
+                <span class="drink-cat-badge">${escapeHtml(d.category || 'Khác')}</span>
+              </div>
+              <div>
+                <div class="drink-name">${escapeHtml(d.name)}</div>
+                ${d.sizeLExtra > 0
+                  ? `<div class="drink-price-m">M/L: ${formatVnd(d.basePrice)}</div>
+                     <div class="drink-price-l">L/XL: +${formatVnd(d.sizeLExtra)}</div>`
+                  : `<div class="drink-price-m">Giá: ${formatVnd(d.basePrice)}</div>
+                     <div class="drink-price-l">1 kích cỡ</div>`}
+              </div>
+            </button>
+          `).join('')}
+        </div>`;
+    }
+
+    function onPosSearchInput(val) {
+      state.posSearchQuery = val;
+      const container = document.getElementById('posDrinksContainer');
+      if (container) container.innerHTML = renderPosDrinksGridHtml();
+      const clearBtn = document.getElementById('posSearchClearBtn');
+      if (clearBtn) clearBtn.classList.toggle('show', Boolean(val.trim()));
+    }
+
+    function clearPosSearch() {
+      state.posSearchQuery = '';
+      const input = document.getElementById('posSearchInput');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      onPosSearchInput('');
+    }
+
+    function setPosCategory(cat) {
+      state.posCategory = cat;
+      const chipWrap = document.getElementById('posCategoryChips');
+      if (chipWrap) {
+        chipWrap.querySelectorAll('.cat-chip').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.cat === cat);
+        });
+      }
+      const container = document.getElementById('posDrinksContainer');
+      if (container) container.innerHTML = renderPosDrinksGridHtml();
+    }
+
+    function resetPosFilters() {
+      state.posCategory = 'ALL';
+      state.posSearchQuery = '';
+      render();
+    }
+
     function renderPosScreen(bodyEl, cartEl) {
       const activeDrinks = state.drinks.filter((d) => d.isActive);
       const idSet = new Set(state.sessionOrderIds);
@@ -1401,23 +1711,49 @@
               </button>` : ''}
           </div>`;
       } else {
+        const cats = getAvailableDrinkCategories(activeDrinks);
+        const countByCat = (c) => activeDrinks.filter((d) => (d.category || 'Khác') === c).length;
         bodyEl.innerHTML = `
           ${apkBannerHtml}
           ${sessionBannerHtml}
-          <div class="drinks-grid">
-            ${activeDrinks.map((d) => `
-              <button class="drink-card" onclick="openCustomizeSheet('${d.id}')">
-                <div class="drink-avatar">
-                  <span class="material-symbols-rounded">local_cafe</span>
-                </div>
-                <div>
-                  <div class="drink-name">${escapeHtml(d.name)}</div>
-                  <div class="drink-price-m">Size M: ${formatVnd(d.basePrice)}</div>
-                  <div class="drink-price-l">Size L: +${formatVnd(d.sizeLExtra)}</div>
-                </div>
+          <div class="pos-filter-bar">
+            <div class="search-box">
+              <span class="material-symbols-rounded search-icon">search</span>
+              <input
+                type="search"
+                id="posSearchInput"
+                class="search-input"
+                value="${escapeHtml(state.posSearchQuery)}"
+                oninput="onPosSearchInput(this.value)"
+                placeholder="Tìm nhanh món nước (VD: bạc xỉu, matcha, đào...)"
+                aria-label="Tìm nhanh món nước"
+              />
+              <button
+                type="button"
+                id="posSearchClearBtn"
+                class="search-clear-btn ${state.posSearchQuery ? 'show' : ''}"
+                onclick="clearPosSearch()"
+                title="Xoá tìm kiếm"
+                aria-label="Xoá tìm kiếm"
+              >
+                <span class="material-symbols-rounded" style="font-size:16px">close</span>
               </button>
-            `).join('')}
-          </div>`;
+            </div>
+            <div class="cat-scroll" id="posCategoryChips">
+              <button class="cat-chip ${state.posCategory === 'ALL' ? 'active' : ''}" data-cat="ALL" onclick="setPosCategory('ALL')">
+                Tất cả (${activeDrinks.length})
+              </button>
+              ${cats.map((c) => {
+                const cnt = countByCat(c);
+                if (!cnt) return '';
+                return `
+                  <button class="cat-chip ${state.posCategory === c ? 'active' : ''}" data-cat="${escapeHtml(c)}" onclick="setPosCategory('${escapeHtml(c)}')">
+                    ${escapeHtml(c)} (${cnt})
+                  </button>`;
+              }).join('')}
+            </div>
+          </div>
+          <div id="posDrinksContainer">${renderPosDrinksGridHtml()}</div>`;
       }
 
       if (state.cart.length > 0) {
@@ -1453,8 +1789,11 @@
     }
 
     function renderMenuPriceScreen(bodyEl) {
+      const cats = getAvailableDrinkCategories(state.drinks);
+      const filteredDrinks = filterDrinksList(state.drinks, state.menuCategoryFilter, state.menuSearchQuery);
+
       const itemsHtml = state.menuSubTab === 0
-        ? state.drinks.map((d) => `
+        ? filteredDrinks.map((d) => `
             <div class="list-card">
               <div class="list-card-left">
                 <div class="drink-avatar" style="margin:0;flex-shrink:0;${d.isActive ? '' : 'background:#eee;color:#999'}">
@@ -1462,7 +1801,12 @@
                 </div>
                 <div style="min-width:0">
                   <div style="font-weight:700;font-size:14px;${d.isActive ? '' : 'text-decoration:line-through;color:#888'}">${escapeHtml(d.name)}</div>
-                  <div style="font-size:12px;color:var(--text-muted)">Size M: ${formatVnd(d.basePrice)} • Size L: +${formatVnd(d.sizeLExtra)}</div>
+                  <div style="font-size:12px;color:var(--text-muted)">
+                    <span class="drink-cat-badge" style="margin-right:4px">${escapeHtml(d.category || 'Khác')}</span>
+                    ${d.sizeLExtra > 0
+                      ? `M/L: ${formatVnd(d.basePrice)} • L/XL: +${formatVnd(d.sizeLExtra)}`
+                      : `Giá: ${formatVnd(d.basePrice)}`}
+                  </div>
                 </div>
               </div>
               <div style="display:flex;gap:2px">
@@ -1506,6 +1850,20 @@
             Topping (${state.toppings.length})
           </button>
         </div>
+        ${state.menuSubTab === 0 ? `
+          <div style="padding:10px 14px 2px">
+            <div class="cat-scroll">
+              <button class="cat-chip ${state.menuCategoryFilter === 'ALL' ? 'active' : ''}" onclick="state.menuCategoryFilter='ALL';render()">
+                Tất cả (${state.drinks.length})
+              </button>
+              ${cats.map((c) => {
+                const cnt = state.drinks.filter((d) => (d.category || 'Khác') === c).length;
+                if (!cnt) return '';
+                return `<button class="cat-chip ${state.menuCategoryFilter === c ? 'active' : ''}" onclick="state.menuCategoryFilter='${escapeHtml(c)}';render()">${escapeHtml(c)} (${cnt})</button>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
         <div class="list-container" style="padding-bottom:76px">
           ${itemsHtml || `
             <div style="padding:44px 20px;text-align:center;color:var(--text-muted)">
@@ -2282,15 +2640,24 @@
 
       document.getElementById('customizeSheet').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <h2 style="font-size:18px;font-weight:800">${escapeHtml(st.drink.name)}</h2>
+          <div>
+            <span class="drink-cat-badge" style="display:inline-block;margin-bottom:4px">${escapeHtml(st.drink.category || 'Khác')}</span>
+            <h2 style="font-size:18px;font-weight:800">${escapeHtml(st.drink.name)}</h2>
+          </div>
           <button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button>
         </div>
         <hr style="border:none;border-top:1px solid var(--border);margin-bottom:12px" />
         <strong style="font-size:13px">1. Chọn Size</strong>
-        <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr">
-          <button class="chip ${st.size === 'M' ? 'selected' : ''}" onclick="state.sheetState.size='M';renderCustomizeSheet()">Size M (${formatVnd(st.drink.basePrice)})</button>
-          <button class="chip ${st.size === 'L' ? 'selected' : ''}" onclick="state.sheetState.size='L';renderCustomizeSheet()">Size L (+${formatVnd(st.drink.sizeLExtra)})</button>
-        </div>
+        ${st.drink.sizeLExtra > 0 ? `
+          <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr">
+            <button class="chip ${st.size === 'M' ? 'selected' : ''}" onclick="state.sheetState.size='M';renderCustomizeSheet()">Size vừa (${formatVnd(st.drink.basePrice)})</button>
+            <button class="chip ${st.size === 'L' ? 'selected' : ''}" onclick="state.sheetState.size='L';renderCustomizeSheet()">Size lớn (+${formatVnd(st.drink.sizeLExtra)})</button>
+          </div>
+        ` : `
+          <div class="chip-wrap">
+            <button class="chip selected" onclick="state.sheetState.size='M';renderCustomizeSheet()">Tiêu chuẩn (${formatVnd(st.drink.basePrice)})</button>
+          </div>
+        `}
         <strong style="font-size:13px">2. Mức đường</strong>
         <div class="chip-wrap">
           ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${st.sugar === s ? 'selected' : ''}" onclick="state.sheetState.sugar='${s}';renderCustomizeSheet()">${s}</button>`).join('')}
@@ -2471,16 +2838,22 @@
 
         <div class="input-group">
           <label>Chọn món mới</label>
-          <select class="select-box" id="modDrinkSelect" onchange="state.modifyState.drinkId=this.value;renderModifyOrderSheet()">
-            ${activeDrinks.map((d) => `<option value="${d.id}" ${d.id === drink.id ? 'selected' : ''}>${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')}
+          <select class="select-box" id="modDrinkSelect" onchange="state.modifyState.drinkId=this.value;if((state.drinks.find(x=>x.id===this.value)||{}).sizeLExtra===0)state.modifyState.size='M';renderModifyOrderSheet()">
+            ${activeDrinks.map((d) => `<option value="${d.id}" ${d.id === drink.id ? 'selected' : ''}>[${escapeHtml(d.category || 'Khác')}] ${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')}
           </select>
         </div>
 
         <strong style="font-size:12.5px">Size &amp; Tuỳ chọn</strong>
-        <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr">
-          <button class="chip ${ms.size === 'M' ? 'selected' : ''}" onclick="state.modifyState.size='M';renderModifyOrderSheet()">Size M (${formatVnd(drink.basePrice)})</button>
-          <button class="chip ${ms.size === 'L' ? 'selected' : ''}" onclick="state.modifyState.size='L';renderModifyOrderSheet()">Size L (+${formatVnd(drink.sizeLExtra)})</button>
-        </div>
+        ${drink.sizeLExtra > 0 ? `
+          <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr">
+            <button class="chip ${ms.size === 'M' ? 'selected' : ''}" onclick="state.modifyState.size='M';renderModifyOrderSheet()">Size vừa (${formatVnd(drink.basePrice)})</button>
+            <button class="chip ${ms.size === 'L' ? 'selected' : ''}" onclick="state.modifyState.size='L';renderModifyOrderSheet()">Size lớn (+${formatVnd(drink.sizeLExtra)})</button>
+          </div>
+        ` : `
+          <div class="chip-wrap">
+            <button class="chip selected" onclick="state.modifyState.size='M';renderModifyOrderSheet()">Tiêu chuẩn (${formatVnd(drink.basePrice)})</button>
+          </div>
+        `}
         <div class="chip-wrap">
           ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${ms.sugar === s ? 'selected' : ''}" onclick="state.modifyState.sugar='${s}';renderModifyOrderSheet()">Đường ${s}</button>`).join('')}
         </div>
@@ -2755,18 +3128,26 @@
 
     function openDrinkDialog(id) {
       const existing = id ? state.drinks.find((d) => d.id === id) : null;
+      const cats = [...MENU_CATEGORIES, 'Khác'];
+      const currentCat = existing ? (existing.category || MENU_CATEGORIES[0]) : MENU_CATEGORIES[0];
       document.getElementById('editDialogContent').innerHTML = `
         <h3 style="margin-bottom:14px;font-size:17px">${existing ? 'Thiết Lập Giá Món' : 'Thêm Món Nước Mới'}</h3>
+        <div class="input-group">
+          <label>Danh mục</label>
+          <select class="select-box" id="dlgDrinkCat">
+            ${cats.map((c) => `<option value="${escapeHtml(c)}" ${currentCat === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+          </select>
+        </div>
         <div class="input-group">
           <label>Tên món nước</label>
           <input class="input-field" id="dlgDrinkName" value="${existing ? escapeHtml(existing.name) : ''}" placeholder="VD: Trà đào cam sả" />
         </div>
         <div class="input-group">
-          <label>Giá tiền Size M (VNĐ)</label>
+          <label>Giá tiền Size vừa / M (VNĐ)</label>
           <input class="input-field" type="number" id="dlgDrinkBase" value="${existing ? existing.basePrice : 25000}" />
         </div>
         <div class="input-group">
-          <label>Phụ thu Size L (+VNĐ)</label>
+          <label>Phụ thu Size lớn / XL (+VNĐ, nhập 0 nếu 1 size)</label>
           <input class="input-field" type="number" id="dlgDrinkExtra" value="${existing ? existing.sizeLExtra : 5000}" />
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;margin-bottom:16px">
@@ -2781,6 +3162,7 @@
     }
 
     function saveDrinkDialog(existingId) {
+      const category = document.getElementById('dlgDrinkCat').value;
       const name = document.getElementById('dlgDrinkName').value.trim();
       const basePrice = parseInt(document.getElementById('dlgDrinkBase').value, 10);
       const sizeLExtra = parseInt(document.getElementById('dlgDrinkExtra').value, 10) || 0;
@@ -2789,9 +3171,9 @@
 
       if (existingId) {
         const idx = state.drinks.findIndex((d) => d.id === existingId);
-        if (idx >= 0) state.drinks[idx] = { id: existingId, name, basePrice, sizeLExtra, isActive };
+        if (idx >= 0) state.drinks[idx] = { id: existingId, category, name, basePrice, sizeLExtra, isActive };
       } else {
-        state.drinks.push({ id: 'd-' + Date.now(), name, basePrice, sizeLExtra, isActive });
+        state.drinks.push({ id: 'd-' + Date.now(), category, name, basePrice, sizeLExtra, isActive });
       }
       saveStorage();
       closeEditDialog();
