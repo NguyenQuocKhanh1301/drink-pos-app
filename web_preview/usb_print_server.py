@@ -1,8 +1,12 @@
-"""Local HTTP + Direct USB Thermal Printer Server (50x30mm) for ANTECH AP3120USE.
+"""Local HTTP + Direct USB Thermal Printer Server for ANTECH AP3120USE.
 
-Serves static files from web_preview/ and exposes:
+Supports standard label & receipt paper sizes (50x30, 40x30, 50x40, 35x22, K58, K80),
+24-row ESC/POS strip chunking, horizontal offset alignment, and TSPL gap-sensor mode.
+
+Exposes:
   - GET  /api/printer/status
   - POST /api/printer/print
+  - POST /api/printer/feed
 """
 
 import ctypes
@@ -21,9 +25,58 @@ PORT = 8090
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 PREVIEW_PNG_PATH = os.path.join(WEB_DIR, 'last_printed_50x30.png')
 
-# 50x30mm @ 203 DPI -> printable raster 384 x 224 px (48 bytes wide)
-TICKET_W = 384
-TICKET_H = 224
+DOTS_PER_MM = 8  # 203 DPI thermal head (~8 dots/mm)
+
+PAPER_PRESETS = {
+    '50x30': {
+        'label': 'Tem 50 x 30 mm (Chuẩn trà sữa)',
+        'widthMm': 50,
+        'heightMm': 30,
+        'gapMm': 2,
+        'leftOffsetMm': 8,
+        'isLabel': True,
+    },
+    '40x30': {
+        'label': 'Tem 40 x 30 mm (Tem nhỏ)',
+        'widthMm': 40,
+        'heightMm': 30,
+        'gapMm': 2,
+        'leftOffsetMm': 12,
+        'isLabel': True,
+    },
+    '50x40': {
+        'label': 'Tem 50 x 40 mm (Tem lớn)',
+        'widthMm': 50,
+        'heightMm': 40,
+        'gapMm': 2,
+        'leftOffsetMm': 8,
+        'isLabel': True,
+    },
+    '35x22': {
+        'label': 'Tem 35 x 22 mm (Tem giá/mã)',
+        'widthMm': 35,
+        'heightMm': 22,
+        'gapMm': 2,
+        'leftOffsetMm': 14,
+        'isLabel': True,
+    },
+    'K58': {
+        'label': 'Bill cuộn 58 mm (K58 liên tục)',
+        'widthMm': 58,
+        'heightMm': 45,
+        'gapMm': 0,
+        'leftOffsetMm': 4,
+        'isLabel': False,
+    },
+    'K80': {
+        'label': 'Bill cuộn 80 mm (K80 liên tục)',
+        'widthMm': 72,
+        'heightMm': 50,
+        'gapMm': 0,
+        'leftOffsetMm': 0,
+        'isLabel': False,
+    },
+}
 
 USBPRINT_CLASS_GUID = '{28d78fad-5a12-11d1-ae5b-0000f803a8c2}'
 GENERIC_WRITE = 0x40000000
@@ -157,7 +210,6 @@ def find_usb_printer_path():
         return None
 
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=False)
-    # Prefer the higher USB port index first when multiple ports share VID/PID
     vid_matches = [c[1] for c in candidates if c[0] == 0]
     other_matches = [c[1] for c in candidates if c[0] != 0]
     for path in reversed(vid_matches):
@@ -214,12 +266,49 @@ def format_vnd(amount):
     return f'{int(round(float(amount or 0))):,}'.replace(',', '.') + ' đ'
 
 
+def _round8(val):
+    return max(8, (int(round(val)) // 8) * 8)
+
+
+def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None):
+    preset = PAPER_PRESETS.get(paper_key) or PAPER_PRESETS['50x30']
+    width_mm = preset['widthMm']
+    height_mm = preset['heightMm']
+    is_label = preset['isLabel']
+    eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
+    eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
+
+    content_w = max(240, _round8((width_mm - 4) * DOTS_PER_MM))
+    content_h = max(144, _round8((height_mm - 5) * DOTS_PER_MM)) if is_label else max(280, _round8(height_mm * DOTS_PER_MM))
+    offset_dots = max(0, (int(round(eff_offset_mm * DOTS_PER_MM)) // 8) * 8)
+
+    if is_label:
+        total_pitch_dots = int(round((height_mm + eff_gap_mm) * DOTS_PER_MM))
+        feed_dots = max(0, total_pitch_dots - content_h)
+    else:
+        feed_dots = 48
+
+    return {
+        'paperKey': paper_key if paper_key in PAPER_PRESETS else '50x30',
+        'preset': preset,
+        'widthMm': width_mm,
+        'heightMm': height_mm,
+        'gapMm': eff_gap_mm,
+        'leftOffsetMm': eff_offset_mm,
+        'isLabel': is_label,
+        'contentW': content_w,
+        'contentH': content_h,
+        'offsetDots': offset_dots,
+        'feedDots': feed_dots,
+    }
+
+
 def _make_font(height, bold=False):
     return gdi32.CreateFontW(
         -height, 0, 0, 0,
         700 if bold else 400,
         0, 0, 0,
-        1, 0, 0, 3, 0,  # DEFAULT_CHARSET, NONANTIALIASED_QUALITY (crisp 1-bit thermal)
+        1, 0, 0, 3, 0,  # DEFAULT_CHARSET, NONANTIALIASED_QUALITY
         'Tahoma',
     )
 
@@ -231,13 +320,17 @@ def _draw_text(hdc, font, text, left, top, right, bottom, flags):
     gdi32.SelectObject(hdc, old)
 
 
-def render_50x30_bitmap(order, cup_index=1, cup_total=1):
-    """Render a 384x224 monochrome buffer + RGBA bytes using Win32 GDI."""
+def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
+    """Render proportional monochrome ticket bitmap matching selected paper geometry."""
+    w = geom['contentW']
+    h = geom['contentH']
+    paper_key = geom['paperKey']
+
     hdc = gdi32.CreateCompatibleDC(None)
     bmi = BITMAPINFO()
     bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-    bmi.bmiHeader.biWidth = TICKET_W
-    bmi.bmiHeader.biHeight = -TICKET_H  # top-down DIB
+    bmi.bmiHeader.biWidth = w
+    bmi.bmiHeader.biHeight = -h  # top-down DIB
     bmi.bmiHeader.biPlanes = 1
     bmi.bmiHeader.biBitCount = 32
     bmi.bmiHeader.biCompression = 0
@@ -249,22 +342,25 @@ def render_50x30_bitmap(order, cup_index=1, cup_total=1):
         raise RuntimeError('CreateDIBSection failed')
 
     old_bmp = gdi32.SelectObject(hdc, hbmp)
-    white_brush = gdi32.GetStockObject(0)  # WHITE_BRUSH
-    black_brush = gdi32.GetStockObject(4)  # BLACK_BRUSH
+    white_brush = gdi32.GetStockObject(0)
+    black_brush = gdi32.GetStockObject(4)
 
     try:
-        full_rect = wintypes.RECT(0, 0, TICKET_W, TICKET_H)
-        user32.FillRect(hdc, ctypes.byref(full_rect), white_brush)
-        gdi32.SetBkMode(hdc, 1)  # TRANSPARENT
+        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(0, 0, w, h)), white_brush)
+        gdi32.SetBkMode(hdc, 1)
         gdi32.SetTextColor(hdc, 0x00000000)
 
-        f_hdr = _make_font(16, bold=True)
-        f_small = _make_font(15, bold=False)
-        f_drink = _make_font(23, bold=True)
-        f_opt = _make_font(17, bold=False)
-        f_total_lbl = _make_font(17, bold=True)
-        f_total_val = _make_font(24, bold=True)
+        scale = min(w / 368.0, h / 200.0)
+        scale = max(0.72, min(1.35, scale))
 
+        f_hdr = _make_font(max(13, int(15 * scale)), bold=True)
+        f_small = _make_font(max(12, int(14 * scale)), bold=False)
+        f_drink = _make_font(max(17, int(21 * scale)), bold=True)
+        f_opt = _make_font(max(13, int(16 * scale)), bold=False)
+        f_total_lbl = _make_font(max(13, int(16 * scale)), bold=True)
+        f_total_val = _make_font(max(18, int(22 * scale)), bold=True)
+
+        pad_x = 8
         created_at = order.get('createdAt') or ''
         try:
             dt = datetime.fromisoformat(created_at.replace('Z', '+00:00')).astimezone()
@@ -273,39 +369,57 @@ def render_50x30_bitmap(order, cup_index=1, cup_total=1):
             time_str = datetime.now().strftime('%H:%M %d/%m')
 
         cup_suffix = f' • Ly {cup_index}/{cup_total}' if cup_total > 1 else ''
-        _draw_text(hdc, f_hdr, 'POS BÁN NƯỚC', 6, 4, 175, 28, DT_LEFT)
-        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', 170, 5, TICKET_W - 6, 28, DT_RIGHT)
+        hdr_bottom = max(24, int(26 * scale))
+        _draw_text(hdc, f_hdr, 'POS BÁN NƯỚC', pad_x, 3, w // 2 + 12, hdr_bottom, DT_LEFT)
+        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 4, w - pad_x, hdr_bottom, DT_RIGHT)
 
-        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(6, 29, TICKET_W - 6, 31)), black_brush)
+        rule1_y = hdr_bottom + 2
+        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule1_y, w - pad_x, rule1_y + 2)), black_brush)
 
         qty = int(order.get('quantity') or 1)
         drink_name = str(order.get('drinkName') or 'Đồ uống')
         size = str(order.get('size') or 'M')
+
+        footer_h = max(32, int(38 * scale))
+        rule2_y = h - footer_h - 4
+        body_top = rule1_y + 5
+        drink_bottom = min(rule2_y - 34, body_top + int(50 * scale))
+
         _draw_text(
             hdc, f_drink, f'{qty}x {drink_name} ({size})',
-            6, 35, TICKET_W - 6, 92, DT_LEFT | DT_WORDBREAK
+            pad_x, body_top, w - pad_x, drink_bottom, DT_LEFT | DT_WORDBREAK
         )
 
+        opt_top = drink_bottom + 2
+        opt_line_h = max(18, int(21 * scale))
         sugar = str(order.get('sugarLevel') or '100%')
         ice = str(order.get('iceLevel') or 'Bình thường')
         _draw_text(
             hdc, f_opt, f'Đường {sugar} • {ice}',
-            6, 94, TICKET_W - 6, 118, DT_LEFT | DT_END_ELLIPSIS
+            pad_x, opt_top, w - pad_x, min(rule2_y - 2, opt_top + opt_line_h), DT_LEFT | DT_END_ELLIPSIS
         )
 
-        toppings = order.get('toppings') or []
-        top_text = '+ ' + ', '.join(str(t) for t in toppings) if toppings else 'Không topping'
+        top_top = opt_top + opt_line_h + 1
+        if top_top + 14 < rule2_y:
+            toppings = order.get('toppings') or []
+            top_text = '+ ' + ', '.join(str(t) for t in toppings) if toppings else 'Không topping'
+            _draw_text(
+                hdc, f_opt, top_text,
+                pad_x, top_top, w - pad_x, rule2_y - 2, DT_LEFT | DT_WORDBREAK
+            )
+
+        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + 2)), black_brush)
         _draw_text(
-            hdc, f_opt, top_text,
-            6, 119, TICKET_W - 6, 166, DT_LEFT | DT_WORDBREAK
+            hdc, f_total_lbl, f'TỔNG ({paper_key}):',
+            pad_x, rule2_y + 8, w // 2, h - 2, DT_LEFT
         )
-
-        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(6, 171, TICKET_W - 6, 173)), black_brush)
-        _draw_text(hdc, f_total_lbl, 'TỔNG TIỀN (50x30):', 6, 182, 175, 214, DT_LEFT)
-        _draw_text(hdc, f_total_val, format_vnd(order.get('totalAmount', 0)), 175, 178, TICKET_W - 6, 216, DT_RIGHT)
+        _draw_text(
+            hdc, f_total_val, format_vnd(order.get('totalAmount', 0)),
+            w // 2 - 20, rule2_y + 4, w - pad_x, h - 2, DT_RIGHT
+        )
 
         gdi32.GdiFlush()
-        buf = (ctypes.c_ubyte * (TICKET_W * TICKET_H * 4)).from_address(bits_ptr.value)
+        buf = (ctypes.c_ubyte * (w * h * 4)).from_address(bits_ptr.value)
         raw_bgra = bytes(buf)
 
         for font in (f_hdr, f_small, f_drink, f_opt, f_total_lbl, f_total_val):
@@ -315,21 +429,19 @@ def render_50x30_bitmap(order, cup_index=1, cup_total=1):
         gdi32.DeleteObject(hbmp)
         gdi32.DeleteDC(hdc)
 
-    # Convert BGRA buffer to packed 1-bit MSB-first rows (1 = black, 0 = white)
-    row_bytes = TICKET_W // 8
-    mono = bytearray(row_bytes * TICKET_H)
+    row_bytes = w // 8
+    mono = bytearray(row_bytes * h)
     rgb_rows = []
-    for y in range(TICKET_H):
-        row_start = y * TICKET_W * 4
-        png_row = bytearray([0])  # filter type 0
+    for y in range(h):
+        row_start = y * w * 4
+        png_row = bytearray([0])
         for bx in range(row_bytes):
             byte_val = 0
             for bit in range(8):
                 px = bx * 8 + bit
                 off = row_start + px * 4
                 lum = (raw_bgra[off] + raw_bgra[off + 1] + raw_bgra[off + 2]) // 3
-                is_black = lum < 170
-                if is_black:
+                if lum < 170:
                     byte_val |= (1 << (7 - bit))
                     png_row.extend((0, 0, 0))
                 else:
@@ -337,10 +449,10 @@ def render_50x30_bitmap(order, cup_index=1, cup_total=1):
             mono[y * row_bytes + bx] = byte_val
         rgb_rows.append(bytes(png_row))
 
-    return bytes(mono), b''.join(rgb_rows)
+    return bytes(mono), b''.join(rgb_rows), w, h
 
 
-def save_preview_png(rgb_scanlines, out_path):
+def save_preview_png(rgb_scanlines, w, h, out_path):
     def chunk(tag, data):
         return (
             struct.pack('>I', len(data))
@@ -349,35 +461,68 @@ def save_preview_png(rgb_scanlines, out_path):
             + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
         )
 
-    ihdr = struct.pack('>IIBBBBB', TICKET_W, TICKET_H, 8, 2, 0, 0, 0)
+    ihdr = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)
     idat = zlib.compress(rgb_scanlines, level=6)
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b'')
     with open(out_path, 'wb') as f:
         f.write(png)
 
 
-def build_escpos_50x30(mono_bytes):
-    row_bytes = TICKET_W // 8
-    header = (
-        b'\x1b\x40'  # ESC @ Initialize
-        + b'\x1d\x76\x30\x00'  # GS v 0 m=0 normal
-        + struct.pack('<HH', row_bytes, TICKET_H)
-    )
-    footer = b'\x1b\x64\x03\x1d\x56\x42\x00'  # feed 3 lines & cut if supported
-    return header + mono_bytes + footer
+def _feed_dots_escpos(dots):
+    chunks = []
+    rem = max(0, int(dots))
+    while rem > 0:
+        step = min(240, rem)
+        chunks.append(b'\x1b\x4a' + bytes([step]))  # ESC J n (advance exactly n dots)
+        rem -= step
+    return b''.join(chunks)
 
 
-def build_tspl_50x30(mono_bytes):
-    row_bytes = TICKET_W // 8
-    # TSPL BITMAP expects 0 = black dot, 1 = white background
+def build_escpos_packet(mono_bytes, geom):
+    """Build chunked 24-row GS v 0 strips with horizontal margin offset and exact label feed."""
+    content_row_bytes = geom['contentW'] // 8
+    offset_bytes = geom['offsetDots'] // 8
+    total_row_bytes = offset_bytes + content_row_bytes
+    h = geom['contentH']
+
+    pad_left = b'\x00' * offset_bytes
+    out = [b'\x1b\x40']  # ESC @ initialize once
+
+    strip_height = 24
+    for y in range(0, h, strip_height):
+        cur_h = min(strip_height, h - y)
+        strip = bytearray()
+        for row_idx in range(y, y + cur_h):
+            start = row_idx * content_row_bytes
+            strip.extend(pad_left)
+            strip.extend(mono_bytes[start:start + content_row_bytes])
+
+        out.append(b'\x1d\x76\x30\x00')
+        out.append(struct.pack('<HH', total_row_bytes, cur_h))
+        out.append(bytes(strip))
+
+    if geom['isLabel']:
+        # Exact vertical pitch: contentH + feedDots == (heightMm + gapMm) * 8 dots
+        out.append(_feed_dots_escpos(geom['feedDots']))
+    else:
+        out.append(b'\x1b\x64\x03\x1d\x56\x42\x00')
+
+    return b''.join(out)
+
+
+def build_tspl_packet(mono_bytes, geom):
+    """Build native TSPL packet using exact paper width, height, and gap."""
+    content_row_bytes = geom['contentW'] // 8
+    h = geom['contentH']
     inv = bytes((b ^ 0xFF) for b in mono_bytes)
+    gap_mm = int(round(geom['gapMm']))
     cmd_head = (
-        f'SIZE 50 mm,30 mm\r\n'
-        f'GAP 2 mm,0 mm\r\n'
-        f'DIRECTION 1\r\n'
-        f'REFERENCE 0,0\r\n'
-        f'CLS\r\n'
-        f'BITMAP 8,8,{row_bytes},{TICKET_H},0,'
+        f"SIZE {geom['widthMm']} mm,{geom['heightMm']} mm\r\n"
+        f"GAP {gap_mm} mm,0 mm\r\n"
+        f"DIRECTION 1\r\n"
+        f"REFERENCE 0,0\r\n"
+        f"CLS\r\n"
+        f"BITMAP 16,12,{content_row_bytes},{h},0,"
     ).encode('ascii')
     return cmd_head + inv + b'\r\nPRINT 1,1\r\n'
 
@@ -410,7 +555,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'connected': bool(dev_path),
                 'printerModel': 'ANTECH AP3120USE',
                 'devicePath': dev_path or '',
-                'paperSize': '50x30mm',
+                'paperPresets': PAPER_PRESETS,
+                'paperSize': '50x30',
                 'defaultCommand': 'ESCPOS',
             })
             return
@@ -418,7 +564,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         clean_path = self.path.split('?')[0]
-        if clean_path != '/api/printer/print':
+        if clean_path not in ('/api/printer/print', '/api/printer/feed'):
             self._send_json(404, {'ok': False, 'error': 'Not found'})
             return
 
@@ -439,6 +585,33 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             return
 
         command = str(payload.get('command') or 'ESCPOS').upper()
+        paper_key = str(payload.get('paperSize') or '50x30')
+        left_offset = payload.get('leftOffsetMm')
+        gap_mm = payload.get('gapMm')
+        geom = resolve_paper_geometry(paper_key, left_offset, gap_mm)
+
+        if clean_path == '/api/printer/feed':
+            try:
+                if command == 'TSPL':
+                    pkt = (
+                        f"SIZE {geom['widthMm']} mm,{geom['heightMm']} mm\r\n"
+                        f"GAP {int(round(geom['gapMm']))} mm,0 mm\r\n"
+                        f"FORMFEED\r\n"
+                    ).encode('ascii')
+                else:
+                    pitch_dots = int(round((geom['heightMm'] + geom['gapMm']) * DOTS_PER_MM))
+                    pkt = b'\x1b\x40' + _feed_dots_escpos(pitch_dots)
+                bytes_written = write_raw_usb(dev_path, pkt)
+                self._send_json(200, {
+                    'ok': True,
+                    'action': 'feed',
+                    'paperSize': geom['paperKey'],
+                    'bytesWritten': bytes_written,
+                })
+            except Exception as exc:
+                self._send_json(500, {'ok': False, 'error': str(exc)})
+            return
+
         orders = payload.get('orders') or []
         if not orders:
             self._send_json(400, {'ok': False, 'error': 'Danh sách đơn cần in đang trống'})
@@ -449,9 +622,9 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
         try:
             total_orders = len(orders)
             for idx, order in enumerate(orders, start=1):
-                mono, png_rows = render_50x30_bitmap(order, idx, total_orders)
-                save_preview_png(png_rows, PREVIEW_PNG_PATH)
-                packet = build_tspl_50x30(mono) if command == 'TSPL' else build_escpos_50x30(mono)
+                mono, png_rows, pw, ph = render_ticket_bitmap(order, geom, idx, total_orders)
+                save_preview_png(png_rows, pw, ph, PREVIEW_PNG_PATH)
+                packet = build_tspl_packet(mono, geom) if command == 'TSPL' else build_escpos_packet(mono, geom)
                 total_bytes += write_raw_usb(dev_path, packet)
                 tickets_printed += 1
 
@@ -460,7 +633,12 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'printerModel': 'ANTECH AP3120USE',
                 'devicePath': dev_path,
                 'command': command,
-                'paperSize': '50x30mm',
+                'paperSize': geom['paperKey'],
+                'leftOffsetMm': geom['leftOffsetMm'],
+                'gapMm': geom['gapMm'],
+                'contentDots': f"{geom['contentW']}x{geom['contentH']}",
+                'offsetDots': geom['offsetDots'],
+                'feedDots': geom['feedDots'],
                 'ticketsPrinted': tickets_printed,
                 'bytesWritten': total_bytes,
                 'previewPng': 'last_printed_50x30.png',
