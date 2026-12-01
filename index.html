@@ -1157,6 +1157,12 @@
       modifyState: null,
       printer: {
         connected: false,
+        usbConnected: false,
+        tcpConnected: false,
+        connectionMode: 'USB', // USB | LAN_BRIDGE | LAN_DIRECT
+        lanIp: '192.168.1.86',
+        lanPort: 8090,
+        localLanIps: ['192.168.1.86'],
         devicePath: '',
         printerModel: 'ANTECH AP3120USE',
         autoPrint: true,
@@ -1167,17 +1173,45 @@
         lastStatus: '',
         lastBytes: 0,
         previewTs: 0,
+        hardwareSpecs: {
+          model: 'ANTECH AP3120USE',
+          driverName: 'Anviet RP3xx Series',
+          usbVidPid: 'VID_0FE6&PID_811E',
+          dpi: 203,
+          dotsPerMm: 8,
+          headWidthMm: 80,
+          supportedWidthsMm: '20 - 82 mm',
+          maxSpeed: '125 - 150 mm/s',
+          stripRows: 24,
+        },
       },
     };
 
     const PAPER_PRESETS = {
-      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', leftOffsetMm: 8, gapMm: 2 },
-      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', leftOffsetMm: 12, gapMm: 2 },
-      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', leftOffsetMm: 8, gapMm: 2 },
-      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', leftOffsetMm: 14, gapMm: 2 },
-      'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', leftOffsetMm: 4, gapMm: 0 },
-      'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', leftOffsetMm: 0, gapMm: 0 },
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, leftOffsetMm: 8, gapMm: 2, isLabel: true },
+      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, leftOffsetMm: 12, gapMm: 2, isLabel: true },
+      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, leftOffsetMm: 8, gapMm: 2, isLabel: true },
+      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, leftOffsetMm: 14, gapMm: 2, isLabel: true },
+      'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', widthMm: 58, heightMm: 45, leftOffsetMm: 4, gapMm: 0, isLabel: false },
+      'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', widthMm: 72, heightMm: 50, leftOffsetMm: 0, gapMm: 0, isLabel: false },
     };
+
+    function computePrinterGeometry(paperKey, leftOffsetMm, gapMm) {
+      const preset = PAPER_PRESETS[paperKey] || PAPER_PRESETS['50x30'];
+      const dpm = 8;
+      const round8 = (v) => Math.max(8, Math.floor(Math.round(v) / 8) * 8);
+      const effOffset = typeof leftOffsetMm === 'number' && !isNaN(leftOffsetMm) ? Math.max(0, leftOffsetMm) : preset.leftOffsetMm;
+      const effGap = typeof gapMm === 'number' && !isNaN(gapMm) ? Math.max(0, gapMm) : preset.gapMm;
+      const contentW = Math.max(240, round8((preset.widthMm - 4) * dpm));
+      const contentH = preset.isLabel
+        ? Math.max(144, round8((preset.heightMm - 5) * dpm))
+        : Math.max(280, round8(preset.heightMm * dpm));
+      const offsetDots = Math.max(0, Math.floor(Math.round(effOffset * dpm) / 8) * 8);
+      const feedDots = preset.isLabel
+        ? Math.max(0, Math.round((preset.heightMm + effGap) * dpm) - contentH)
+        : 48;
+      return { preset, contentW, contentH, offsetDots, feedDots, effOffset, effGap };
+    }
 
     function isAdmin() {
       return Boolean(state.currentUser && state.currentUser.role === 'admin');
@@ -1202,6 +1236,13 @@
       const a = localStorage.getItem(STORAGE_KEYS.auditLogs);
       const p = localStorage.getItem(STORAGE_KEYS.printerCfg);
 
+      const curHost = window.location.hostname;
+      if (curHost && curHost !== 'localhost' && curHost !== '127.0.0.1' && /^\d+\.\d+\.\d+\.\d+$/.test(curHost)) {
+        state.printer.lanIp = curHost;
+        state.printer.connectionMode = 'LAN_BRIDGE';
+        state.printer.lanPort = Number(window.location.port) || 8090;
+      }
+
       if (p) {
         try {
           const parsedP = JSON.parse(p);
@@ -1215,6 +1256,18 @@
           state.printer.gapMm = typeof parsedP.gapMm === 'number'
             ? parsedP.gapMm
             : PAPER_PRESETS[ps].gapMm;
+          if (['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(parsedP.connectionMode)) {
+            state.printer.connectionMode = parsedP.connectionMode;
+          }
+          if (typeof parsedP.lanIp === 'string' && parsedP.lanIp.trim()) {
+            state.printer.lanIp = parsedP.lanIp.trim();
+          }
+          const parsedPort = parseInt(parsedP.lanPort, 10);
+          if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+            state.printer.lanPort = parsedPort;
+          } else {
+            state.printer.lanPort = state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090;
+          }
         } catch (_) {}
       }
 
@@ -1529,10 +1582,14 @@
           Cài ĐT
         </button>`;
 
+      const isWifiMode = state.printer.connectionMode !== 'USB';
+      const wifiSvgSmall = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>';
+      const printSvgSmall = '<span class="material-symbols-rounded" style="font-size:14px">print</span>';
       const printerBtnHtml = `
-        <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình khổ giấy &amp; In bill USB" style="padding:4px 8px;gap:4px">
+        <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình máy in USB &amp; IP Wi-Fi LAN" style="padding:4px 8px;gap:4px">
           <span id="printerDot" style="width:7px;height:7px;border-radius:50%;background:${state.printer.connected ? '#2e7d32' : '#9e9e9e'};display:inline-block"></span>
-          <span class="material-symbols-rounded" style="font-size:14px">print</span>
+          <span id="printerModeIcon" style="display:inline-flex;align-items:center">${isWifiMode ? wifiSvgSmall : printSvgSmall}</span>
+          <span id="printerModeBadge" style="font-weight:700">${isWifiMode ? 'Wi-Fi' : 'USB'}</span>
           <span id="printerPaperTag">${escapeHtml(state.printer.paperSize)}</span>
         </button>`;
 
@@ -3790,9 +3847,14 @@
     }
 
     // ==========================================
-    // DIRECT USB THERMAL PRINTER BRIDGE (50x30mm)
+    // DIRECT USB & WI-FI / LAN THERMAL PRINTER
     // ==========================================
     function getPrintBridgeBase() {
+      if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
+        const host = state.printer.lanIp.trim();
+        const port = parseInt(state.printer.lanPort, 10) || 8090;
+        return `http://${host}:${port}`;
+      }
       if (
         !IS_NATIVE_APK &&
         (window.location.hostname === 'localhost' ||
@@ -3808,6 +3870,9 @@
       localStorage.setItem(
         STORAGE_KEYS.printerCfg,
         JSON.stringify({
+          connectionMode: state.printer.connectionMode,
+          lanIp: state.printer.lanIp,
+          lanPort: state.printer.lanPort,
           autoPrint: state.printer.autoPrint,
           command: state.printer.command,
           paperSize: state.printer.paperSize,
@@ -3820,43 +3885,89 @@
     function updatePrinterPillDom() {
       const dot = document.getElementById('printerDot');
       if (dot) dot.style.background = state.printer.connected ? '#2e7d32' : '#9e9e9e';
+      const isWifi = state.printer.connectionMode !== 'USB';
+      const icon = document.getElementById('printerModeIcon');
+      if (icon) {
+        icon.innerHTML = isWifi
+          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>'
+          : '<span class="material-symbols-rounded" style="font-size:14px">print</span>';
+      }
+      const modeBadge = document.getElementById('printerModeBadge');
+      if (modeBadge) modeBadge.textContent = isWifi ? 'Wi-Fi' : 'USB';
       const tag = document.getElementById('printerPaperTag');
       if (tag) tag.textContent = state.printer.paperSize;
     }
 
     async function checkPrinterStatus(refreshDialog = false) {
+      const p = state.printer;
+      const t0 = performance.now();
+      const base = getPrintBridgeBase();
+      const qs = new URLSearchParams({
+        mode: p.connectionMode || 'USB',
+        lanIp: p.lanIp || '',
+        lanPort: String(p.lanPort || (p.connectionMode === 'LAN_DIRECT' ? 9100 : 8090)),
+      });
       try {
-        const res = await fetch(`${getPrintBridgeBase()}/api/printer/status`);
+        const res = await fetch(`${base}/api/printer/status?${qs.toString()}`);
         const data = await res.json();
-        state.printer.connected = Boolean(data.connected);
-        state.printer.devicePath = data.devicePath || '';
-        state.printer.printerModel = data.printerModel || 'ANTECH AP3120USE';
-        state.printer.lastStatus = state.printer.connected
-          ? 'Đã kết nối USB'
-          : 'Không tìm thấy máy in USB';
-      } catch (_) {
-        state.printer.connected = false;
-        state.printer.devicePath = '';
-        state.printer.lastStatus = 'Chưa chạy usb_print_server.py trên máy tính (port 8090)';
+        const ms = Math.max(1, Math.round(performance.now() - t0));
+        p.connected = Boolean(data.connected);
+        p.usbConnected = Boolean(data.usbConnected);
+        p.tcpConnected = Boolean(data.tcpConnected);
+        p.devicePath = data.devicePath || '';
+        p.printerModel = data.printerModel || 'ANTECH AP3120USE';
+        if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
+          p.localLanIps = data.localLanIps;
+          if (!p.lanIp) p.lanIp = data.localLanIps[0];
+        }
+        if (data.hardwareSpecs) {
+          p.hardwareSpecs = { ...p.hardwareSpecs, ...data.hardwareSpecs };
+        }
+        if (p.connectionMode === 'LAN_BRIDGE') {
+          p.lastStatus = p.connected
+            ? `Đã kết nối Wi-Fi LAN (${p.lanIp}:${p.lanPort}) • USB sẵn sàng (${ms} ms)`
+            : `Đã tới server Wi-Fi ${p.lanIp}:${p.lanPort} nhưng máy in USB đang tắt (${ms} ms)`;
+        } else if (p.connectionMode === 'LAN_DIRECT') {
+          p.lastStatus = p.connected
+            ? `Đã kết nối TCP/IP thẳng tới máy in ${p.lanIp}:${p.lanPort} (${ms} ms)`
+            : `Không kết nối được TCP ${p.lanIp}:${p.lanPort}${data.tcpError ? ' (' + data.tcpError + ')' : ''}`;
+        } else {
+          p.lastStatus = p.connected
+            ? `Đã kết nối USB trực tiếp (${ms} ms)`
+            : 'Không tìm thấy máy in USB trên máy chủ';
+        }
+      } catch (err) {
+        p.connected = false;
+        p.usbConnected = false;
+        p.tcpConnected = false;
+        p.devicePath = '';
+        p.lastStatus = p.connectionMode === 'LAN_BRIDGE'
+          ? `Không tới được Print Server tại ${base}. Kiểm tra cùng Wi-Fi & cổng 8090.`
+          : 'Chưa chạy usb_print_server.py trên máy tính (port 8090)';
       }
       updatePrinterPillDom();
       if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
         renderPrinterDialogContent();
       }
+      return p.connected;
     }
 
     async function printOrderRecords(records, silent = false, forceCommand = null) {
       if (!records || !records.length) return false;
-      const command = forceCommand || state.printer.command || 'ESCPOS';
+      const p = state.printer;
+      const command = forceCommand || p.command || 'ESCPOS';
       try {
         const res = await fetch(`${getPrintBridgeBase()}/api/printer/print`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            connectionMode: p.connectionMode,
+            lanIp: p.lanIp,
+            lanPort: p.lanPort,
             command,
-            paperSize: state.printer.paperSize,
-            leftOffsetMm: state.printer.leftOffsetMm,
-            gapMm: state.printer.gapMm,
+            paperSize: p.paperSize,
+            leftOffsetMm: p.leftOffsetMm,
+            gapMm: p.gapMm,
             orders: records,
             isTest: false,
           }),
@@ -3865,19 +3976,20 @@
         if (!res.ok || !data.ok) {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
-        state.printer.connected = true;
-        state.printer.devicePath = data.devicePath || state.printer.devicePath;
-        state.printer.lastBytes = data.bytesWritten || 0;
-        state.printer.previewTs = Date.now();
-        state.printer.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}, lề ${data.leftOffsetMm}mm, ${data.bytesWritten} bytes)`;
+        p.connected = true;
+        p.devicePath = data.devicePath || p.devicePath;
+        p.lastBytes = data.bytesWritten || 0;
+        p.previewTs = Date.now();
+        const viaLabel = p.connectionMode === 'USB' ? 'USB' : `Wi-Fi ${p.lanIp}:${p.lanPort}`;
+        p.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} qua ${viaLabel} (${data.command}, lề ${data.leftOffsetMm}mm, ${data.bytesWritten} bytes)`;
         updatePrinterPillDom();
-        showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) ra ${state.printer.printerModel}!`);
+        showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) qua ${viaLabel}!`);
         return true;
       } catch (err) {
         if (!silent) {
-          showSnackbar(`Lỗi in USB: ${err.message || err}`);
+          showSnackbar(`Lỗi in: ${err.message || err}`);
         }
-        state.printer.lastStatus = `Lỗi in: ${err.message || err}`;
+        p.lastStatus = `Lỗi in: ${err.message || err}`;
         return false;
       }
     }
@@ -3889,20 +4001,24 @@
     }
 
     async function feedOneLabel() {
+      const p = state.printer;
       try {
         const res = await fetch(`${getPrintBridgeBase()}/api/printer/feed`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            command: state.printer.command,
-            paperSize: state.printer.paperSize,
-            leftOffsetMm: state.printer.leftOffsetMm,
-            gapMm: state.printer.gapMm,
+            connectionMode: p.connectionMode,
+            lanIp: p.lanIp,
+            lanPort: p.lanPort,
+            command: p.command,
+            paperSize: p.paperSize,
+            leftOffsetMm: p.leftOffsetMm,
+            gapMm: p.gapMm,
           }),
         });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        state.printer.lastStatus = `Đã đẩy 1 bước giấy ${data.paperSize} (${data.bytesWritten} bytes)`;
+        p.lastStatus = `Đã đẩy 1 bước giấy ${data.paperSize} (${data.bytesWritten} bytes)`;
         if (document.getElementById('editDialogOverlay').classList.contains('open')) {
           renderPrinterDialogContent();
         }
@@ -3931,6 +4047,63 @@
       }
     }
 
+    function setPrinterConnectionMode(mode) {
+      const valid = ['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(mode) ? mode : 'USB';
+      state.printer.connectionMode = valid;
+      if (valid === 'LAN_DIRECT') {
+        state.printer.lanPort = 9100;
+      } else if (valid === 'LAN_BRIDGE') {
+        state.printer.lanPort = 8090;
+        if (!state.printer.lanIp && state.printer.localLanIps.length > 0) {
+          state.printer.lanIp = state.printer.localLanIps[0];
+        }
+      }
+      savePrinterConfig();
+      updatePrinterPillDom();
+      renderPrinterDialogContent();
+      checkPrinterStatus(true);
+    }
+
+    function setPrinterLanIp(val) {
+      state.printer.lanIp = String(val || '').trim();
+      savePrinterConfig();
+    }
+
+    function applyQuickLanIp(ip) {
+      state.printer.lanIp = String(ip || '').trim();
+      if (state.printer.connectionMode === 'USB') {
+        state.printer.connectionMode = 'LAN_BRIDGE';
+        state.printer.lanPort = 8090;
+      }
+      savePrinterConfig();
+      updatePrinterPillDom();
+      renderPrinterDialogContent();
+      checkPrinterStatus(true);
+    }
+
+    function setPrinterLanPort(val) {
+      const p = parseInt(val, 10);
+      if (isNaN(p) || p <= 0 || p > 65535) return;
+      state.printer.lanPort = p;
+      savePrinterConfig();
+    }
+
+    async function testAndSavePrinterConnection() {
+      const ipInput = document.getElementById('dlgPrinterLanIp');
+      const portInput = document.getElementById('dlgPrinterLanPort');
+      if (ipInput) state.printer.lanIp = ipInput.value.trim();
+      if (portInput) {
+        const parsedPort = parseInt(portInput.value, 10);
+        if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+          state.printer.lanPort = parsedPort;
+        }
+      }
+      savePrinterConfig();
+      updatePrinterPillDom();
+      const ok = await checkPrinterStatus(true);
+      showSnackbar(state.printer.lastStatus || (ok ? 'Đã lưu & kết nối thành công' : 'Kiểm tra kết nối hoàn tất'));
+    }
+
     function setPrinterCommand(cmd) {
       state.printer.command = cmd === 'TSPL' ? 'TSPL' : 'ESCPOS';
       savePrinterConfig();
@@ -3952,6 +4125,7 @@
       if (isNaN(num) || num < 0 || num > 30) return;
       state.printer.leftOffsetMm = num;
       savePrinterConfig();
+      renderPrinterDialogContent();
     }
 
     function setPrinterGap(val) {
@@ -3959,6 +4133,7 @@
       if (isNaN(num) || num < 0 || num > 15) return;
       state.printer.gapMm = num;
       savePrinterConfig();
+      renderPrinterDialogContent();
     }
 
     function toggleAutoPrint(checked) {
@@ -3968,14 +4143,31 @@
 
     function renderPrinterDialogContent() {
       const p = state.printer;
-      const preset = PAPER_PRESETS[p.paperSize] || PAPER_PRESETS['50x30'];
+      const geom = computePrinterGeometry(p.paperSize, p.leftOffsetMm, p.gapMm);
+      const specs = p.hardwareSpecs || {};
       const previewUrl = p.previewTs
         ? `${getPrintBridgeBase()}/last_printed_50x30.png?t=${p.previewTs}`
         : `${getPrintBridgeBase()}/last_printed_50x30.png`;
 
+      const modeBadgeText = !p.connected
+        ? 'CHƯA KẾT NỐI'
+        : p.connectionMode === 'LAN_BRIDGE'
+          ? 'ĐÃ KẾT NỐI WIFI LAN'
+          : p.connectionMode === 'LAN_DIRECT'
+            ? 'ĐÃ KẾT NỐI TCP 9100'
+            : 'ĐÃ KẾT NỐI USB';
+
+      const endpointDisplay = p.connectionMode === 'USB'
+        ? (p.devicePath ? `USB\\${specs.usbVidPid || 'VID_0FE6&PID_811E'}` : 'Cắm trực tiếp cổng USB máy tính')
+        : p.connectionMode === 'LAN_BRIDGE'
+          ? `http://${p.lanIp || '192.168.1.86'}:${p.lanPort || 8090}`
+          : `tcp://${p.lanIp || '192.168.1.100'}:${p.lanPort || 9100}`;
+
+      const ipCandidates = Array.from(new Set([...(p.localLanIps || []), '192.168.1.86', 'localhost'])).filter(Boolean);
+
       document.getElementById('editDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <h3 style="font-size:15.5px;font-weight:800">Máy In Bill USB &amp; Khổ Giấy</h3>
+          <h3 style="font-size:15.5px;font-weight:800">Cấu Hình Máy In &amp; Mạng LAN / Wi-Fi</h3>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeEditDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
@@ -3984,12 +4176,69 @@
         <div style="padding:9px 11px;border-radius:12px;margin-bottom:10px;border:1px solid ${p.connected ? '#a5d6a7' : '#ffcc80'};background:${p.connected ? '#e8f5e9' : '#fff3e0'};font-size:12px;line-height:1.4">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
             <strong>${escapeHtml(p.printerModel)}</strong>
-            <span class="status-badge ${p.connected ? 'badge-active' : 'badge-adjusted'}">${p.connected ? 'ĐÃ KẾT NỐI USB' : 'CHƯA KẾT NỐI'}</span>
+            <span class="status-badge ${p.connected ? 'badge-active' : 'badge-adjusted'}">${modeBadgeText}</span>
           </div>
           <div style="font-size:11px;color:var(--text-muted);margin-top:3px;word-break:break-all">
-            Khổ đang chọn: <strong>${escapeHtml(preset.label)}</strong>${p.devicePath ? `<br/>Cổng: <code>USB\\VID_0FE6&amp;PID_811E</code>` : ''}
+            Kết nối: <code>${escapeHtml(endpointDisplay)}</code> • Khổ: <strong>${escapeHtml(geom.preset.label)}</strong>
           </div>
-          ${p.lastStatus ? `<div style="font-size:11px;margin-top:4px;font-weight:600;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
+          <div id="printerSpecsBox" style="margin-top:6px;padding-top:6px;border-top:1px dashed ${p.connected ? '#81c784' : '#ffb74d'};display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:10.8px;color:var(--text-main)">
+            <div>Độ phân giải: <strong>${specs.dpi || 203} × ${specs.dpi || 203} DPI</strong> (${specs.dotsPerMm || 8} dots/mm)</div>
+            <div>Khổ đầu in: <strong>${specs.headWidthMm || 80} mm</strong> (${escapeHtml(specs.supportedWidthsMm || '20 - 82 mm')})</div>
+            <div>Vùng in: <strong>${geom.contentW} × ${geom.contentH} dots</strong></div>
+            <div>Lề / Bước đẩy: <strong>${geom.offsetDots} dots</strong> / <strong>${geom.feedDots} dots</strong></div>
+            <div>Driver: <strong>${escapeHtml(specs.driverName || 'Anviet RP3xx Series')}</strong></div>
+            <div>Tốc độ: <strong>${escapeHtml(specs.maxSpeed || '125 - 150 mm/s')}</strong></div>
+          </div>
+          ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
+        </div>
+
+        <div class="input-group" style="margin-bottom:8px">
+          <label>Chế độ kết nối máy in (USB hoặc IP Wi-Fi LAN)</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;margin-top:4px">
+            <button type="button" id="connModeUsbBtn" class="chip ${p.connectionMode === 'USB' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="setPrinterConnectionMode('USB')">
+              Cáp USB
+            </button>
+            <button type="button" id="connModeLanBridgeBtn" class="chip ${p.connectionMode === 'LAN_BRIDGE' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="setPrinterConnectionMode('LAN_BRIDGE')">
+              IP Wi-Fi (:8090)
+            </button>
+            <button type="button" id="connModeLanDirectBtn" class="chip ${p.connectionMode === 'LAN_DIRECT' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="setPrinterConnectionMode('LAN_DIRECT')">
+              IP LAN (:9100)
+            </button>
+          </div>
+        </div>
+
+        <div style="padding:9px 10px;border-radius:12px;border:1px solid ${p.connectionMode !== 'USB' ? 'var(--primary)' : 'var(--border)'};background:${p.connectionMode !== 'USB' ? '#f2fbf9' : '#fafafa'};margin-bottom:9px">
+          <div style="font-size:11.5px;font-weight:800;color:var(--primary-dark);margin-bottom:6px;display:flex;align-items:center;gap:6px">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+            Cấu hình IP Wi-Fi / Mạng LAN
+          </div>
+          <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:6px">
+            <div>
+              <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Địa chỉ IP (Wi-Fi / LAN)</div>
+              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanIp" value="${escapeHtml(p.lanIp || '')}" placeholder="VD: 192.168.1.86" onchange="setPrinterLanIp(this.value)" />
+            </div>
+            <div>
+              <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Cổng (Port)</div>
+              <input type="number" min="1" max="65535" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanPort" value="${p.lanPort || (p.connectionMode === 'LAN_DIRECT' ? 9100 : 8090)}" onchange="setPrinterLanPort(this.value)" />
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:7px">
+            <span style="font-size:10.5px;color:var(--text-muted);font-weight:600">IP gợi ý:</span>
+            ${ipCandidates.map((ip) => `
+              <button type="button" class="chip ${p.lanIp === ip ? 'selected' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="applyQuickLanIp('${escapeHtml(ip)}')">${escapeHtml(ip)}</button>
+            `).join('')}
+          </div>
+          <button type="button" id="btnTestLanConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            Kiểm tra &amp; Lưu kết nối IP
+          </button>
+          <div style="font-size:10.5px;color:var(--text-muted);margin-top:5px;line-height:1.35">
+            ${p.connectionMode === 'LAN_DIRECT'
+              ? 'Kết nối thẳng tới máy in cắm cổng mạng LAN / Wi-Fi hỗ trợ cổng RAW 9100.'
+              : p.connectionMode === 'LAN_BRIDGE'
+                ? 'Điện thoại / máy POS khác cùng Wi-Fi truy cập <code>http://' + escapeHtml(p.lanIp || '192.168.1.86') + ':' + (p.lanPort || 8090) + '/</code> để in qua máy in USB trên PC.'
+                : 'Chọn <strong>IP Wi-Fi (:8090)</strong> để in từ điện thoại qua Wi-Fi, hoặc <strong>IP LAN (:9100)</strong> cho máy in có cổng Ethernet/Wi-Fi.'}
+          </div>
         </div>
 
         <div class="input-group" style="margin-bottom:8px">
