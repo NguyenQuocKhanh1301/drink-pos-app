@@ -50,7 +50,7 @@ PAPER_PRESETS = {
         'contentWMm': 44,
         'contentHMm': 24,
         'leftOffsetMm': 22,
-        'feedMm': 6,
+        'feedMm': 8,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -61,7 +61,7 @@ PAPER_PRESETS = {
         'contentWMm': 34,
         'contentHMm': 24,
         'leftOffsetMm': 27,
-        'feedMm': 6,
+        'feedMm': 8,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -72,7 +72,7 @@ PAPER_PRESETS = {
         'contentWMm': 44,
         'contentHMm': 34,
         'leftOffsetMm': 22,
-        'feedMm': 6,
+        'feedMm': 8,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -83,7 +83,7 @@ PAPER_PRESETS = {
         'contentWMm': 30,
         'contentHMm': 18,
         'leftOffsetMm': 29,
-        'feedMm': 4,
+        'feedMm': 6,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -374,7 +374,6 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
     content_w_mm = float(preset['contentWMm'])
     content_h_mm = float(preset['contentHMm'])
     eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
-    eff_feed_mm = float(preset['feedMm'])
     eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
 
     if specs.get('contentWMm') is not None:
@@ -392,21 +391,37 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
             eff_offset_mm = max(0.0, min(35.0, float(specs['leftOffsetMm'])))
         except (TypeError, ValueError):
             pass
-    if specs.get('feedMm') is not None:
-        try:
-            eff_feed_mm = max(0.0, min(50.0, float(specs['feedMm'])))
-        except (TypeError, ValueError):
-            pass
     if specs.get('gapMm') is not None:
         try:
             eff_gap_mm = max(0.0, min(20.0, float(specs['gapMm'])))
         except (TypeError, ValueError):
             pass
 
+    default_feed_mm = max(2.0, (height_mm - content_h_mm) + eff_gap_mm) if is_label else float(preset['feedMm'])
+    use_default_feed = specs.get('useDefaultFeed')
+    legacy_feed_6 = (
+        is_label
+        and use_default_feed is None
+        and specs.get('feedMm') is not None
+        and float(specs.get('feedMm')) == 6.0
+        and preset.get('feedMm') == 8
+    )
+
+    if use_default_feed is True or specs.get('feedMm') is None or legacy_feed_6:
+        eff_feed_mm = default_feed_mm
+        use_default_feed_flag = True
+    else:
+        try:
+            eff_feed_mm = max(0.0, min(50.0, float(specs['feedMm'])))
+        except (TypeError, ValueError):
+            eff_feed_mm = default_feed_mm
+        use_default_feed_flag = abs(eff_feed_mm - default_feed_mm) < 0.05 if use_default_feed is None else bool(use_default_feed)
+
     content_w = max(120, min(640, _round8(content_w_mm * dots_per_mm)))
     content_h = max(80, min(1200, _round8(content_h_mm * dots_per_mm)))
     offset_dots = max(0, min(320, (int(round(eff_offset_mm * dots_per_mm)) // 8) * 8))
-    feed_dots = max(0, min(500, int(round((eff_feed_mm + eff_gap_mm) * dots_per_mm))))
+    default_feed_dots = max(0, min(500, int(round(default_feed_mm * dots_per_mm))))
+    feed_dots = max(0, min(500, int(round(eff_feed_mm * dots_per_mm))))
 
     # Optional backward compatibility for explicit dot overrides
     if specs.get('contentW') is not None and specs.get('contentWMm') is None:
@@ -433,6 +448,7 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
         except (TypeError, ValueError):
             pass
 
+    extra_feed_dots = max(0, feed_dots - default_feed_dots) if is_label else 0
     fmt_num = lambda v: int(v) if float(v).is_integer() else round(float(v), 1)
     return {
         'paperKey': paper_key if paper_key in PAPER_PRESETS else '50x30',
@@ -443,6 +459,8 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
         'contentHMm': fmt_num(content_h_mm),
         'leftOffsetMm': fmt_num(eff_offset_mm),
         'feedMm': fmt_num(eff_feed_mm),
+        'defaultFeedMm': fmt_num(default_feed_mm),
+        'useDefaultFeed': use_default_feed_flag,
         'gapMm': fmt_num(eff_gap_mm),
         'isLabel': is_label,
         'dpi': dpi,
@@ -452,7 +470,9 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
         'contentW': content_w,
         'contentH': content_h,
         'offsetDots': offset_dots,
+        'defaultFeedDots': default_feed_dots,
         'feedDots': feed_dots,
+        'extraFeedDots': extra_feed_dots,
     }
 
 
@@ -673,8 +693,11 @@ def build_escpos_packet(mono_bytes, geom):
         out.append(bytes(strip))
 
     if geom['isLabel']:
-        # Exact vertical pitch: contentH + feedDots == (heightMm + gapMm) * 8 dots
-        out.append(_feed_dots_escpos(geom['feedDots']))
+        # Trigger printer hardware default label FEED (GS FF = 0x1D 0x0C) to advance
+        # across the inter-label Gap and position the tear line at the tear bar.
+        out.append(b'\x1d\x0c')
+        if geom.get('extraFeedDots', 0) > 0:
+            out.append(_feed_dots_escpos(geom['extraFeedDots']))
     else:
         out.append(b'\x1b\x64\x03\x1d\x56\x42\x00')
 
@@ -818,6 +841,12 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                         f"GAP {int(round(geom['gapMm']))} mm,0 mm\r\n"
                         f"FORMFEED\r\n"
                     ).encode('ascii')
+                elif geom['isLabel']:
+                    pkt = b'\x1b\x40\x1d\x0c' + (
+                        _feed_dots_escpos(geom['extraFeedDots'])
+                        if geom.get('extraFeedDots', 0) > 0
+                        else b''
+                    )
                 else:
                     pitch_dots = geom['contentH'] + geom['feedDots']
                     pkt = b'\x1b\x40' + _feed_dots_escpos(pitch_dots)
@@ -835,6 +864,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                     'contentHMm': geom['contentHMm'],
                     'leftOffsetMm': geom['leftOffsetMm'],
                     'feedMm': geom['feedMm'],
+                    'defaultFeedMm': geom['defaultFeedMm'],
+                    'useDefaultFeed': geom['useDefaultFeed'],
                     'gapMm': geom['gapMm'],
                     'contentDots': f"{geom['contentW']}x{geom['contentH']}",
                     'offsetDots': geom['offsetDots'],
@@ -880,6 +911,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'contentHMm': geom['contentHMm'],
                 'leftOffsetMm': geom['leftOffsetMm'],
                 'feedMm': geom['feedMm'],
+                'defaultFeedMm': geom['defaultFeedMm'],
+                'useDefaultFeed': geom['useDefaultFeed'],
                 'gapMm': geom['gapMm'],
                 'dpi': geom['dpi'],
                 'headWidthMm': geom['headWidthMm'],
