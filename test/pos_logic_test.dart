@@ -366,16 +366,33 @@ void main() {
       expect(g50x30.offsetDots, 64);
       expect(g50x30.feedDots, 56);
 
+      const customSpecs = PrinterHardwareSpecs(
+        dpi: 300,
+        headWidthMm: 82,
+        contentWidthDots: 400,
+        contentHeightDots: 240,
+        offsetDots: 32,
+        feedDots: 40,
+        maxSpeed: '150 mm/s',
+      );
       const cfgLan = PrinterConfig(
         connectionMode: PrinterConnectionMode.lanBridge,
         lanIp: '192.168.1.86',
         lanPort: 8090,
+        customSpecs: customSpecs,
       );
       expect(cfgLan.bridgeBaseUrl, 'http://192.168.1.86:8090');
       expect(
         cfgLan.statusEndpoint.toString(),
         contains('mode=LAN_BRIDGE&lanIp=192.168.1.86&lanPort=8090'),
       );
+      expect(cfgLan.geometry.dpi, 300);
+      expect(cfgLan.geometry.headWidthMm, 82);
+      expect(cfgLan.geometry.contentWidthDots, 400);
+      expect(cfgLan.geometry.contentHeightDots, 240);
+      expect(cfgLan.geometry.offsetDots, 32);
+      expect(cfgLan.geometry.feedDots, 40);
+      expect(cfgLan.geometry.maxSpeed, '150 mm/s');
 
       final service = PrinterService();
       await service.updateConfig(cfgLan);
@@ -384,6 +401,9 @@ void main() {
       expect(reloaded.config.connectionMode, PrinterConnectionMode.lanBridge);
       expect(reloaded.config.lanIp, '192.168.1.86');
       expect(reloaded.config.lanPort, 8090);
+      expect(reloaded.config.customSpecs?.dpi, 300);
+      expect(reloaded.config.customSpecs?.offsetDots, 32);
+      expect(reloaded.config.customSpecs?.feedDots, 40);
     });
   });
 }

@@ -330,7 +330,7 @@ def _round8(val):
     return max(8, (int(round(val)) // 8) * 8)
 
 
-def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None):
+def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_specs=None):
     preset = PAPER_PRESETS.get(paper_key) or PAPER_PRESETS['50x30']
     width_mm = preset['widthMm']
     height_mm = preset['heightMm']
@@ -338,15 +338,53 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None):
     eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
     eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
 
-    content_w = max(240, _round8((width_mm - 4) * DOTS_PER_MM))
-    content_h = max(144, _round8((height_mm - 5) * DOTS_PER_MM)) if is_label else max(280, _round8(height_mm * DOTS_PER_MM))
-    offset_dots = max(0, (int(round(eff_offset_mm * DOTS_PER_MM)) // 8) * 8)
+    specs = custom_specs if isinstance(custom_specs, dict) else {}
+    try:
+        dpi = int(specs.get('dpi') or HARDWARE_SPECS['dpi'])
+        dpi = max(100, min(600, dpi))
+    except (TypeError, ValueError):
+        dpi = HARDWARE_SPECS['dpi']
+    dots_per_mm = max(4, int(round(dpi / 25.4)))
+
+    try:
+        head_width_mm = float(specs.get('headWidthMm') or HARDWARE_SPECS['headWidthMm'])
+        head_width_mm = max(20.0, min(120.0, head_width_mm))
+    except (TypeError, ValueError):
+        head_width_mm = float(HARDWARE_SPECS['headWidthMm'])
+    head_width_val = int(head_width_mm) if head_width_mm.is_integer() else round(head_width_mm, 1)
+
+    max_speed = str(specs.get('maxSpeed') or HARDWARE_SPECS['maxSpeed']).strip() or HARDWARE_SPECS['maxSpeed']
+
+    content_w = max(240, _round8((width_mm - 4) * dots_per_mm))
+    content_h = max(144, _round8((height_mm - 5) * dots_per_mm)) if is_label else max(280, _round8(height_mm * dots_per_mm))
+    offset_dots = max(0, (int(round(eff_offset_mm * dots_per_mm)) // 8) * 8)
 
     if is_label:
-        total_pitch_dots = int(round((height_mm + eff_gap_mm) * DOTS_PER_MM))
+        total_pitch_dots = int(round((height_mm + eff_gap_mm) * dots_per_mm))
         feed_dots = max(0, total_pitch_dots - content_h)
     else:
         feed_dots = 48
+
+    if specs.get('contentW') is not None:
+        try:
+            content_w = _round8(max(120, min(640, int(specs['contentW']))))
+        except (TypeError, ValueError):
+            pass
+    if specs.get('contentH') is not None:
+        try:
+            content_h = _round8(max(80, min(1200, int(specs['contentH']))))
+        except (TypeError, ValueError):
+            pass
+    if specs.get('offsetDots') is not None:
+        try:
+            offset_dots = max(0, min(240, (int(specs['offsetDots']) // 8) * 8))
+        except (TypeError, ValueError):
+            pass
+    if specs.get('feedDots') is not None:
+        try:
+            feed_dots = max(0, min(400, int(specs['feedDots'])))
+        except (TypeError, ValueError):
+            pass
 
     return {
         'paperKey': paper_key if paper_key in PAPER_PRESETS else '50x30',
@@ -356,6 +394,10 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None):
         'gapMm': eff_gap_mm,
         'leftOffsetMm': eff_offset_mm,
         'isLabel': is_label,
+        'dpi': dpi,
+        'dotsPerMm': dots_per_mm,
+        'headWidthMm': head_width_val,
+        'maxSpeed': max_speed,
         'contentW': content_w,
         'contentH': content_h,
         'offsetDots': offset_dots,
@@ -714,7 +756,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
         paper_key = str(payload.get('paperSize') or '50x30')
         left_offset = payload.get('leftOffsetMm')
         gap_mm = payload.get('gapMm')
-        geom = resolve_paper_geometry(paper_key, left_offset, gap_mm)
+        custom_specs = payload.get('customSpecs')
+        geom = resolve_paper_geometry(paper_key, left_offset, gap_mm, custom_specs)
 
         if clean_path == '/api/printer/feed':
             try:
@@ -725,7 +768,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                         f"FORMFEED\r\n"
                     ).encode('ascii')
                 else:
-                    pitch_dots = int(round((geom['heightMm'] + geom['gapMm']) * DOTS_PER_MM))
+                    pitch_dots = geom['contentH'] + geom['feedDots']
                     pkt = b'\x1b\x40' + _feed_dots_escpos(pitch_dots)
                 bytes_written = send_packet(pkt)
                 self._send_json(200, {
@@ -734,6 +777,12 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                     'connectionMode': connection_mode,
                     'target': target,
                     'paperSize': geom['paperKey'],
+                    'dpi': geom['dpi'],
+                    'headWidthMm': geom['headWidthMm'],
+                    'maxSpeed': geom['maxSpeed'],
+                    'contentDots': f"{geom['contentW']}x{geom['contentH']}",
+                    'offsetDots': geom['offsetDots'],
+                    'feedDots': geom['feedDots'],
                     'bytesWritten': bytes_written,
                 })
             except Exception as exc:
@@ -756,6 +805,13 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 total_bytes += send_packet(packet)
                 tickets_printed += 1
 
+            eff_specs = {
+                **HARDWARE_SPECS,
+                'dpi': geom['dpi'],
+                'dotsPerMm': geom['dotsPerMm'],
+                'headWidthMm': geom['headWidthMm'],
+                'maxSpeed': geom['maxSpeed'],
+            }
             self._send_json(200, {
                 'ok': True,
                 'printerModel': 'ANTECH AP3120USE',
@@ -766,6 +822,10 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'paperSize': geom['paperKey'],
                 'leftOffsetMm': geom['leftOffsetMm'],
                 'gapMm': geom['gapMm'],
+                'dpi': geom['dpi'],
+                'headWidthMm': geom['headWidthMm'],
+                'maxSpeed': geom['maxSpeed'],
+                'hardwareSpecs': eff_specs,
                 'contentDots': f"{geom['contentW']}x{geom['contentH']}",
                 'offsetDots': geom['offsetDots'],
                 'feedDots': geom['feedDots'],

@@ -127,8 +127,61 @@ class PaperPreset {
   static PaperPreset resolve(String key) => all[key] ?? all['50x30']!;
 }
 
+class PrinterHardwareSpecs {
+  final int dpi;
+  final double headWidthMm;
+  final int contentWidthDots;
+  final int contentHeightDots;
+  final int offsetDots;
+  final int feedDots;
+  final String maxSpeed;
+
+  const PrinterHardwareSpecs({
+    required this.dpi,
+    required this.headWidthMm,
+    required this.contentWidthDots,
+    required this.contentHeightDots,
+    required this.offsetDots,
+    required this.feedDots,
+    required this.maxSpeed,
+  });
+
+  int get dotsPerMm {
+    final d = (dpi / 25.4).round();
+    return d < 4 ? 4 : d;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'dpi': dpi,
+        'headWidthMm': headWidthMm,
+        'contentW': contentWidthDots,
+        'contentH': contentHeightDots,
+        'offsetDots': offsetDots,
+        'feedDots': feedDots,
+        'maxSpeed': maxSpeed,
+      };
+
+  factory PrinterHardwareSpecs.fromJson(Map<String, dynamic> json) {
+    return PrinterHardwareSpecs(
+      dpi: (json['dpi'] as num?)?.toInt().clamp(100, 600) ?? 203,
+      headWidthMm: (json['headWidthMm'] as num?)?.toDouble().clamp(20, 120) ?? 80,
+      contentWidthDots: (json['contentW'] as num?)?.toInt().clamp(120, 640) ?? 368,
+      contentHeightDots: (json['contentH'] as num?)?.toInt().clamp(80, 1200) ?? 200,
+      offsetDots: (json['offsetDots'] as num?)?.toInt().clamp(0, 240) ?? 64,
+      feedDots: (json['feedDots'] as num?)?.toInt().clamp(0, 400) ?? 56,
+      maxSpeed: (json['maxSpeed']?.toString().trim().isNotEmpty ?? false)
+          ? json['maxSpeed'].toString().trim()
+          : '125 - 150 mm/s',
+    );
+  }
+}
+
 class PaperGeometry {
   final PaperPreset preset;
+  final int dpi;
+  final int dotsPerMm;
+  final double headWidthMm;
+  final String maxSpeed;
   final int contentWidthDots;
   final int contentHeightDots;
   final int offsetDots;
@@ -138,6 +191,10 @@ class PaperGeometry {
 
   const PaperGeometry({
     required this.preset,
+    required this.dpi,
+    required this.dotsPerMm,
+    required this.headWidthMm,
+    required this.maxSpeed,
     required this.contentWidthDots,
     required this.contentHeightDots,
     required this.offsetDots,
@@ -153,30 +210,45 @@ class PaperGeometry {
 
   static PaperGeometry compute(
     String paperKey, {
-    double? leftOffsetMm,
-    double? gapMm,
+    PrinterHardwareSpecs? customSpecs,
   }) {
-    const int dotsPerMm = 8;
+    final dpi = (customSpecs?.dpi ?? 203).clamp(100, 600);
+    final dotsPerMm = (dpi / 25.4).round().clamp(4, 24);
+    final headWidthMm = (customSpecs?.headWidthMm ?? 80).clamp(20.0, 120.0);
+    final maxSpeed = customSpecs?.maxSpeed.trim().isNotEmpty == true
+        ? customSpecs!.maxSpeed.trim()
+        : '125 - 150 mm/s';
+
     final preset = PaperPreset.resolve(paperKey);
-    final effOffset =
-        (leftOffsetMm ?? preset.defaultLeftOffsetMm).clamp(0.0, 30.0);
-    final effGap = (gapMm ?? preset.defaultGapMm).clamp(0.0, 15.0);
+    final effOffset = preset.defaultLeftOffsetMm;
+    final effGap = preset.defaultGapMm;
 
     final rawW = _round8((preset.widthMm - 4) * dotsPerMm);
-    final contentW = rawW < 240 ? 240 : rawW;
+    int contentW = rawW < 240 ? 240 : rawW;
     final rawH = preset.isLabel
         ? _round8((preset.heightMm - 5) * dotsPerMm)
         : _round8(preset.heightMm * dotsPerMm);
     final minH = preset.isLabel ? 144 : 280;
-    final contentH = rawH < minH ? minH : rawH;
-    final offsetDots = ((effOffset * dotsPerMm).round() ~/ 8) * 8;
-    final feedDots = preset.isLabel
+    int contentH = rawH < minH ? minH : rawH;
+    int offsetDots = ((effOffset * dotsPerMm).round() ~/ 8) * 8;
+    int feedDots = preset.isLabel
         ? (((preset.heightMm + effGap) * dotsPerMm).round() - contentH)
             .clamp(0, 400)
         : 48;
 
+    if (customSpecs != null) {
+      contentW = _round8(customSpecs.contentWidthDots.clamp(120, 640).toDouble());
+      contentH = _round8(customSpecs.contentHeightDots.clamp(80, 1200).toDouble());
+      offsetDots = ((customSpecs.offsetDots.clamp(0, 240)) ~/ 8) * 8;
+      feedDots = customSpecs.feedDots.clamp(0, 400);
+    }
+
     return PaperGeometry(
       preset: preset,
+      dpi: dpi,
+      dotsPerMm: dotsPerMm,
+      headWidthMm: headWidthMm,
+      maxSpeed: maxSpeed,
       contentWidthDots: contentW,
       contentHeightDots: contentH,
       offsetDots: offsetDots < 0 ? 0 : offsetDots,
@@ -193,8 +265,7 @@ class PrinterConfig {
   final int lanPort;
   final String command; // ESCPOS | TSPL
   final String paperSize;
-  final double leftOffsetMm;
-  final double gapMm;
+  final PrinterHardwareSpecs? customSpecs;
   final bool autoPrint;
 
   const PrinterConfig({
@@ -203,8 +274,7 @@ class PrinterConfig {
     this.lanPort = 8090,
     this.command = 'ESCPOS',
     this.paperSize = '50x30',
-    this.leftOffsetMm = 8,
-    this.gapMm = 2,
+    this.customSpecs,
     this.autoPrint = true,
   });
 
@@ -225,8 +295,7 @@ class PrinterConfig {
 
   PaperGeometry get geometry => PaperGeometry.compute(
         paperSize,
-        leftOffsetMm: leftOffsetMm,
-        gapMm: gapMm,
+        customSpecs: customSpecs,
       );
 
   String get endpointDisplay {
@@ -246,8 +315,8 @@ class PrinterConfig {
     int? lanPort,
     String? command,
     String? paperSize,
-    double? leftOffsetMm,
-    double? gapMm,
+    PrinterHardwareSpecs? customSpecs,
+    bool clearCustomSpecs = false,
     bool? autoPrint,
   }) {
     return PrinterConfig(
@@ -256,8 +325,7 @@ class PrinterConfig {
       lanPort: lanPort ?? this.lanPort,
       command: command ?? this.command,
       paperSize: paperSize ?? this.paperSize,
-      leftOffsetMm: leftOffsetMm ?? this.leftOffsetMm,
-      gapMm: gapMm ?? this.gapMm,
+      customSpecs: clearCustomSpecs ? null : (customSpecs ?? this.customSpecs),
       autoPrint: autoPrint ?? this.autoPrint,
     );
   }
@@ -268,8 +336,7 @@ class PrinterConfig {
         'lanPort': lanPort,
         'command': command,
         'paperSize': paperSize,
-        'leftOffsetMm': leftOffsetMm,
-        'gapMm': gapMm,
+        if (customSpecs != null) 'customSpecs': customSpecs!.toJson(),
         'autoPrint': autoPrint,
       };
 
@@ -282,6 +349,7 @@ class PrinterConfig {
     final parsedPort = rawPort is num
         ? rawPort.toInt()
         : int.tryParse(rawPort?.toString() ?? '');
+    final rawSpecs = json['customSpecs'];
     return PrinterConfig(
       connectionMode: mode,
       lanIp: (json['lanIp']?.toString().trim().isNotEmpty ?? false)
@@ -294,16 +362,16 @@ class PrinterConfig {
           ? 'TSPL'
           : 'ESCPOS',
       paperSize: preset.key,
-      leftOffsetMm: (json['leftOffsetMm'] as num?)?.toDouble() ??
-          preset.defaultLeftOffsetMm,
-      gapMm: (json['gapMm'] as num?)?.toDouble() ?? preset.defaultGapMm,
+      customSpecs: rawSpecs is Map<String, dynamic>
+          ? PrinterHardwareSpecs.fromJson(rawSpecs)
+          : null,
       autoPrint: json['autoPrint'] != false,
     );
   }
 }
 
 class PrinterService extends ChangeNotifier {
-  static const String _storageKey = 'pos_printer_config_v1';
+  static const String _storageKey = 'pos_printer_config_v2';
   static final PrinterService instance = PrinterService();
 
   PrinterConfig _config = const PrinterConfig();
@@ -458,8 +526,8 @@ class PrinterService extends ChangeNotifier {
             'lanPort': _config.lanPort,
             'command': cmd,
             'paperSize': _config.paperSize,
-            'leftOffsetMm': _config.leftOffsetMm,
-            'gapMm': _config.gapMm,
+            if (_config.customSpecs != null)
+              'customSpecs': _config.customSpecs!.toJson(),
             'orders': records.map((r) => r.toJson()).toList(),
           }),
         ),
@@ -505,7 +573,7 @@ class PrinterService extends ChangeNotifier {
           );
         } else {
           final pitchDots =
-              ((geom.preset.heightMm + geom.gapMm) * 8).round().clamp(16, 480);
+              (geom.contentHeightDots + geom.feedDots).clamp(16, 480);
           socket.add([0x1B, 0x40, 0x1B, 0x4A, pitchDots > 255 ? 255 : pitchDots]);
         }
         await socket.flush();
@@ -534,8 +602,8 @@ class PrinterService extends ChangeNotifier {
             'lanPort': _config.lanPort,
             'command': _config.command,
             'paperSize': _config.paperSize,
-            'leftOffsetMm': _config.leftOffsetMm,
-            'gapMm': _config.gapMm,
+            if (_config.customSpecs != null)
+              'customSpecs': _config.customSpecs!.toJson(),
           }),
         ),
       );

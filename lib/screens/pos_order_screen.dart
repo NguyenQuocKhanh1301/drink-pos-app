@@ -1580,30 +1580,94 @@ class _PrinterConfigSheet extends StatefulWidget {
 class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
   late final TextEditingController _ipCtrl;
   late final TextEditingController _portCtrl;
-  late final TextEditingController _offsetCtrl;
-  late final TextEditingController _gapCtrl;
+  late final TextEditingController _dpiCtrl;
+  late final TextEditingController _headWidthCtrl;
+  late final TextEditingController _contentWCtrl;
+  late final TextEditingController _contentHCtrl;
+  late final TextEditingController _offsetDotsCtrl;
+  late final TextEditingController _feedDotsCtrl;
+  late final TextEditingController _speedCtrl;
   bool _testing = false;
+  bool _editingSpecs = false;
+  PrinterConnectionMode? _expandedMode;
 
   @override
   void initState() {
     super.initState();
     final cfg = widget.printer.config;
+    final geom = cfg.geometry;
     _ipCtrl = TextEditingController(text: cfg.lanIp);
     _portCtrl = TextEditingController(text: cfg.lanPort.toString());
-    _offsetCtrl = TextEditingController(text: cfg.leftOffsetMm.toString());
-    _gapCtrl = TextEditingController(text: cfg.gapMm.toString());
+    _dpiCtrl = TextEditingController(text: geom.dpi.toString());
+    _headWidthCtrl = TextEditingController(
+      text: geom.headWidthMm == geom.headWidthMm.roundToDouble()
+          ? geom.headWidthMm.round().toString()
+          : geom.headWidthMm.toString(),
+    );
+    _contentWCtrl = TextEditingController(text: geom.contentWidthDots.toString());
+    _contentHCtrl = TextEditingController(text: geom.contentHeightDots.toString());
+    _offsetDotsCtrl = TextEditingController(text: geom.offsetDots.toString());
+    _feedDotsCtrl = TextEditingController(text: geom.feedDots.toString());
+    _speedCtrl = TextEditingController(text: geom.maxSpeed);
+  }
+
+  void _syncSpecControllers(PaperGeometry geom) {
+    _dpiCtrl.text = geom.dpi.toString();
+    _headWidthCtrl.text = geom.headWidthMm == geom.headWidthMm.roundToDouble()
+        ? geom.headWidthMm.round().toString()
+        : geom.headWidthMm.toString();
+    _contentWCtrl.text = geom.contentWidthDots.toString();
+    _contentHCtrl.text = geom.contentHeightDots.toString();
+    _offsetDotsCtrl.text = geom.offsetDots.toString();
+    _feedDotsCtrl.text = geom.feedDots.toString();
+    _speedCtrl.text = geom.maxSpeed;
   }
 
   @override
   void dispose() {
     _ipCtrl.dispose();
     _portCtrl.dispose();
-    _offsetCtrl.dispose();
-    _gapCtrl.dispose();
+    _dpiCtrl.dispose();
+    _headWidthCtrl.dispose();
+    _contentWCtrl.dispose();
+    _contentHCtrl.dispose();
+    _offsetDotsCtrl.dispose();
+    _feedDotsCtrl.dispose();
+    _speedCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _applyIpAndTest() async {
+  Future<void> _saveCustomSpecs() async {
+    final cfg = widget.printer.config;
+    final nextSpecs = PrinterHardwareSpecs(
+      dpi: (int.tryParse(_dpiCtrl.text.trim()) ?? 203).clamp(100, 600),
+      headWidthMm:
+          (double.tryParse(_headWidthCtrl.text.trim()) ?? 80).clamp(20, 120),
+      contentWidthDots:
+          ((int.tryParse(_contentWCtrl.text.trim()) ?? 368).clamp(120, 640) ~/ 8) *
+              8,
+      contentHeightDots:
+          ((int.tryParse(_contentHCtrl.text.trim()) ?? 200).clamp(80, 1200) ~/ 8) *
+              8,
+      offsetDots:
+          ((int.tryParse(_offsetDotsCtrl.text.trim()) ?? 64).clamp(0, 240) ~/ 8) *
+              8,
+      feedDots:
+          (int.tryParse(_feedDotsCtrl.text.trim()) ?? 56).clamp(0, 400),
+      maxSpeed: _speedCtrl.text.trim().isNotEmpty
+          ? _speedCtrl.text.trim()
+          : '125 - 150 mm/s',
+    );
+    await widget.printer.updateConfig(cfg.copyWith(customSpecs: nextSpecs));
+    if (mounted) {
+      setState(() {
+        _editingSpecs = false;
+        _expandedMode = null;
+      });
+    }
+  }
+
+  Future<void> _applyConnectionAndCollapse() async {
     setState(() => _testing = true);
     final cfg = widget.printer.config;
     final parsedPort = int.tryParse(_portCtrl.text.trim()) ??
@@ -1616,7 +1680,10 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
     );
     await widget.printer.checkStatus();
     if (mounted) {
-      setState(() => _testing = false);
+      setState(() {
+        _testing = false;
+        _expandedMode = null;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1659,9 +1726,11 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Cấu Hình Máy In & Mạng LAN / Wi-Fi',
-                      style: TextStyle(
+                    Text(
+                      _editingSpecs
+                          ? 'Điều Chỉnh Thông Số Máy In'
+                          : 'Cấu Hình Máy In & Mạng LAN / Wi-Fi',
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
@@ -1672,297 +1741,490 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                     ),
                   ],
                 ),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: widget.printer.connected
-                        ? Colors.green.shade50
-                        : Colors.orange.shade50,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: widget.printer.connected
-                          ? Colors.green.shade200
-                          : Colors.orange.shade200,
+                if (_editingSpecs) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _dpiCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Độ phân giải (DPI)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _headWidthCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Khổ đầu in (mm)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _contentWCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Vùng in Rộng (dots)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _contentHCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Vùng in Cao (dots)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _offsetDotsCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Lề trái (dots)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _feedDotsCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Bước đẩy (dots)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _speedCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tốc độ in',
+                      isDense: true,
+                      border: OutlineInputBorder(),
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 10),
+                  Row(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            widget.printer.printerModel,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _saveCustomSpecs,
+                          icon: const Icon(Icons.save),
+                          label: const Text('Lưu thông số'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: () async {
+                          await widget.printer.updateConfig(
+                            cfg.copyWith(clearCustomSpecs: true),
+                          );
+                          _syncSpecControllers(
+                            PaperGeometry.compute(cfg.paperSize),
+                          );
+                          if (mounted) {
+                            setState(() {
+                              _editingSpecs = false;
+                              _expandedMode = null;
+                            });
+                          }
+                        },
+                        child: const Text('Mặc định'),
+                      ),
+                      TextButton(
+                        onPressed: () => setState(() => _editingSpecs = false),
+                        child: const Text('Huỷ'),
+                      ),
+                    ],
+                  ),
+                ] else ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: widget.printer.connected
+                          ? Colors.green.shade50
+                          : Colors.orange.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: widget.printer.connected
+                            ? Colors.green.shade200
+                            : Colors.orange.shade200,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              widget.printer.printerModel,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            Row(
+                              children: [
+                                Text(
+                                  widget.printer.connected
+                                      ? 'ĐÃ KẾT NỐI'
+                                      : 'CHƯA KẾT NỐI',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: widget.printer.connected
+                                        ? Colors.green.shade800
+                                        : Colors.orange.shade900,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    _syncSpecControllers(geom);
+                                    setState(() {
+                                      _editingSpecs = true;
+                                      _expandedMode = null;
+                                    });
+                                  },
+                                  child: const Text(
+                                    'Điều chỉnh',
+                                    style: TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Endpoint: ${cfg.endpointDisplay} • ${geom.preset.label}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Colors.grey.shade800,
                           ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${geom.dpi} × ${geom.dpi} DPI (${geom.dotsPerMm} dots/mm) • Đầu in ${geom.headWidthMm.round()} mm • Vùng in: ${geom.contentWidthDots}×${geom.contentHeightDots} dots • Lề: ${geom.offsetDots} • Đẩy: ${geom.feedDots} • Tốc độ: ${geom.maxSpeed}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Colors.grey.shade800,
+                          ),
+                        ),
+                        if (widget.printer.lastStatus.isNotEmpty) ...[
+                          const SizedBox(height: 4),
                           Text(
-                            widget.printer.connected
-                                ? 'ĐÃ KẾT NỐI'
-                                : 'CHƯA KẾT NỐI',
+                            widget.printer.lastStatus,
                             style: TextStyle(
                               fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
-                              color: widget.printer.connected
-                                  ? Colors.green.shade800
-                                  : Colors.orange.shade900,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.teal.shade800,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Chế độ kết nối (Bấm vào để cấu hình)',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: PrinterConnectionMode.values.map((mode) {
+                      return ChoiceChip(
+                        label: Text(mode.label),
+                        selected: cfg.connectionMode == mode,
+                        onSelected: (_) async {
+                          final defaultPort =
+                              mode == PrinterConnectionMode.lanDirect
+                                  ? 9100
+                                  : 8090;
+                          _portCtrl.text = defaultPort.toString();
+                          final collapse = cfg.connectionMode == mode &&
+                              _expandedMode == mode;
+                          setState(() {
+                            _expandedMode = collapse ? null : mode;
+                          });
+                          await widget.printer.updateConfig(
+                            cfg.copyWith(
+                              connectionMode: mode,
+                              lanPort: defaultPort,
+                            ),
+                          );
+                          await widget.printer.checkStatus();
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  if (_expandedMode == PrinterConnectionMode.usb) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.teal.shade200),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            r'Cổng USB: USB\VID_0FE6&PID_811E • Driver: Anviet RP3xx Series',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.tonalIcon(
+                              onPressed: _testing
+                                  ? null
+                                  : _applyConnectionAndCollapse,
+                              icon: const Icon(Icons.usb),
+                              label: const Text('Kiểm tra & Lưu kết nối USB'),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Endpoint: ${cfg.endpointDisplay} • ${geom.preset.label}',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: Colors.grey.shade800,
-                        ),
+                    ),
+                  ] else if (_expandedMode != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.teal.shade200),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '203 × 203 DPI (8 dots/mm) • Đầu in 80 mm • Vùng in: ${geom.contentWidthDots}×${geom.contentHeightDots} dots • Lề: ${geom.offsetDots} • Đẩy: ${geom.feedDots}',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: Colors.grey.shade800,
-                        ),
-                      ),
-                      if (widget.printer.lastStatus.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          widget.printer.lastStatus,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.teal.shade800,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: TextField(
+                                  controller: _ipCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'IP Wi-Fi / Mạng LAN',
+                                    hintText: '192.168.1.86',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: _portCtrl,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Cổng',
+                                    hintText: '8090',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            children: ipChips
+                                .map(
+                                  (ip) => ActionChip(
+                                    label: Text(
+                                      ip,
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    onPressed: () {
+                                      _ipCtrl.text = ip;
+                                      _applyConnectionAndCollapse();
+                                    },
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.tonalIcon(
+                              onPressed: _testing
+                                  ? null
+                                  : _applyConnectionAndCollapse,
+                              icon: const Icon(Icons.wifi_tethering),
+                              label: Text(
+                                _testing
+                                    ? 'Đang kiểm tra kết nối...'
+                                    : (_expandedMode ==
+                                            PrinterConnectionMode.lanDirect
+                                        ? 'Kiểm tra & Lưu kết nối LAN 9100'
+                                        : 'Kiểm tra & Lưu kết nối IP'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: cfg.paperSize,
+                    decoration: const InputDecoration(
+                      labelText: 'Kích thước giấy tiêu chuẩn (Mặc định máy)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: PaperPreset.all.values
+                        .map(
+                          (p) => DropdownMenuItem(
+                            value: p.key,
+                            child: Text(p.label),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      final base = PaperGeometry.compute(
+                        v,
+                        customSpecs: cfg.customSpecs != null
+                            ? PrinterHardwareSpecs(
+                                dpi: geom.dpi,
+                                headWidthMm: geom.headWidthMm,
+                                contentWidthDots:
+                                    PaperGeometry.compute(v).contentWidthDots,
+                                contentHeightDots:
+                                    PaperGeometry.compute(v).contentHeightDots,
+                                offsetDots: PaperGeometry.compute(v).offsetDots,
+                                feedDots: PaperGeometry.compute(v).feedDots,
+                                maxSpeed: geom.maxSpeed,
+                              )
+                            : null,
+                      );
+                      _syncSpecControllers(base);
+                      widget.printer.updateConfig(
+                        cfg.copyWith(
+                          paperSize: v,
+                          clearCustomSpecs: cfg.customSpecs == null,
+                          customSpecs: cfg.customSpecs != null
+                              ? PrinterHardwareSpecs(
+                                  dpi: base.dpi,
+                                  headWidthMm: base.headWidthMm,
+                                  contentWidthDots: base.contentWidthDots,
+                                  contentHeightDots: base.contentHeightDots,
+                                  offsetDots: base.offsetDots,
+                                  feedDots: base.feedDots,
+                                  maxSpeed: base.maxSpeed,
+                                )
+                              : null,
                         ),
-                      ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      ChoiceChip(
+                        label: const Text('ESC/POS'),
+                        selected: cfg.command == 'ESCPOS',
+                        onSelected: (_) => widget.printer.updateConfig(
+                          cfg.copyWith(command: 'ESCPOS'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        label: const Text('TSPL'),
+                        selected: cfg.command == 'TSPL',
+                        onSelected: (_) => widget.printer.updateConfig(
+                          cfg.copyWith(command: 'TSPL'),
+                        ),
+                      ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Chế độ kết nối (USB / IP Wi-Fi LAN)',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  children: PrinterConnectionMode.values.map((mode) {
-                    return ChoiceChip(
-                      label: Text(mode.label),
-                      selected: cfg.connectionMode == mode,
-                      onSelected: (_) async {
-                        final defaultPort =
-                            mode == PrinterConnectionMode.lanDirect
-                                ? 9100
-                                : 8090;
-                        _portCtrl.text = defaultPort.toString();
-                        await widget.printer.updateConfig(
-                          cfg.copyWith(
-                            connectionMode: mode,
-                            lanPort: defaultPort,
-                          ),
-                        );
-                        await widget.printer.checkStatus();
-                      },
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _ipCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'IP Wi-Fi / Mạng LAN',
-                          hintText: '192.168.1.86',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _portCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Cổng',
-                          hintText: '8090',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  children: ipChips
-                      .map(
-                        (ip) => ActionChip(
-                          label: Text(ip, style: const TextStyle(fontSize: 11)),
-                          onPressed: () {
-                            _ipCtrl.text = ip;
-                            _applyIpAndTest();
-                          },
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 6),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.tonalIcon(
-                    onPressed: _testing ? null : _applyIpAndTest,
-                    icon: const Icon(Icons.wifi_tethering),
-                    label: Text(
-                      _testing
-                          ? 'Đang kiểm tra kết nối...'
-                          : 'Kiểm tra & Lưu kết nối IP',
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Tự động in khi bấm Lưu đơn'),
+                    value: cfg.autoPrint,
+                    onChanged: (v) => widget.printer.updateConfig(
+                      cfg.copyWith(autoPrint: v),
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: cfg.paperSize,
-                  decoration: const InputDecoration(
-                    labelText: 'Kích thước giấy tiêu chuẩn',
-                    isDense: true,
-                    border: OutlineInputBorder(),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () =>
+                              widget.printer.testPrint(command: 'ESCPOS'),
+                          icon: const Icon(Icons.print),
+                          label: const Text('In Test ESC/POS'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () =>
+                              widget.printer.testPrint(command: 'TSPL'),
+                          icon: const Icon(Icons.print_outlined),
+                          label: const Text('In Test TSPL'),
+                        ),
+                      ),
+                    ],
                   ),
-                  items: PaperPreset.all.values
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p.key,
-                          child: Text(p.label),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v == null) return;
-                    final preset = PaperPreset.resolve(v);
-                    _offsetCtrl.text = preset.defaultLeftOffsetMm.toString();
-                    _gapCtrl.text = preset.defaultGapMm.toString();
-                    widget.printer.updateConfig(
-                      cfg.copyWith(
-                        paperSize: v,
-                        leftOffsetMm: preset.defaultLeftOffsetMm,
-                        gapMm: preset.defaultGapMm,
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _offsetCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Lề trái (mm)',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        onSubmitted: (v) {
-                          final val = double.tryParse(v);
-                          if (val != null) {
-                            widget.printer.updateConfig(
-                              cfg.copyWith(leftOffsetMm: val),
-                            );
-                          }
-                        },
-                      ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      onPressed: widget.printer.feedLabel,
+                      icon: const Icon(Icons.swap_horiz),
+                      label: Text('Đẩy 1 tem (${cfg.paperSize})'),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _gapCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Khe tem (mm)',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        onSubmitted: (v) {
-                          final val = double.tryParse(v);
-                          if (val != null) {
-                            widget.printer.updateConfig(
-                              cfg.copyWith(gapMm: val),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    ChoiceChip(
-                      label: const Text('ESC/POS'),
-                      selected: cfg.command == 'ESCPOS',
-                      onSelected: (_) => widget.printer.updateConfig(
-                        cfg.copyWith(command: 'ESCPOS'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('TSPL'),
-                      selected: cfg.command == 'TSPL',
-                      onSelected: (_) => widget.printer.updateConfig(
-                        cfg.copyWith(command: 'TSPL'),
-                      ),
-                    ),
-                  ],
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Tự động in khi bấm Lưu đơn'),
-                  value: cfg.autoPrint,
-                  onChanged: (v) => widget.printer.updateConfig(
-                    cfg.copyWith(autoPrint: v),
                   ),
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () =>
-                            widget.printer.testPrint(command: 'ESCPOS'),
-                        icon: const Icon(Icons.print),
-                        label: const Text('In Test ESC/POS'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            widget.printer.testPrint(command: 'TSPL'),
-                        icon: const Icon(Icons.print_outlined),
-                        label: const Text('In Test TSPL'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.tonalIcon(
-                    onPressed: widget.printer.feedLabel,
-                    icon: const Icon(Icons.swap_horiz),
-                    label: Text('Đẩy 1 tem (${cfg.paperSize})'),
-                  ),
-                ),
+                ],
               ],
             ),
           ),
