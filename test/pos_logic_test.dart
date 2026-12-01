@@ -364,7 +364,9 @@ void main() {
       expect(g50x30.contentWMm, 44);
       expect(g50x30.contentHMm, 24);
       expect(g50x30.leftOffsetMm, 22);
-      expect(g50x30.feedMm, 6);
+      expect(g50x30.feedMm, 8);
+      expect(g50x30.defaultFeedMm, 8);
+      expect(g50x30.useDefaultFeed, isTrue);
       expect(g50x30.gapMm, 2);
       expect(g50x30.contentWidthDots, 352);
       expect(g50x30.contentHeightDots, 192);

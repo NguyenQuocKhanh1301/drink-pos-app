@@ -82,7 +82,7 @@ class PaperPreset {
       contentWMm: 44,
       contentHMm: 24,
       defaultLeftOffsetMm: 22,
-      defaultFeedMm: 6,
+      defaultFeedMm: 8,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -94,7 +94,7 @@ class PaperPreset {
       contentWMm: 34,
       contentHMm: 24,
       defaultLeftOffsetMm: 27,
-      defaultFeedMm: 6,
+      defaultFeedMm: 8,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -106,7 +106,7 @@ class PaperPreset {
       contentWMm: 44,
       contentHMm: 34,
       defaultLeftOffsetMm: 22,
-      defaultFeedMm: 6,
+      defaultFeedMm: 8,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -118,7 +118,7 @@ class PaperPreset {
       contentWMm: 30,
       contentHMm: 18,
       defaultLeftOffsetMm: 29,
-      defaultFeedMm: 4,
+      defaultFeedMm: 6,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -152,12 +152,16 @@ class PaperPreset {
 }
 
 class PrinterHardwareSpecs {
+  static const String feedDescription =
+      'Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.';
+
   final int dpi;
   final double headWidthMm;
   final double contentWMm;
   final double contentHMm;
   final double leftOffsetMm;
   final double feedMm;
+  final bool useDefaultFeed;
   final double gapMm;
   final String maxSpeed;
 
@@ -168,6 +172,7 @@ class PrinterHardwareSpecs {
     required this.contentHMm,
     required this.leftOffsetMm,
     required this.feedMm,
+    this.useDefaultFeed = false,
     required this.gapMm,
     required this.maxSpeed,
   });
@@ -184,6 +189,7 @@ class PrinterHardwareSpecs {
         'contentHMm': contentHMm,
         'leftOffsetMm': leftOffsetMm,
         'feedMm': feedMm,
+        'useDefaultFeed': useDefaultFeed,
         'gapMm': gapMm,
         'maxSpeed': maxSpeed,
       };
@@ -195,7 +201,8 @@ class PrinterHardwareSpecs {
       contentWMm: (json['contentWMm'] as num?)?.toDouble().clamp(15, 80) ?? 44,
       contentHMm: (json['contentHMm'] as num?)?.toDouble().clamp(10, 150) ?? 24,
       leftOffsetMm: (json['leftOffsetMm'] as num?)?.toDouble().clamp(0, 35) ?? 22,
-      feedMm: (json['feedMm'] as num?)?.toDouble().clamp(0, 50) ?? 6,
+      feedMm: (json['feedMm'] as num?)?.toDouble().clamp(0, 50) ?? 8,
+      useDefaultFeed: json['useDefaultFeed'] == true,
       gapMm: (json['gapMm'] as num?)?.toDouble().clamp(0, 20) ?? 2,
       maxSpeed: (json['maxSpeed']?.toString().trim().isNotEmpty ?? false)
           ? json['maxSpeed'].toString().trim()
@@ -214,6 +221,8 @@ class PaperGeometry {
   final double contentHMm;
   final double leftOffsetMm;
   final double feedMm;
+  final double defaultFeedMm;
+  final bool useDefaultFeed;
   final double gapMm;
   final int contentWidthDots;
   final int contentHeightDots;
@@ -230,6 +239,8 @@ class PaperGeometry {
     required this.contentHMm,
     required this.leftOffsetMm,
     required this.feedMm,
+    required this.defaultFeedMm,
+    required this.useDefaultFeed,
     required this.gapMm,
     required this.contentWidthDots,
     required this.contentHeightDots,
@@ -258,14 +269,28 @@ class PaperGeometry {
     final contentHMm = (customSpecs?.contentHMm ?? preset.contentHMm).clamp(10.0, 150.0);
     final leftOffsetMm =
         (customSpecs?.leftOffsetMm ?? preset.defaultLeftOffsetMm).clamp(0.0, 35.0);
-    final feedMm = (customSpecs?.feedMm ?? preset.defaultFeedMm).clamp(0.0, 50.0);
     final gapMm = (customSpecs?.gapMm ?? preset.defaultGapMm).clamp(0.0, 20.0);
+
+    final rawDefaultFeed = preset.isLabel
+        ? (preset.heightMm - contentHMm) + gapMm
+        : preset.defaultFeedMm;
+    final defaultFeedMm = preset.isLabel && rawDefaultFeed < 2.0 ? 2.0 : rawDefaultFeed;
+
+    final bool useDefaultFeed;
+    final double feedMm;
+    if (customSpecs == null || customSpecs.useDefaultFeed) {
+      feedMm = defaultFeedMm;
+      useDefaultFeed = true;
+    } else {
+      feedMm = customSpecs.feedMm.clamp(0.0, 50.0);
+      useDefaultFeed = (feedMm - defaultFeedMm).abs() < 0.05;
+    }
 
     final contentW = _round8(contentWMm * dotsPerMm).clamp(120, 640);
     final contentH = _round8(contentHMm * dotsPerMm).clamp(80, 1200);
     final offsetDots =
         (((leftOffsetMm * dotsPerMm).round() ~/ 8) * 8).clamp(0, 320);
-    final feedDots = ((feedMm + gapMm) * dotsPerMm).round().clamp(0, 500);
+    final feedDots = (feedMm * dotsPerMm).round().clamp(0, 500);
 
     return PaperGeometry(
       preset: preset,
@@ -277,6 +302,8 @@ class PaperGeometry {
       contentHMm: contentHMm,
       leftOffsetMm: leftOffsetMm,
       feedMm: feedMm,
+      defaultFeedMm: defaultFeedMm,
+      useDefaultFeed: useDefaultFeed,
       gapMm: gapMm,
       contentWidthDots: contentW,
       contentHeightDots: contentH,
@@ -598,6 +625,8 @@ class PrinterService extends ChangeNotifier {
               'FORMFEED\r\n',
             ),
           );
+        } else if (geom.preset.isLabel) {
+          socket.add([0x1B, 0x40, 0x1D, 0x0C]);
         } else {
           final pitchDots =
               (geom.contentHeightDots + geom.feedDots).clamp(16, 480);
@@ -719,7 +748,14 @@ class PrinterService extends ChangeNotifier {
               ...utf8.encode('+ ${rec.toppings.join(", ")}\n'),
             ...utf8.encode('--------------------------------\n'),
             ...utf8.encode('TONG: ${currencyFmt.format(rec.totalAmount)}\n'),
-            0x1B, 0x4A, 56,
+            if (PaperPreset.resolve(_config.paperSize).isLabel) ...[
+              0x1D,
+              0x0C,
+            ] else ...[
+              0x1B,
+              0x4A,
+              56,
+            ],
           ];
           socket.add(bytes);
         }

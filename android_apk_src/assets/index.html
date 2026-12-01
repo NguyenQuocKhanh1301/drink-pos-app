@@ -1170,7 +1170,8 @@
         autoPrint: true,
         command: 'ESCPOS',
         paperSize: '50x30',
-        customSpecs: null, // { dpi, headWidthMm, contentW, contentH, offsetDots, feedDots, maxSpeed }
+        customSpecs: null, // { dpi, headWidthMm, contentWMm, contentHMm, leftOffsetMm, feedMm, useDefaultFeed, gapMm, maxSpeed }
+        _editorUseDefaultFeed: true,
         lastStatus: '',
         lastBytes: 0,
         previewTs: 0,
@@ -1189,10 +1190,10 @@
     };
 
     const PAPER_PRESETS = {
-      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 6, gapMm: 2, isLabel: true },
-      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 24, leftOffsetMm: 27, feedMm: 6, gapMm: 2, isLabel: true },
-      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 34, leftOffsetMm: 22, feedMm: 6, gapMm: 2, isLabel: true },
-      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 18, leftOffsetMm: 29, feedMm: 4, gapMm: 2, isLabel: true },
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 8, gapMm: 2, isLabel: true },
+      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 24, leftOffsetMm: 27, feedMm: 8, gapMm: 2, isLabel: true },
+      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 34, leftOffsetMm: 22, feedMm: 8, gapMm: 2, isLabel: true },
+      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 18, leftOffsetMm: 29, feedMm: 6, gapMm: 2, isLabel: true },
       'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', widthMm: 58, heightMm: 45, contentWMm: 54, contentHMm: 45, leftOffsetMm: 14, feedMm: 6, gapMm: 0, isLabel: false },
       'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', widthMm: 72, heightMm: 50, contentWMm: 68, contentHMm: 50, leftOffsetMm: 0, feedMm: 6, gapMm: 0, isLabel: false },
     };
@@ -1207,7 +1208,6 @@
       let contentWMm = preset.contentWMm;
       let contentHMm = preset.contentHMm;
       let leftOffsetMm = preset.leftOffsetMm;
-      let feedMm = preset.feedMm;
       let gapMm = preset.gapMm;
 
       if (customSpecs) {
@@ -1220,18 +1220,43 @@
         if (customSpecs.leftOffsetMm != null && !isNaN(customSpecs.leftOffsetMm)) {
           leftOffsetMm = Math.max(0, Math.min(35, Number(customSpecs.leftOffsetMm)));
         }
-        if (customSpecs.feedMm != null && !isNaN(customSpecs.feedMm)) {
-          feedMm = Math.max(0, Math.min(50, Number(customSpecs.feedMm)));
-        }
         if (customSpecs.gapMm != null && !isNaN(customSpecs.gapMm)) {
           gapMm = Math.max(0, Math.min(20, Number(customSpecs.gapMm)));
+        }
+      }
+
+      const bottomMarginMm = preset.isLabel ? Math.max(0, roundMm(preset.heightMm - contentHMm)) : 0;
+      const defaultFeedMm = preset.isLabel
+        ? Math.max(2, roundMm((preset.heightMm - contentHMm) + gapMm))
+        : preset.feedMm;
+
+      const legacyFeed6 = Boolean(
+        preset.isLabel &&
+        customSpecs &&
+        customSpecs.useDefaultFeed == null &&
+        customSpecs.feedMm != null &&
+        Number(customSpecs.feedMm) === 6 &&
+        preset.feedMm === 8
+      );
+
+      let feedMm = defaultFeedMm;
+      let useDefaultFeed = true;
+      if (customSpecs && !legacyFeed6) {
+        if (customSpecs.useDefaultFeed === true || customSpecs.feedMm == null || isNaN(customSpecs.feedMm)) {
+          feedMm = defaultFeedMm;
+          useDefaultFeed = true;
+        } else {
+          feedMm = Math.max(0, Math.min(50, Number(customSpecs.feedMm)));
+          useDefaultFeed = customSpecs.useDefaultFeed === false
+            ? Math.abs(feedMm - defaultFeedMm) < 0.05
+            : Math.abs(feedMm - defaultFeedMm) < 0.05;
         }
       }
 
       const contentW = Math.max(120, Math.min(640, round8(contentWMm * dpm)));
       const contentH = Math.max(80, Math.min(1200, round8(contentHMm * dpm)));
       const offsetDots = Math.max(0, Math.min(320, Math.floor(Math.round(leftOffsetMm * dpm) / 8) * 8));
-      const feedDots = Math.max(0, Math.min(500, Math.round((feedMm + gapMm) * dpm)));
+      const feedDots = Math.max(0, Math.min(500, Math.round(feedMm * dpm)));
 
       const headWidthMm = customSpecs && customSpecs.headWidthMm
         ? Math.max(20, Math.min(120, Number(customSpecs.headWidthMm)))
@@ -1250,6 +1275,9 @@
         contentHMm: roundMm(contentHMm),
         leftOffsetMm: roundMm(leftOffsetMm),
         feedMm: roundMm(feedMm),
+        defaultFeedMm: roundMm(defaultFeedMm),
+        useDefaultFeed,
+        bottomMarginMm,
         gapMm: roundMm(gapMm),
         contentW,
         contentH,
@@ -1310,7 +1338,16 @@
             state.printer.lanPort = state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090;
           }
           if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object') {
-            state.printer.customSpecs = parsedP.customSpecs;
+            const specsCopy = { ...parsedP.customSpecs };
+            if (
+              ['50x30', '40x30', '50x40'].includes(ps) &&
+              specsCopy.useDefaultFeed == null &&
+              Number(specsCopy.feedMm) === 6
+            ) {
+              specsCopy.useDefaultFeed = true;
+              specsCopy.feedMm = computeDefaultGeometry(ps, specsCopy).defaultFeedMm;
+            }
+            state.printer.customSpecs = specsCopy;
           }
         } catch (_) {}
       }
@@ -4162,6 +4199,8 @@
     }
 
     function startEditPrinterSpecs() {
+      const geom = computeDefaultGeometry(state.printer.paperSize, state.printer.customSpecs);
+      state.printer._editorUseDefaultFeed = geom.useDefaultFeed;
       state.printer.isEditingSpecs = true;
       state.printer.expandedMode = null;
       renderPrinterDialogContent();
@@ -4172,17 +4211,60 @@
       renderPrinterDialogContent();
     }
 
+    function calcDefaultFeedMmFromInputs() {
+      const preset = PAPER_PRESETS[state.printer.paperSize] || PAPER_PRESETS['50x30'];
+      const hEl = document.getElementById('specContentHMmInput');
+      const gEl = document.getElementById('specGapMmInput');
+      const contentHMm = hEl ? Math.max(10, Math.min(150, parseFloat(hEl.value) || preset.contentHMm)) : preset.contentHMm;
+      const gapMm = gEl && !isNaN(parseFloat(gEl.value)) ? Math.max(0, Math.min(20, parseFloat(gEl.value))) : preset.gapMm;
+      const def = preset.isLabel ? Math.max(2, (preset.heightMm - contentHMm) + gapMm) : preset.feedMm;
+      return Math.round(def * 10) / 10;
+    }
+
+    function onSpecDimensionsChanged() {
+      const def = calcDefaultFeedMmFromInputs();
+      const defSpan = document.getElementById('editorFeedDefVal');
+      if (defSpan) defSpan.textContent = `${def} mm`;
+      const feedInput = document.getElementById('specFeedMmInput');
+      if (state.printer._editorUseDefaultFeed && feedInput) {
+        feedInput.value = def;
+      }
+    }
+
+    function onManualFeedInputChanged() {
+      const feedInput = document.getElementById('specFeedMmInput');
+      if (!feedInput) return;
+      const val = parseFloat(feedInput.value);
+      const def = calcDefaultFeedMmFromInputs();
+      state.printer._editorUseDefaultFeed = !isNaN(val) && Math.abs(val - def) < 0.05;
+    }
+
+    function syncDefaultPrinterFeedMm() {
+      const def = calcDefaultFeedMmFromInputs();
+      const feedInput = document.getElementById('specFeedMmInput');
+      if (feedInput) feedInput.value = def;
+      const defSpan = document.getElementById('editorFeedDefVal');
+      if (defSpan) defSpan.textContent = `${def} mm`;
+      state.printer._editorUseDefaultFeed = true;
+      showSnackbar(`Đã đặt Bước đẩy theo FEED mặc định máy in (${def} mm)`);
+    }
+
     function savePrinterSpecs() {
+      const preset = PAPER_PRESETS[state.printer.paperSize] || PAPER_PRESETS['50x30'];
       const dpi = Math.max(100, Math.min(600, parseInt(document.getElementById('specDpiInput').value, 10) || 203));
       const headWidthMm = Math.max(20, Math.min(120, parseFloat(document.getElementById('specHeadWidthInput').value) || 80));
-      const contentWMm = Math.max(15, Math.min(80, parseFloat(document.getElementById('specContentWMmInput').value) || 44));
-      const contentHMm = Math.max(10, Math.min(150, parseFloat(document.getElementById('specContentHMmInput').value) || 24));
+      const contentWMm = Math.max(15, Math.min(80, parseFloat(document.getElementById('specContentWMmInput').value) || preset.contentWMm));
+      const contentHMm = Math.max(10, Math.min(150, parseFloat(document.getElementById('specContentHMmInput').value) || preset.contentHMm));
       const offsetRaw = parseFloat(document.getElementById('specOffsetMmInput').value);
-      const leftOffsetMm = Math.max(0, Math.min(35, isNaN(offsetRaw) ? 22 : offsetRaw));
-      const feedRaw = parseFloat(document.getElementById('specFeedMmInput').value);
-      const feedMm = Math.max(0, Math.min(50, isNaN(feedRaw) ? 6 : feedRaw));
+      const leftOffsetMm = Math.max(0, Math.min(35, isNaN(offsetRaw) ? preset.leftOffsetMm : offsetRaw));
       const gapRaw = parseFloat(document.getElementById('specGapMmInput').value);
-      const gapMm = Math.max(0, Math.min(20, isNaN(gapRaw) ? 2 : gapRaw));
+      const gapMm = Math.max(0, Math.min(20, isNaN(gapRaw) ? preset.gapMm : gapRaw));
+      const defaultFeedMm = preset.isLabel
+        ? Math.max(2, Math.round(((preset.heightMm - contentHMm) + gapMm) * 10) / 10)
+        : preset.feedMm;
+      const feedRaw = parseFloat(document.getElementById('specFeedMmInput').value);
+      const feedMm = Math.max(0, Math.min(50, isNaN(feedRaw) ? defaultFeedMm : feedRaw));
+      const useDefaultFeed = Boolean(state.printer._editorUseDefaultFeed || Math.abs(feedMm - defaultFeedMm) < 0.05);
       const maxSpeed = (document.getElementById('specSpeedInput').value || '').trim() || '125 - 150 mm/s';
 
       state.printer.customSpecs = {
@@ -4191,7 +4273,8 @@
         contentWMm,
         contentHMm,
         leftOffsetMm,
-        feedMm,
+        feedMm: useDefaultFeed ? defaultFeedMm : feedMm,
+        useDefaultFeed,
         gapMm,
         maxSpeed,
       };
@@ -4204,6 +4287,7 @@
 
     function resetPrinterSpecsToDefault() {
       state.printer.customSpecs = null;
+      state.printer._editorUseDefaultFeed = true;
       state.printer.isEditingSpecs = false;
       state.printer.expandedMode = null;
       savePrinterConfig();
@@ -4231,7 +4315,8 @@
           contentWMm: def.contentWMm,
           contentHMm: def.contentHMm,
           leftOffsetMm: def.leftOffsetMm,
-          feedMm: def.feedMm,
+          feedMm: def.defaultFeedMm,
+          useDefaultFeed: true,
           gapMm: def.gapMm,
         };
       }
@@ -4349,7 +4434,7 @@
               </div>
               <div>
                 <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Vùng in Cao (mm)</div>
-                <input type="number" min="10" max="150" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specContentHMmInput" value="${geom.contentHMm}" />
+                <input type="number" min="10" max="150" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specContentHMmInput" value="${geom.contentHMm}" oninput="onSpecDimensionsChanged()" />
               </div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
@@ -4358,19 +4443,25 @@
                 <input type="number" min="0" max="35" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specOffsetMmInput" value="${geom.leftOffsetMm}" />
               </div>
               <div>
-                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Bước đẩy (mm)</div>
-                <input type="number" min="0" max="50" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specFeedMmInput" value="${geom.feedMm}" />
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px;display:flex;align-items:center;justify-content:space-between;gap:4px">
+                  <span>Bước đẩy (mm)</span>
+                  <button type="button" id="btnSyncDefaultFeed" class="btn-text" style="padding:0 4px;font-size:10px;color:var(--primary-dark)" onclick="syncDefaultPrinterFeedMm()">Theo FEED máy</button>
+                </div>
+                <input type="number" min="0" max="50" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specFeedMmInput" value="${geom.feedMm}" oninput="onManualFeedInputChanged()" />
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
               <div>
                 <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Khe hở giữa 2 lần in (mm)</div>
-                <input type="number" min="0" max="20" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specGapMmInput" value="${geom.gapMm}" />
+                <input type="number" min="0" max="20" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specGapMmInput" value="${geom.gapMm}" oninput="onSpecDimensionsChanged()" />
               </div>
               <div>
                 <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Tốc độ in</div>
                 <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specSpeedInput" value="${escapeHtml(geom.maxSpeed)}" placeholder="VD: 125 - 150 mm/s" />
               </div>
+            </div>
+            <div id="editorFeedExplain" style="font-size:10.5px;color:var(--primary-dark);background:#e8f6f4;border-radius:8px;padding:6px 8px;margin-bottom:9px;line-height:1.35">
+              <strong>Bước đẩy theo FEED mặc định máy in (<span id="editorFeedDefVal">${geom.defaultFeedMm} mm</span> • GS FF):</strong> Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
             </div>
             <div style="display:flex;gap:8px">
               <button type="button" id="btnSaveSpecs" class="btn-primary" style="flex:1;padding:9px 10px;font-size:12.5px" onclick="savePrinterSpecs()">
@@ -4413,9 +4504,12 @@
             <div>Độ phân giải: <strong>${geom.dpi} × ${geom.dpi} DPI</strong></div>
             <div>Khổ đầu in: <strong>${geom.headWidthMm} mm</strong> (${escapeHtml(specs.supportedWidthsMm || '20 - 82 mm')})</div>
             <div>Vùng in: <strong>${geom.contentWMm} × ${geom.contentHMm} mm</strong></div>
-            <div>Lề trái / Bước đẩy: <strong>${geom.leftOffsetMm} mm</strong> / <strong>${geom.feedMm} mm</strong></div>
+            <div>Lề trái / Bước đẩy: <strong>${geom.leftOffsetMm} mm</strong> / <strong>${geom.feedMm} mm</strong>${geom.useDefaultFeed ? ' <span style="color:var(--primary-dark);font-weight:700">(FEED mặc định)</span>' : ''}</div>
             <div>Khe hở 2 lần in: <strong>${geom.gapMm} mm</strong></div>
             <div>Tốc độ: <strong>${escapeHtml(geom.maxSpeed)}</strong></div>
+          </div>
+          <div id="printerFeedExplain" style="font-size:10.3px;color:var(--text-muted);margin-top:4px;line-height:1.35">
+            Bước đẩy (${geom.feedMm} mm${geom.preset.isLabel ? ` = lề dưới ${geom.bottomMarginMm} mm + Gap ${geom.gapMm} mm • GS FF` : ''}): Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
           </div>
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
         </div>

@@ -1640,18 +1640,36 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
 
   Future<void> _saveCustomSpecs() async {
     final cfg = widget.printer.config;
+    final preset = PaperPreset.resolve(cfg.paperSize);
+    final contentHMm =
+        (double.tryParse(_contentHMmCtrl.text.trim()) ?? preset.contentHMm)
+            .clamp(10.0, 150.0);
+    final gapMm =
+        (double.tryParse(_gapMmCtrl.text.trim()) ?? preset.defaultGapMm)
+            .clamp(0.0, 20.0);
+    final rawDef = preset.isLabel
+        ? (preset.heightMm - contentHMm) + gapMm
+        : preset.defaultFeedMm;
+    final defaultFeedMm = preset.isLabel && rawDef < 2.0 ? 2.0 : rawDef;
+    final feedMm =
+        (double.tryParse(_feedMmCtrl.text.trim()) ?? defaultFeedMm)
+            .clamp(0.0, 50.0);
+    final useDefaultFeed = (feedMm - defaultFeedMm).abs() < 0.05;
+
     final nextSpecs = PrinterHardwareSpecs(
       dpi: (int.tryParse(_dpiCtrl.text.trim()) ?? 203).clamp(100, 600),
       headWidthMm:
           (double.tryParse(_headWidthCtrl.text.trim()) ?? 80).clamp(20, 120),
       contentWMm:
-          (double.tryParse(_contentWMmCtrl.text.trim()) ?? 44).clamp(15, 80),
-      contentHMm:
-          (double.tryParse(_contentHMmCtrl.text.trim()) ?? 24).clamp(10, 150),
+          (double.tryParse(_contentWMmCtrl.text.trim()) ?? preset.contentWMm)
+              .clamp(15, 80),
+      contentHMm: contentHMm,
       leftOffsetMm:
-          (double.tryParse(_offsetMmCtrl.text.trim()) ?? 22).clamp(0, 35),
-      feedMm: (double.tryParse(_feedMmCtrl.text.trim()) ?? 6).clamp(0, 50),
-      gapMm: (double.tryParse(_gapMmCtrl.text.trim()) ?? 2).clamp(0, 20),
+          (double.tryParse(_offsetMmCtrl.text.trim()) ?? preset.defaultLeftOffsetMm)
+              .clamp(0, 35),
+      feedMm: useDefaultFeed ? defaultFeedMm : feedMm,
+      useDefaultFeed: useDefaultFeed,
+      gapMm: gapMm,
       maxSpeed: _speedCtrl.text.trim().isNotEmpty
           ? _speedCtrl.text.trim()
           : '125 - 150 mm/s',
@@ -1822,10 +1840,32 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Bước đẩy (mm)',
+                            suffixIcon: IconButton(
+                              tooltip: 'Theo FEED mặc định máy in',
+                              icon: const Icon(Icons.auto_fix_high, size: 18),
+                              onPressed: () {
+                                final defPreset =
+                                    PaperPreset.resolve(cfg.paperSize);
+                                final h = double.tryParse(
+                                      _contentHMmCtrl.text.trim(),
+                                    ) ??
+                                    defPreset.contentHMm;
+                                final g = double.tryParse(
+                                      _gapMmCtrl.text.trim(),
+                                    ) ??
+                                    defPreset.defaultGapMm;
+                                final raw = defPreset.isLabel
+                                    ? (defPreset.heightMm - h) + g
+                                    : defPreset.defaultFeedMm;
+                                final defFeed =
+                                    defPreset.isLabel && raw < 2 ? 2.0 : raw;
+                                _feedMmCtrl.text = _fmtMm(defFeed);
+                              },
+                            ),
                             isDense: true,
-                            border: OutlineInputBorder(),
+                            border: const OutlineInputBorder(),
                           ),
                         ),
                       ),
@@ -1859,6 +1899,14 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Bước đẩy theo FEED mặc định máy in (${_fmtMm(geom.defaultFeedMm)} mm • GS FF): ${PrinterHardwareSpecs.feedDescription}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.teal.shade800,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -1971,10 +2019,18 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${geom.dpi} × ${geom.dpi} DPI • Đầu in ${_fmtMm(geom.headWidthMm)} mm • Vùng in: ${_fmtMm(geom.contentWMm)}×${_fmtMm(geom.contentHMm)} mm • Lề: ${_fmtMm(geom.leftOffsetMm)} mm • Đẩy: ${_fmtMm(geom.feedMm)} mm • Khe: ${_fmtMm(geom.gapMm)} mm • Tốc độ: ${geom.maxSpeed}',
+                          '${geom.dpi} × ${geom.dpi} DPI • Đầu in ${_fmtMm(geom.headWidthMm)} mm • Vùng in: ${_fmtMm(geom.contentWMm)}×${_fmtMm(geom.contentHMm)} mm • Lề: ${_fmtMm(geom.leftOffsetMm)} mm • Đẩy: ${_fmtMm(geom.feedMm)} mm${geom.useDefaultFeed ? ' (FEED mặc định)' : ''} • Khe: ${_fmtMm(geom.gapMm)} mm • Tốc độ: ${geom.maxSpeed}',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: Colors.grey.shade800,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          PrinterHardwareSpecs.feedDescription,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: Colors.grey.shade700,
                           ),
                         ),
                         if (widget.printer.lastStatus.isNotEmpty) ...[
@@ -2167,6 +2223,7 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                                 contentHMm: defPreset.contentHMm,
                                 leftOffsetMm: defPreset.defaultLeftOffsetMm,
                                 feedMm: defPreset.defaultFeedMm,
+                                useDefaultFeed: true,
                                 gapMm: defPreset.defaultGapMm,
                                 maxSpeed: geom.maxSpeed,
                               )
@@ -2185,6 +2242,7 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                                   contentHMm: base.contentHMm,
                                   leftOffsetMm: base.leftOffsetMm,
                                   feedMm: base.feedMm,
+                                  useDefaultFeed: true,
                                   gapMm: base.gapMm,
                                   maxSpeed: base.maxSpeed,
                                 )
