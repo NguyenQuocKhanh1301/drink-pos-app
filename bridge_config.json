@@ -1,10 +1,10 @@
 {
   "httpsBridgeUrl": "",
-  "lanUrl": "http://192.168.1.86:8090",
-  "lanIp": "192.168.1.86",
+  "lanUrl": "http://192.168.10.226:8090",
+  "lanIp": "192.168.10.226",
   "lanPort": 8090,
   "printerIp": "192.168.1.111",
   "printerPort": 9100,
   "mode": "wifi_lan_direct",
-  "updatedAt": "2026-12-01T19:59:41+07:00"
+  "updatedAt": "2026-12-01T21:09:48+07:00"
 }
