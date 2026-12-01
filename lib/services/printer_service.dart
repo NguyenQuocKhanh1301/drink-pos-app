@@ -53,7 +53,10 @@ class PaperPreset {
   final String label;
   final double widthMm;
   final double heightMm;
+  final double contentWMm;
+  final double contentHMm;
   final double defaultLeftOffsetMm;
+  final double defaultFeedMm;
   final double defaultGapMm;
   final bool isLabel;
 
@@ -62,7 +65,10 @@ class PaperPreset {
     required this.label,
     required this.widthMm,
     required this.heightMm,
+    required this.contentWMm,
+    required this.contentHMm,
     required this.defaultLeftOffsetMm,
+    required this.defaultFeedMm,
     required this.defaultGapMm,
     required this.isLabel,
   });
@@ -73,7 +79,10 @@ class PaperPreset {
       label: 'Tem 50 x 30 mm (Chuẩn trà sữa)',
       widthMm: 50,
       heightMm: 30,
-      defaultLeftOffsetMm: 8,
+      contentWMm: 44,
+      contentHMm: 24,
+      defaultLeftOffsetMm: 22,
+      defaultFeedMm: 6,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -82,7 +91,10 @@ class PaperPreset {
       label: 'Tem 40 x 30 mm (Tem nhỏ)',
       widthMm: 40,
       heightMm: 30,
-      defaultLeftOffsetMm: 12,
+      contentWMm: 34,
+      contentHMm: 24,
+      defaultLeftOffsetMm: 27,
+      defaultFeedMm: 6,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -91,7 +103,10 @@ class PaperPreset {
       label: 'Tem 50 x 40 mm (Tem lớn)',
       widthMm: 50,
       heightMm: 40,
-      defaultLeftOffsetMm: 8,
+      contentWMm: 44,
+      contentHMm: 34,
+      defaultLeftOffsetMm: 22,
+      defaultFeedMm: 6,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -100,7 +115,10 @@ class PaperPreset {
       label: 'Tem 35 x 22 mm (Tem giá/mã)',
       widthMm: 35,
       heightMm: 22,
-      defaultLeftOffsetMm: 14,
+      contentWMm: 30,
+      contentHMm: 18,
+      defaultLeftOffsetMm: 29,
+      defaultFeedMm: 4,
       defaultGapMm: 2,
       isLabel: true,
     ),
@@ -109,7 +127,10 @@ class PaperPreset {
       label: 'Bill cuộn 58 mm (K58 liên tục)',
       widthMm: 58,
       heightMm: 45,
-      defaultLeftOffsetMm: 4,
+      contentWMm: 54,
+      contentHMm: 45,
+      defaultLeftOffsetMm: 14,
+      defaultFeedMm: 6,
       defaultGapMm: 0,
       isLabel: false,
     ),
@@ -118,7 +139,10 @@ class PaperPreset {
       label: 'Bill cuộn 80 mm (K80 liên tục)',
       widthMm: 72,
       heightMm: 50,
+      contentWMm: 68,
+      contentHMm: 50,
       defaultLeftOffsetMm: 0,
+      defaultFeedMm: 6,
       defaultGapMm: 0,
       isLabel: false,
     ),
@@ -130,19 +154,21 @@ class PaperPreset {
 class PrinterHardwareSpecs {
   final int dpi;
   final double headWidthMm;
-  final int contentWidthDots;
-  final int contentHeightDots;
-  final int offsetDots;
-  final int feedDots;
+  final double contentWMm;
+  final double contentHMm;
+  final double leftOffsetMm;
+  final double feedMm;
+  final double gapMm;
   final String maxSpeed;
 
   const PrinterHardwareSpecs({
     required this.dpi,
     required this.headWidthMm,
-    required this.contentWidthDots,
-    required this.contentHeightDots,
-    required this.offsetDots,
-    required this.feedDots,
+    required this.contentWMm,
+    required this.contentHMm,
+    required this.leftOffsetMm,
+    required this.feedMm,
+    required this.gapMm,
     required this.maxSpeed,
   });
 
@@ -154,10 +180,11 @@ class PrinterHardwareSpecs {
   Map<String, dynamic> toJson() => {
         'dpi': dpi,
         'headWidthMm': headWidthMm,
-        'contentW': contentWidthDots,
-        'contentH': contentHeightDots,
-        'offsetDots': offsetDots,
-        'feedDots': feedDots,
+        'contentWMm': contentWMm,
+        'contentHMm': contentHMm,
+        'leftOffsetMm': leftOffsetMm,
+        'feedMm': feedMm,
+        'gapMm': gapMm,
         'maxSpeed': maxSpeed,
       };
 
@@ -165,10 +192,11 @@ class PrinterHardwareSpecs {
     return PrinterHardwareSpecs(
       dpi: (json['dpi'] as num?)?.toInt().clamp(100, 600) ?? 203,
       headWidthMm: (json['headWidthMm'] as num?)?.toDouble().clamp(20, 120) ?? 80,
-      contentWidthDots: (json['contentW'] as num?)?.toInt().clamp(120, 640) ?? 368,
-      contentHeightDots: (json['contentH'] as num?)?.toInt().clamp(80, 1200) ?? 200,
-      offsetDots: (json['offsetDots'] as num?)?.toInt().clamp(0, 240) ?? 64,
-      feedDots: (json['feedDots'] as num?)?.toInt().clamp(0, 400) ?? 56,
+      contentWMm: (json['contentWMm'] as num?)?.toDouble().clamp(15, 80) ?? 44,
+      contentHMm: (json['contentHMm'] as num?)?.toDouble().clamp(10, 150) ?? 24,
+      leftOffsetMm: (json['leftOffsetMm'] as num?)?.toDouble().clamp(0, 35) ?? 22,
+      feedMm: (json['feedMm'] as num?)?.toDouble().clamp(0, 50) ?? 6,
+      gapMm: (json['gapMm'] as num?)?.toDouble().clamp(0, 20) ?? 2,
       maxSpeed: (json['maxSpeed']?.toString().trim().isNotEmpty ?? false)
           ? json['maxSpeed'].toString().trim()
           : '125 - 150 mm/s',
@@ -182,12 +210,15 @@ class PaperGeometry {
   final int dotsPerMm;
   final double headWidthMm;
   final String maxSpeed;
+  final double contentWMm;
+  final double contentHMm;
+  final double leftOffsetMm;
+  final double feedMm;
+  final double gapMm;
   final int contentWidthDots;
   final int contentHeightDots;
   final int offsetDots;
   final int feedDots;
-  final double leftOffsetMm;
-  final double gapMm;
 
   const PaperGeometry({
     required this.preset,
@@ -195,12 +226,15 @@ class PaperGeometry {
     required this.dotsPerMm,
     required this.headWidthMm,
     required this.maxSpeed,
+    required this.contentWMm,
+    required this.contentHMm,
+    required this.leftOffsetMm,
+    required this.feedMm,
+    required this.gapMm,
     required this.contentWidthDots,
     required this.contentHeightDots,
     required this.offsetDots,
     required this.feedDots,
-    required this.leftOffsetMm,
-    required this.gapMm,
   });
 
   static int _round8(double val) {
@@ -220,28 +254,18 @@ class PaperGeometry {
         : '125 - 150 mm/s';
 
     final preset = PaperPreset.resolve(paperKey);
-    final effOffset = preset.defaultLeftOffsetMm;
-    final effGap = preset.defaultGapMm;
+    final contentWMm = (customSpecs?.contentWMm ?? preset.contentWMm).clamp(15.0, 80.0);
+    final contentHMm = (customSpecs?.contentHMm ?? preset.contentHMm).clamp(10.0, 150.0);
+    final leftOffsetMm =
+        (customSpecs?.leftOffsetMm ?? preset.defaultLeftOffsetMm).clamp(0.0, 35.0);
+    final feedMm = (customSpecs?.feedMm ?? preset.defaultFeedMm).clamp(0.0, 50.0);
+    final gapMm = (customSpecs?.gapMm ?? preset.defaultGapMm).clamp(0.0, 20.0);
 
-    final rawW = _round8((preset.widthMm - 4) * dotsPerMm);
-    int contentW = rawW < 240 ? 240 : rawW;
-    final rawH = preset.isLabel
-        ? _round8((preset.heightMm - 5) * dotsPerMm)
-        : _round8(preset.heightMm * dotsPerMm);
-    final minH = preset.isLabel ? 144 : 280;
-    int contentH = rawH < minH ? minH : rawH;
-    int offsetDots = ((effOffset * dotsPerMm).round() ~/ 8) * 8;
-    int feedDots = preset.isLabel
-        ? (((preset.heightMm + effGap) * dotsPerMm).round() - contentH)
-            .clamp(0, 400)
-        : 48;
-
-    if (customSpecs != null) {
-      contentW = _round8(customSpecs.contentWidthDots.clamp(120, 640).toDouble());
-      contentH = _round8(customSpecs.contentHeightDots.clamp(80, 1200).toDouble());
-      offsetDots = ((customSpecs.offsetDots.clamp(0, 240)) ~/ 8) * 8;
-      feedDots = customSpecs.feedDots.clamp(0, 400);
-    }
+    final contentW = _round8(contentWMm * dotsPerMm).clamp(120, 640);
+    final contentH = _round8(contentHMm * dotsPerMm).clamp(80, 1200);
+    final offsetDots =
+        (((leftOffsetMm * dotsPerMm).round() ~/ 8) * 8).clamp(0, 320);
+    final feedDots = ((feedMm + gapMm) * dotsPerMm).round().clamp(0, 500);
 
     return PaperGeometry(
       preset: preset,
@@ -249,12 +273,15 @@ class PaperGeometry {
       dotsPerMm: dotsPerMm,
       headWidthMm: headWidthMm,
       maxSpeed: maxSpeed,
+      contentWMm: contentWMm,
+      contentHMm: contentHMm,
+      leftOffsetMm: leftOffsetMm,
+      feedMm: feedMm,
+      gapMm: gapMm,
       contentWidthDots: contentW,
       contentHeightDots: contentH,
-      offsetDots: offsetDots < 0 ? 0 : offsetDots,
+      offsetDots: offsetDots,
       feedDots: feedDots,
-      leftOffsetMm: effOffset,
-      gapMm: effGap,
     );
   }
 }
@@ -371,7 +398,7 @@ class PrinterConfig {
 }
 
 class PrinterService extends ChangeNotifier {
-  static const String _storageKey = 'pos_printer_config_v2';
+  static const String _storageKey = 'pos_printer_config_v3';
   static final PrinterService instance = PrinterService();
 
   PrinterConfig _config = const PrinterConfig();

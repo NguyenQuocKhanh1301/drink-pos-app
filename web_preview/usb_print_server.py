@@ -47,48 +47,66 @@ PAPER_PRESETS = {
         'label': 'Tem 50 x 30 mm (Chuẩn trà sữa)',
         'widthMm': 50,
         'heightMm': 30,
+        'contentWMm': 44,
+        'contentHMm': 24,
+        'leftOffsetMm': 22,
+        'feedMm': 6,
         'gapMm': 2,
-        'leftOffsetMm': 8,
         'isLabel': True,
     },
     '40x30': {
         'label': 'Tem 40 x 30 mm (Tem nhỏ)',
         'widthMm': 40,
         'heightMm': 30,
+        'contentWMm': 34,
+        'contentHMm': 24,
+        'leftOffsetMm': 27,
+        'feedMm': 6,
         'gapMm': 2,
-        'leftOffsetMm': 12,
         'isLabel': True,
     },
     '50x40': {
         'label': 'Tem 50 x 40 mm (Tem lớn)',
         'widthMm': 50,
         'heightMm': 40,
+        'contentWMm': 44,
+        'contentHMm': 34,
+        'leftOffsetMm': 22,
+        'feedMm': 6,
         'gapMm': 2,
-        'leftOffsetMm': 8,
         'isLabel': True,
     },
     '35x22': {
         'label': 'Tem 35 x 22 mm (Tem giá/mã)',
         'widthMm': 35,
         'heightMm': 22,
+        'contentWMm': 30,
+        'contentHMm': 18,
+        'leftOffsetMm': 29,
+        'feedMm': 4,
         'gapMm': 2,
-        'leftOffsetMm': 14,
         'isLabel': True,
     },
     'K58': {
         'label': 'Bill cuộn 58 mm (K58 liên tục)',
         'widthMm': 58,
         'heightMm': 45,
+        'contentWMm': 54,
+        'contentHMm': 45,
+        'leftOffsetMm': 14,
+        'feedMm': 6,
         'gapMm': 0,
-        'leftOffsetMm': 4,
         'isLabel': False,
     },
     'K80': {
         'label': 'Bill cuộn 80 mm (K80 liên tục)',
         'widthMm': 72,
         'heightMm': 50,
-        'gapMm': 0,
+        'contentWMm': 68,
+        'contentHMm': 50,
         'leftOffsetMm': 0,
+        'feedMm': 6,
+        'gapMm': 0,
         'isLabel': False,
     },
 }
@@ -335,8 +353,6 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
     width_mm = preset['widthMm']
     height_mm = preset['heightMm']
     is_label = preset['isLabel']
-    eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
-    eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
 
     specs = custom_specs if isinstance(custom_specs, dict) else {}
     try:
@@ -355,44 +371,79 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
 
     max_speed = str(specs.get('maxSpeed') or HARDWARE_SPECS['maxSpeed']).strip() or HARDWARE_SPECS['maxSpeed']
 
-    content_w = max(240, _round8((width_mm - 4) * dots_per_mm))
-    content_h = max(144, _round8((height_mm - 5) * dots_per_mm)) if is_label else max(280, _round8(height_mm * dots_per_mm))
-    offset_dots = max(0, (int(round(eff_offset_mm * dots_per_mm)) // 8) * 8)
+    content_w_mm = float(preset['contentWMm'])
+    content_h_mm = float(preset['contentHMm'])
+    eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
+    eff_feed_mm = float(preset['feedMm'])
+    eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
 
-    if is_label:
-        total_pitch_dots = int(round((height_mm + eff_gap_mm) * dots_per_mm))
-        feed_dots = max(0, total_pitch_dots - content_h)
-    else:
-        feed_dots = 48
+    if specs.get('contentWMm') is not None:
+        try:
+            content_w_mm = max(15.0, min(80.0, float(specs['contentWMm'])))
+        except (TypeError, ValueError):
+            pass
+    if specs.get('contentHMm') is not None:
+        try:
+            content_h_mm = max(10.0, min(150.0, float(specs['contentHMm'])))
+        except (TypeError, ValueError):
+            pass
+    if specs.get('leftOffsetMm') is not None:
+        try:
+            eff_offset_mm = max(0.0, min(35.0, float(specs['leftOffsetMm'])))
+        except (TypeError, ValueError):
+            pass
+    if specs.get('feedMm') is not None:
+        try:
+            eff_feed_mm = max(0.0, min(50.0, float(specs['feedMm'])))
+        except (TypeError, ValueError):
+            pass
+    if specs.get('gapMm') is not None:
+        try:
+            eff_gap_mm = max(0.0, min(20.0, float(specs['gapMm'])))
+        except (TypeError, ValueError):
+            pass
 
-    if specs.get('contentW') is not None:
+    content_w = max(120, min(640, _round8(content_w_mm * dots_per_mm)))
+    content_h = max(80, min(1200, _round8(content_h_mm * dots_per_mm)))
+    offset_dots = max(0, min(320, (int(round(eff_offset_mm * dots_per_mm)) // 8) * 8))
+    feed_dots = max(0, min(500, int(round((eff_feed_mm + eff_gap_mm) * dots_per_mm))))
+
+    # Optional backward compatibility for explicit dot overrides
+    if specs.get('contentW') is not None and specs.get('contentWMm') is None:
         try:
             content_w = _round8(max(120, min(640, int(specs['contentW']))))
+            content_w_mm = round(content_w / dots_per_mm, 1)
         except (TypeError, ValueError):
             pass
-    if specs.get('contentH') is not None:
+    if specs.get('contentH') is not None and specs.get('contentHMm') is None:
         try:
             content_h = _round8(max(80, min(1200, int(specs['contentH']))))
+            content_h_mm = round(content_h / dots_per_mm, 1)
         except (TypeError, ValueError):
             pass
-    if specs.get('offsetDots') is not None:
+    if specs.get('offsetDots') is not None and specs.get('leftOffsetMm') is None:
         try:
-            offset_dots = max(0, min(240, (int(specs['offsetDots']) // 8) * 8))
+            offset_dots = max(0, min(320, (int(specs['offsetDots']) // 8) * 8))
+            eff_offset_mm = round(offset_dots / dots_per_mm, 1)
         except (TypeError, ValueError):
             pass
-    if specs.get('feedDots') is not None:
+    if specs.get('feedDots') is not None and specs.get('feedMm') is None and specs.get('gapMm') is None:
         try:
-            feed_dots = max(0, min(400, int(specs['feedDots'])))
+            feed_dots = max(0, min(500, int(specs['feedDots'])))
         except (TypeError, ValueError):
             pass
 
+    fmt_num = lambda v: int(v) if float(v).is_integer() else round(float(v), 1)
     return {
         'paperKey': paper_key if paper_key in PAPER_PRESETS else '50x30',
         'preset': preset,
         'widthMm': width_mm,
         'heightMm': height_mm,
-        'gapMm': eff_gap_mm,
-        'leftOffsetMm': eff_offset_mm,
+        'contentWMm': fmt_num(content_w_mm),
+        'contentHMm': fmt_num(content_h_mm),
+        'leftOffsetMm': fmt_num(eff_offset_mm),
+        'feedMm': fmt_num(eff_feed_mm),
+        'gapMm': fmt_num(eff_gap_mm),
         'isLabel': is_label,
         'dpi': dpi,
         'dotsPerMm': dots_per_mm,
@@ -780,6 +831,11 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                     'dpi': geom['dpi'],
                     'headWidthMm': geom['headWidthMm'],
                     'maxSpeed': geom['maxSpeed'],
+                    'contentWMm': geom['contentWMm'],
+                    'contentHMm': geom['contentHMm'],
+                    'leftOffsetMm': geom['leftOffsetMm'],
+                    'feedMm': geom['feedMm'],
+                    'gapMm': geom['gapMm'],
                     'contentDots': f"{geom['contentW']}x{geom['contentH']}",
                     'offsetDots': geom['offsetDots'],
                     'feedDots': geom['feedDots'],
@@ -820,7 +876,10 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'devicePath': dev_path,
                 'command': command,
                 'paperSize': geom['paperKey'],
+                'contentWMm': geom['contentWMm'],
+                'contentHMm': geom['contentHMm'],
                 'leftOffsetMm': geom['leftOffsetMm'],
+                'feedMm': geom['feedMm'],
                 'gapMm': geom['gapMm'],
                 'dpi': geom['dpi'],
                 'headWidthMm': geom['headWidthMm'],

@@ -1582,14 +1582,18 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
   late final TextEditingController _portCtrl;
   late final TextEditingController _dpiCtrl;
   late final TextEditingController _headWidthCtrl;
-  late final TextEditingController _contentWCtrl;
-  late final TextEditingController _contentHCtrl;
-  late final TextEditingController _offsetDotsCtrl;
-  late final TextEditingController _feedDotsCtrl;
+  late final TextEditingController _contentWMmCtrl;
+  late final TextEditingController _contentHMmCtrl;
+  late final TextEditingController _offsetMmCtrl;
+  late final TextEditingController _feedMmCtrl;
+  late final TextEditingController _gapMmCtrl;
   late final TextEditingController _speedCtrl;
   bool _testing = false;
   bool _editingSpecs = false;
   PrinterConnectionMode? _expandedMode;
+
+  String _fmtMm(double v) =>
+      v == v.roundToDouble() ? v.round().toString() : v.toString();
 
   @override
   void initState() {
@@ -1599,27 +1603,23 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
     _ipCtrl = TextEditingController(text: cfg.lanIp);
     _portCtrl = TextEditingController(text: cfg.lanPort.toString());
     _dpiCtrl = TextEditingController(text: geom.dpi.toString());
-    _headWidthCtrl = TextEditingController(
-      text: geom.headWidthMm == geom.headWidthMm.roundToDouble()
-          ? geom.headWidthMm.round().toString()
-          : geom.headWidthMm.toString(),
-    );
-    _contentWCtrl = TextEditingController(text: geom.contentWidthDots.toString());
-    _contentHCtrl = TextEditingController(text: geom.contentHeightDots.toString());
-    _offsetDotsCtrl = TextEditingController(text: geom.offsetDots.toString());
-    _feedDotsCtrl = TextEditingController(text: geom.feedDots.toString());
+    _headWidthCtrl = TextEditingController(text: _fmtMm(geom.headWidthMm));
+    _contentWMmCtrl = TextEditingController(text: _fmtMm(geom.contentWMm));
+    _contentHMmCtrl = TextEditingController(text: _fmtMm(geom.contentHMm));
+    _offsetMmCtrl = TextEditingController(text: _fmtMm(geom.leftOffsetMm));
+    _feedMmCtrl = TextEditingController(text: _fmtMm(geom.feedMm));
+    _gapMmCtrl = TextEditingController(text: _fmtMm(geom.gapMm));
     _speedCtrl = TextEditingController(text: geom.maxSpeed);
   }
 
   void _syncSpecControllers(PaperGeometry geom) {
     _dpiCtrl.text = geom.dpi.toString();
-    _headWidthCtrl.text = geom.headWidthMm == geom.headWidthMm.roundToDouble()
-        ? geom.headWidthMm.round().toString()
-        : geom.headWidthMm.toString();
-    _contentWCtrl.text = geom.contentWidthDots.toString();
-    _contentHCtrl.text = geom.contentHeightDots.toString();
-    _offsetDotsCtrl.text = geom.offsetDots.toString();
-    _feedDotsCtrl.text = geom.feedDots.toString();
+    _headWidthCtrl.text = _fmtMm(geom.headWidthMm);
+    _contentWMmCtrl.text = _fmtMm(geom.contentWMm);
+    _contentHMmCtrl.text = _fmtMm(geom.contentHMm);
+    _offsetMmCtrl.text = _fmtMm(geom.leftOffsetMm);
+    _feedMmCtrl.text = _fmtMm(geom.feedMm);
+    _gapMmCtrl.text = _fmtMm(geom.gapMm);
     _speedCtrl.text = geom.maxSpeed;
   }
 
@@ -1629,10 +1629,11 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
     _portCtrl.dispose();
     _dpiCtrl.dispose();
     _headWidthCtrl.dispose();
-    _contentWCtrl.dispose();
-    _contentHCtrl.dispose();
-    _offsetDotsCtrl.dispose();
-    _feedDotsCtrl.dispose();
+    _contentWMmCtrl.dispose();
+    _contentHMmCtrl.dispose();
+    _offsetMmCtrl.dispose();
+    _feedMmCtrl.dispose();
+    _gapMmCtrl.dispose();
     _speedCtrl.dispose();
     super.dispose();
   }
@@ -1643,17 +1644,14 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
       dpi: (int.tryParse(_dpiCtrl.text.trim()) ?? 203).clamp(100, 600),
       headWidthMm:
           (double.tryParse(_headWidthCtrl.text.trim()) ?? 80).clamp(20, 120),
-      contentWidthDots:
-          ((int.tryParse(_contentWCtrl.text.trim()) ?? 368).clamp(120, 640) ~/ 8) *
-              8,
-      contentHeightDots:
-          ((int.tryParse(_contentHCtrl.text.trim()) ?? 200).clamp(80, 1200) ~/ 8) *
-              8,
-      offsetDots:
-          ((int.tryParse(_offsetDotsCtrl.text.trim()) ?? 64).clamp(0, 240) ~/ 8) *
-              8,
-      feedDots:
-          (int.tryParse(_feedDotsCtrl.text.trim()) ?? 56).clamp(0, 400),
+      contentWMm:
+          (double.tryParse(_contentWMmCtrl.text.trim()) ?? 44).clamp(15, 80),
+      contentHMm:
+          (double.tryParse(_contentHMmCtrl.text.trim()) ?? 24).clamp(10, 150),
+      leftOffsetMm:
+          (double.tryParse(_offsetMmCtrl.text.trim()) ?? 22).clamp(0, 35),
+      feedMm: (double.tryParse(_feedMmCtrl.text.trim()) ?? 6).clamp(0, 50),
+      gapMm: (double.tryParse(_gapMmCtrl.text.trim()) ?? 2).clamp(0, 20),
       maxSpeed: _speedCtrl.text.trim().isNotEmpty
           ? _speedCtrl.text.trim()
           : '125 - 150 mm/s',
@@ -1774,10 +1772,12 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                     children: [
                       Expanded(
                         child: TextField(
-                          controller: _contentWCtrl,
-                          keyboardType: TextInputType.number,
+                          controller: _contentWMmCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
                           decoration: const InputDecoration(
-                            labelText: 'Vùng in Rộng (dots)',
+                            labelText: 'Vùng in Rộng (mm)',
                             isDense: true,
                             border: OutlineInputBorder(),
                           ),
@@ -1786,10 +1786,12 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
-                          controller: _contentHCtrl,
-                          keyboardType: TextInputType.number,
+                          controller: _contentHMmCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
                           decoration: const InputDecoration(
-                            labelText: 'Vùng in Cao (dots)',
+                            labelText: 'Vùng in Cao (mm)',
                             isDense: true,
                             border: OutlineInputBorder(),
                           ),
@@ -1802,10 +1804,12 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                     children: [
                       Expanded(
                         child: TextField(
-                          controller: _offsetDotsCtrl,
-                          keyboardType: TextInputType.number,
+                          controller: _offsetMmCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
                           decoration: const InputDecoration(
-                            labelText: 'Lề trái (dots)',
+                            labelText: 'Lề trái (mm)',
                             isDense: true,
                             border: OutlineInputBorder(),
                           ),
@@ -1814,10 +1818,12 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
-                          controller: _feedDotsCtrl,
-                          keyboardType: TextInputType.number,
+                          controller: _feedMmCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
                           decoration: const InputDecoration(
-                            labelText: 'Bước đẩy (dots)',
+                            labelText: 'Bước đẩy (mm)',
                             isDense: true,
                             border: OutlineInputBorder(),
                           ),
@@ -1826,13 +1832,33 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: _speedCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Tốc độ in',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _gapMmCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Khe hở giữa 2 lần in (mm)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _speedCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Tốc độ in',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -1945,7 +1971,7 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${geom.dpi} × ${geom.dpi} DPI (${geom.dotsPerMm} dots/mm) • Đầu in ${geom.headWidthMm.round()} mm • Vùng in: ${geom.contentWidthDots}×${geom.contentHeightDots} dots • Lề: ${geom.offsetDots} • Đẩy: ${geom.feedDots} • Tốc độ: ${geom.maxSpeed}',
+                          '${geom.dpi} × ${geom.dpi} DPI • Đầu in ${_fmtMm(geom.headWidthMm)} mm • Vùng in: ${_fmtMm(geom.contentWMm)}×${_fmtMm(geom.contentHMm)} mm • Lề: ${_fmtMm(geom.leftOffsetMm)} mm • Đẩy: ${_fmtMm(geom.feedMm)} mm • Khe: ${_fmtMm(geom.gapMm)} mm • Tốc độ: ${geom.maxSpeed}',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: Colors.grey.shade800,
@@ -2130,18 +2156,18 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                         .toList(),
                     onChanged: (v) {
                       if (v == null) return;
+                      final defPreset = PaperPreset.resolve(v);
                       final base = PaperGeometry.compute(
                         v,
                         customSpecs: cfg.customSpecs != null
                             ? PrinterHardwareSpecs(
                                 dpi: geom.dpi,
                                 headWidthMm: geom.headWidthMm,
-                                contentWidthDots:
-                                    PaperGeometry.compute(v).contentWidthDots,
-                                contentHeightDots:
-                                    PaperGeometry.compute(v).contentHeightDots,
-                                offsetDots: PaperGeometry.compute(v).offsetDots,
-                                feedDots: PaperGeometry.compute(v).feedDots,
+                                contentWMm: defPreset.contentWMm,
+                                contentHMm: defPreset.contentHMm,
+                                leftOffsetMm: defPreset.defaultLeftOffsetMm,
+                                feedMm: defPreset.defaultFeedMm,
+                                gapMm: defPreset.defaultGapMm,
                                 maxSpeed: geom.maxSpeed,
                               )
                             : null,
@@ -2155,10 +2181,11 @@ class _PrinterConfigSheetState extends State<_PrinterConfigSheet> {
                               ? PrinterHardwareSpecs(
                                   dpi: base.dpi,
                                   headWidthMm: base.headWidthMm,
-                                  contentWidthDots: base.contentWidthDots,
-                                  contentHeightDots: base.contentHeightDots,
-                                  offsetDots: base.offsetDots,
-                                  feedDots: base.feedDots,
+                                  contentWMm: base.contentWMm,
+                                  contentHMm: base.contentHMm,
+                                  leftOffsetMm: base.leftOffsetMm,
+                                  feedMm: base.feedMm,
+                                  gapMm: base.gapMm,
                                   maxSpeed: base.maxSpeed,
                                 )
                               : null,

@@ -357,22 +357,28 @@ void main() {
       expect(popNv01.first.totalRevenue, drink.basePrice * 2);
     });
 
-    test('Cấu hình máy in LAN/Wi-Fi IP và tính đúng vùng in tem 50x30',
+    test('Cấu hình máy in LAN/Wi-Fi IP và tính đúng vùng in tem 50x30 (mm)',
         () async {
       SharedPreferences.setMockInitialValues({});
       final g50x30 = PaperGeometry.compute('50x30');
-      expect(g50x30.contentWidthDots, 368);
-      expect(g50x30.contentHeightDots, 200);
-      expect(g50x30.offsetDots, 64);
-      expect(g50x30.feedDots, 56);
+      expect(g50x30.contentWMm, 44);
+      expect(g50x30.contentHMm, 24);
+      expect(g50x30.leftOffsetMm, 22);
+      expect(g50x30.feedMm, 6);
+      expect(g50x30.gapMm, 2);
+      expect(g50x30.contentWidthDots, 352);
+      expect(g50x30.contentHeightDots, 192);
+      expect(g50x30.offsetDots, 176);
+      expect(g50x30.feedDots, 64);
 
       const customSpecs = PrinterHardwareSpecs(
         dpi: 300,
         headWidthMm: 82,
-        contentWidthDots: 400,
-        contentHeightDots: 240,
-        offsetDots: 32,
-        feedDots: 40,
+        contentWMm: 45,
+        contentHMm: 25,
+        leftOffsetMm: 20,
+        feedMm: 5,
+        gapMm: 3,
         maxSpeed: '150 mm/s',
       );
       const cfgLan = PrinterConfig(
@@ -388,10 +394,11 @@ void main() {
       );
       expect(cfgLan.geometry.dpi, 300);
       expect(cfgLan.geometry.headWidthMm, 82);
-      expect(cfgLan.geometry.contentWidthDots, 400);
-      expect(cfgLan.geometry.contentHeightDots, 240);
-      expect(cfgLan.geometry.offsetDots, 32);
-      expect(cfgLan.geometry.feedDots, 40);
+      expect(cfgLan.geometry.contentWMm, 45);
+      expect(cfgLan.geometry.contentHMm, 25);
+      expect(cfgLan.geometry.leftOffsetMm, 20);
+      expect(cfgLan.geometry.feedMm, 5);
+      expect(cfgLan.geometry.gapMm, 3);
       expect(cfgLan.geometry.maxSpeed, '150 mm/s');
 
       final service = PrinterService();
@@ -402,8 +409,8 @@ void main() {
       expect(reloaded.config.lanIp, '192.168.1.86');
       expect(reloaded.config.lanPort, 8090);
       expect(reloaded.config.customSpecs?.dpi, 300);
-      expect(reloaded.config.customSpecs?.offsetDots, 32);
-      expect(reloaded.config.customSpecs?.feedDots, 40);
+      expect(reloaded.config.customSpecs?.leftOffsetMm, 20);
+      expect(reloaded.config.customSpecs?.gapMm, 3);
     });
   });
 }
