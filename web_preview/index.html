@@ -1001,7 +1001,10 @@
       accountSettings: 'web_pos_account_settings_v1',
       currentUser: 'web_pos_current_user_v1',
       syncServerUrl: 'web_pos_sync_server_url_v1',
+      cloudBridgeUrl: 'web_pos_cloud_bridge_url_v1',
+      deletedSaleIds: 'web_pos_deleted_sale_ids_v1',
     };
+    const SPEC_SCHEMA_VERSION = 21;
 
     const MENU_CATEGORIES = [
       'Cà Phê',
@@ -1171,8 +1174,14 @@
       sheetState: null,
       modifyState: null,
       accountSettings: {},
+      deletedSaleIds: [],
       syncServerUrl: '',
+      cloudBridgeUrl: '',
       activeBridgeBase: '',
+      dbRevision: 0,
+      lastDbSyncAt: '',
+      _syncInFlight: false,
+      _pendingSyncOpts: null,
       printer: {
         connected: false,
         usbConnected: false,
@@ -1218,7 +1227,7 @@
 
     function computeDefaultGeometry(paperKey, customSpecs = null) {
       const preset = PAPER_PRESETS[paperKey] || PAPER_PRESETS['50x30'];
-      const isV18 = Boolean(customSpecs && customSpecs.schemaVersion === 18);
+      const isV18 = Boolean(customSpecs && customSpecs.schemaVersion === SPEC_SCHEMA_VERSION);
       const dpi = customSpecs && customSpecs.dpi ? Math.max(100, Math.min(600, parseInt(customSpecs.dpi, 10) || 203)) : 203;
       const dpm = Math.max(4, Math.round(dpi / 25.4));
       const round8 = (v) => Math.max(8, Math.floor(Math.round(v) / 8) * 8);
@@ -1317,7 +1326,7 @@
         autoPrint: state.printer.autoPrint !== false,
         command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
         paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
-        customSpecs: state.printer.customSpecs && state.printer.customSpecs.schemaVersion === 18
+        customSpecs: state.printer.customSpecs && state.printer.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION
           ? state.printer.customSpecs
           : null,
         updatedAt: new Date().toISOString(),
@@ -1343,7 +1352,7 @@
       } else {
         state.printer.lanPort = state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090;
       }
-      if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === 18) {
+      if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION) {
         state.printer.customSpecs = parsedP.customSpecs;
       } else {
         state.printer.customSpecs = null;
@@ -1354,28 +1363,50 @@
       updatePrinterPillDom();
     }
 
+    async function discoverRemoteBridgeUrl() {
+      if (IS_NATIVE_APK) return state.cloudBridgeUrl || '';
+      if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') {
+        return state.cloudBridgeUrl || '';
+      }
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
+      try {
+        const res = await fetch(`./bridge_config.json?t=${Date.now()}`, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) return state.cloudBridgeUrl || '';
+        const cfg = await res.json();
+        const url = String((cfg && cfg.httpsBridgeUrl) || '').trim().replace(/\/+$/, '');
+        if (url.startsWith('https://')) {
+          state.cloudBridgeUrl = url;
+          localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, url);
+        }
+      } catch (_) {
+        if (timer) clearTimeout(timer);
+      }
+      return state.cloudBridgeUrl || '';
+    }
+
     function getPrintBridgeCandidates() {
       const urls = [];
       const addUrl = (u) => {
         if (!u || typeof u !== 'string') return;
-        const clean = u.replace(/\/+$/, '');
+        const clean = u.trim().replace(/\/+$/, '');
         if (!clean.startsWith('http://') && !clean.startsWith('https://')) return;
         if (!urls.includes(clean)) urls.push(clean);
       };
 
+      const savedCloud = state.cloudBridgeUrl || localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl) || '';
       const isHttpsWeb = !IS_NATIVE_APK && window.location.protocol === 'https:';
       if (isHttpsWeb) {
-        // Trên HTTPS (vd: github.io), trình duyệt cho phép Mixed-Content tới loopback localhost / 127.0.0.1
-        if (state.activeBridgeBase && (state.activeBridgeBase.includes('localhost') || state.activeBridgeBase.includes('127.0.0.1'))) {
+        // Trên HTTPS (github.io): trên PC ưu tiên loopback http://localhost:8090,
+        // trên điện thoại (kể cả 4G/Zalo) loopback fail nhanh rồi chuyển sang HTTPS Cloud Bridge (*.trycloudflare.com).
+        if (state.activeBridgeBase && state.activeBridgeBase.startsWith('https://')) {
           addUrl(state.activeBridgeBase);
         }
         addUrl('http://localhost:8090');
         addUrl('http://127.0.0.1:8090');
-        if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
-          const host = state.printer.lanIp.trim();
-          const port = parseInt(state.printer.lanPort, 10) || 8090;
-          addUrl(`http://${host}:${port}`);
-        }
+        if (savedCloud.startsWith('https://')) addUrl(savedCloud);
+        if (state.activeBridgeBase) addUrl(state.activeBridgeBase);
         return urls;
       }
 
@@ -1401,6 +1432,7 @@
       addUrl('http://192.168.1.86:8090');
       addUrl('http://localhost:8090');
       addUrl('http://127.0.0.1:8090');
+      if (savedCloud.startsWith('https://')) addUrl(savedCloud);
       return urls;
     }
 
@@ -1433,26 +1465,19 @@
     }
 
     async function fetchAccountSettingsFromServer(username = '') {
-      const endpoints = getAccountSyncEndpoints();
-      const qs = username ? `?username=${encodeURIComponent(String(username).trim().toLowerCase())}` : '';
-      for (const base of endpoints) {
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), 1800) : null;
-        try {
-          const res = await fetch(`${base}/api/account/settings${qs}`, ctrl ? { signal: ctrl.signal } : undefined);
-          if (timer) clearTimeout(timer);
-          if (!res.ok) continue;
-          const data = await res.json();
-          if (data && data.ok) {
-            state.syncServerUrl = base;
-            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
-            absorbRemoteAccountPayload(data);
-            return data;
-          }
-        } catch (_) {
-          if (timer) clearTimeout(timer);
+      const cleanU = username ? String(username).trim().toLowerCase() : '';
+      const qs = cleanU ? `?username=${encodeURIComponent(cleanU)}` : '';
+      try {
+        const { res, base } = await fetchPrintBridge(`/api/account/settings${qs}`, {}, 2500);
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data && data.ok) {
+          state.syncServerUrl = base;
+          localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+          absorbRemoteAccountPayload(data);
+          return data;
         }
-      }
+      } catch (_) {}
       return null;
     }
 
@@ -1466,31 +1491,157 @@
       if (includeUsers || isAdmin()) {
         bodyObj.users = state.users;
       }
-      const endpoints = getAccountSyncEndpoints();
-      for (const base of endpoints) {
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
-        try {
-          const res = await fetch(`${base}/api/account/settings`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(bodyObj),
-            ...(ctrl ? { signal: ctrl.signal } : {}),
-          });
-          if (timer) clearTimeout(timer);
-          if (!res.ok) continue;
-          const data = await res.json();
-          if (data && data.ok) {
-            state.syncServerUrl = base;
-            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
-            absorbRemoteAccountPayload(data, { allowUserMerge: false });
-            return data;
+      try {
+        const { res, base } = await fetchPrintBridge('/api/account/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyObj),
+        }, 3000);
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data && data.ok) {
+          state.syncServerUrl = base;
+          localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+          absorbRemoteAccountPayload(data, { allowUserMerge: false });
+          return data;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    async function syncFullDatabaseWithServer(opts = {}) {
+      if (state._syncInFlight) {
+        const prev = state._pendingSyncOpts || {};
+        state._pendingSyncOpts = {
+          replaceMenu: Boolean(prev.replaceMenu || opts.replaceMenu),
+          replaceUsers: Boolean(prev.replaceUsers || opts.replaceUsers),
+          resetAll: Boolean(prev.resetAll || opts.resetAll),
+          initial: Boolean(opts.initial),
+        };
+        return null;
+      }
+      state._syncInFlight = true;
+      try {
+        if (!state.cloudBridgeUrl && !IS_NATIVE_APK && window.location.protocol === 'https:') {
+          await discoverRemoteBridgeUrl();
+        }
+        const prevSig = JSON.stringify({
+          salesLen: state.salesRecords.length,
+          salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '',
+          auditLen: state.auditLogs.length,
+          usersLen: state.users.length,
+          drinksLen: state.drinks.length,
+          topLen: state.toppings.length,
+        });
+
+        const payload = {
+          salesRecords: state.salesRecords,
+          auditLogs: state.auditLogs,
+          deletedSaleIds: state.deletedSaleIds,
+          drinks: state.drinks,
+          toppings: state.toppings,
+          users: state.users,
+          replaceMenu: Boolean(opts.replaceMenu),
+          replaceUsers: Boolean(opts.replaceUsers),
+          resetAll: Boolean(opts.resetAll),
+        };
+
+        const { res, base } = await fetchPrintBridge('/api/db/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }, 5000);
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!data || !data.ok) return null;
+
+        state.syncServerUrl = base;
+        localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+        state.dbRevision = Number(data.revision || 0);
+        state.lastDbSyncAt = data.updatedAt || new Date().toISOString();
+
+        if (data.httpsBridgeUrl && String(data.httpsBridgeUrl).startsWith('https://')) {
+          state.cloudBridgeUrl = String(data.httpsBridgeUrl).trim().replace(/\/+$/, '');
+          localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, state.cloudBridgeUrl);
+        }
+
+        if (Array.isArray(data.deletedSaleIds)) {
+          state.deletedSaleIds = Array.from(new Set([...state.deletedSaleIds, ...data.deletedSaleIds])).slice(-2000);
+          localStorage.setItem(STORAGE_KEYS.deletedSaleIds, JSON.stringify(state.deletedSaleIds));
+        }
+
+        const deletedSet = new Set(state.deletedSaleIds);
+        if (Array.isArray(data.salesRecords)) {
+          state.salesRecords = data.salesRecords.filter((r) => r && !deletedSet.has(r.id));
+        }
+        if (Array.isArray(data.auditLogs)) {
+          state.auditLogs = data.auditLogs.filter(
+            (l) => l && !deletedSet.has(l.originalRecordId) && !deletedSet.has(l.newRecordId)
+          );
+        }
+        if (Array.isArray(data.drinks) && (data.drinks.length > 0 || opts.resetAll)) {
+          state.drinks = data.drinks.map((item) => ({ ...item, category: item.category || 'Khác' }));
+        }
+        if (Array.isArray(data.toppings) && (data.toppings.length > 0 || opts.resetAll)) {
+          state.toppings = data.toppings;
+        }
+        if (Array.isArray(data.users) && data.users.length > 0) {
+          const syncedUsers = data.users.slice();
+          if (!syncedUsers.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
+            syncedUsers.unshift(structuredClone(DEFAULT_ADMIN));
           }
-        } catch (_) {
-          if (timer) clearTimeout(timer);
+          state.users = syncedUsers;
+          if (state.currentUser) {
+            const refreshedMe = state.users.find(
+              (x) => x.username.toLowerCase() === state.currentUser.username.toLowerCase()
+            );
+            if (refreshedMe && refreshedMe.isActive) {
+              state.currentUser = refreshedMe;
+            }
+          }
+        }
+
+        absorbRemoteAccountPayload(data, { allowUserMerge: false });
+        if (state.currentUser) {
+          const uname = getActiveAccountKey();
+          const acctEntry = state.accountSettings[uname];
+          if (acctEntry && typeof acctEntry === 'object') {
+            applyPrinterConfigObject(acctEntry);
+          }
+        }
+
+        saveStorage(null);
+
+        const nextSig = JSON.stringify({
+          salesLen: state.salesRecords.length,
+          salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '',
+          auditLen: state.auditLogs.length,
+          usersLen: state.users.length,
+          drinksLen: state.drinks.length,
+          topLen: state.toppings.length,
+        });
+
+        const activeTag = document.activeElement ? document.activeElement.tagName : '';
+        const userTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag);
+        const modalOpen = Boolean(
+          state.sheetState ||
+          state.modifyState ||
+          document.getElementById('editDialogOverlay')?.classList.contains('open')
+        );
+        if (nextSig !== prevSig && !userTyping && !modalOpen) {
+          render();
+        }
+        return data;
+      } catch (_) {
+        return null;
+      } finally {
+        state._syncInFlight = false;
+        const queued = state._pendingSyncOpts;
+        state._pendingSyncOpts = null;
+        if (queued) {
+          setTimeout(() => syncFullDatabaseWithServer(queued), 80);
         }
       }
-      return null;
     }
 
     async function applyAccountSettingsForUser(username, { syncRemote = true } = {}) {
@@ -1512,7 +1663,6 @@
         applyPrinterConfigObject(remoteData.printer);
 
         if (!remoteData.hasSavedAccount && localEntry) {
-          // Tài khoản đã có setting cục bộ trước khi đồng bộ server -> đẩy lên server
           applyPrinterConfigObject(localEntry);
           syncAccountSettingsToServer(isAdmin(), uname);
         } else if (JSON.stringify(serializePrinterConfig()) !== prevSerialized) {
@@ -1542,16 +1692,32 @@
       const p = localStorage.getItem(STORAGE_KEYS.printerCfg);
       const acctRaw = localStorage.getItem(STORAGE_KEYS.accountSettings);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
+      const savedCloud = localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl);
+      const delRaw = localStorage.getItem(STORAGE_KEYS.deletedSaleIds);
       const curUserRaw = localStorage.getItem(STORAGE_KEYS.currentUser);
 
       if (savedSync) {
         state.syncServerUrl = savedSync;
+      }
+      if (savedCloud) {
+        state.cloudBridgeUrl = savedCloud;
+      }
+      if (delRaw) {
+        try {
+          const parsedDel = JSON.parse(delRaw);
+          if (Array.isArray(parsedDel)) state.deletedSaleIds = parsedDel;
+        } catch (_) {}
       }
 
       if (acctRaw) {
         try {
           const parsedAcct = JSON.parse(acctRaw);
           if (parsedAcct && typeof parsedAcct === 'object') {
+            for (const [k, v] of Object.entries(parsedAcct)) {
+              if (v && typeof v === 'object' && v.customSpecs && v.customSpecs.schemaVersion !== SPEC_SCHEMA_VERSION) {
+                v.customSpecs = null;
+              }
+            }
             state.accountSettings = parsedAcct;
           }
         } catch (_) {}
@@ -1598,16 +1764,20 @@
 
       state.salesRecords = s ? JSON.parse(s) : [];
       state.auditLogs = a ? JSON.parse(a) : [];
-      saveStorage();
+      saveStorage(null);
     }
 
-    function saveStorage() {
+    function saveStorage(syncOpts = null) {
       localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
       localStorage.setItem(STORAGE_KEYS.drinks, JSON.stringify(state.drinks));
       localStorage.setItem(STORAGE_KEYS.toppings, JSON.stringify(state.toppings));
       localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(state.salesRecords));
       localStorage.setItem(STORAGE_KEYS.auditLogs, JSON.stringify(state.auditLogs));
+      localStorage.setItem(STORAGE_KEYS.deletedSaleIds, JSON.stringify(state.deletedSaleIds));
       updateBadge();
+      if (syncOpts && typeof syncOpts === 'object') {
+        syncFullDatabaseWithServer(syncOpts);
+      }
     }
 
     function updateBadge() {
@@ -1629,7 +1799,7 @@
       state.sessionOrderIds = [];
       state.cart = [];
       state.selectedPeriodKey = '__ALL__';
-      saveStorage();
+      saveStorage({ resetAll: true, replaceMenu: true });
       render();
       showSnackbar('Đã xoá toàn bộ dữ liệu bán hàng về trạng thái trắng');
     }
@@ -1697,12 +1867,13 @@
       state.sessionOrderIds = [];
       state.cart = [];
       localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: found.username }));
+      await syncFullDatabaseWithServer({ initial: false });
       await applyAccountSettingsForUser(found.username, { syncRemote: true });
       if (found.role === 'admin') {
         syncAccountSettingsToServer(true, found.username);
       }
       render();
-      showSnackbar(`Xin chào ${found.displayName} • Đã đồng bộ cấu hình @${found.username}`);
+      showSnackbar(`Xin chào ${found.displayName} • Đã đồng bộ DB & máy in @${found.username}`);
     }
 
     function logoutUser() {
@@ -1729,6 +1900,7 @@
         if (icon) icon.classList.toggle('icon-filled', tabIdx === state.currentTab);
       });
       render();
+      syncFullDatabaseWithServer({ initial: false });
     }
 
     // ==========================================
@@ -2648,7 +2820,7 @@
       rec.adjustedAt = new Date().toISOString();
       rec.adjustedBy = state.currentUser ? state.currentUser.username : 'admin';
 
-      saveStorage();
+      saveStorage({ pushDb: true });
       closeEditDialog();
       render();
       showSnackbar('Admin đã cập nhật bản ghi DB');
@@ -2677,7 +2849,7 @@
     function confirmAdminDeleteDb(recordId, returnPeriodKey = '') {
       if (!isAdmin()) return;
       removeSalesRecordsByIds(new Set([recordId]));
-      saveStorage();
+      saveStorage({ pushDb: true });
       closeEditDialog();
       render();
       showSnackbar('Admin đã xoá bản ghi khỏi DB');
@@ -2687,6 +2859,14 @@
     }
 
     function removeSalesRecordsByIds(idSet) {
+      for (const id of idSet) {
+        if (id && !state.deletedSaleIds.includes(id)) {
+          state.deletedSaleIds.push(id);
+        }
+      }
+      if (state.deletedSaleIds.length > 2000) {
+        state.deletedSaleIds = state.deletedSaleIds.slice(-2000);
+      }
       state.salesRecords = state.salesRecords.filter((r) => !idSet.has(r.id));
       state.auditLogs = state.auditLogs.filter(
         (l) => !idSet.has(l.originalRecordId) && !idSet.has(l.newRecordId)
@@ -3285,7 +3465,7 @@
         return;
       }
       removeSalesRecordsByIds(new Set(recs.map((r) => r.id)));
-      saveStorage();
+      saveStorage({ pushDb: true });
       closeEditDialog();
       render();
       showSnackbar(`Admin đã xoá ${recs.length} đơn trong kỳ ${periodKey}`);
@@ -3561,7 +3741,7 @@
       state.sessionOrderIds.unshift(rec.id);
       state.currentCustomerName = '';
       state.currentPaymentMethod = 'CASH';
-      saveStorage();
+      saveStorage({ pushDb: true });
       closeCustomizeSheet();
       render();
       showSnackbar(`Đã lưu 1 món (${formatVnd(rec.totalAmount)}) vào Database!`);
@@ -3588,7 +3768,7 @@
       state.cart = [];
       state.currentCustomerName = '';
       state.currentPaymentMethod = 'CASH';
-      saveStorage();
+      saveStorage({ pushDb: true });
       render();
       showSnackbar(`Đã lưu ${count} món (${formatVnd(total)}) vào Database!`);
       if (state.printer.autoPrint) {
@@ -3826,7 +4006,7 @@
       if (sIdx >= 0) state.sessionOrderIds[sIdx] = newRec.id;
       else state.sessionOrderIds.unshift(newRec.id);
 
-      saveStorage();
+      saveStorage({ pushDb: true });
       closeCustomizeSheet();
       render();
       showSnackbar(`Đã sửa đơn & lưu vết kiểm toán (${reason})`);
@@ -3884,7 +4064,7 @@
       });
 
       state.sessionOrderIds = state.sessionOrderIds.filter((id) => id !== orig.id);
-      saveStorage();
+      saveStorage({ pushDb: true });
       closeEditDialog();
       render();
       showSnackbar(`Đã huỷ đơn & ghi nhật ký kiểm toán (${reason})`);
@@ -3952,7 +4132,7 @@
         isActive: true,
         createdAt: new Date().toISOString(),
       });
-      saveStorage();
+      saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
       closeEditDialog();
       render();
@@ -3964,7 +4144,7 @@
       const u = state.users.find((x) => x.id === userId);
       if (!u || u.role === 'admin') return;
       u.isActive = !u.isActive;
-      saveStorage();
+      saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
       render();
     }
@@ -3972,7 +4152,7 @@
     function deleteStaffUser(userId) {
       if (!isAdmin()) return;
       state.users = state.users.filter((x) => x.id !== userId || x.role === 'admin');
-      saveStorage();
+      saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
       render();
     }
@@ -4026,7 +4206,7 @@
       } else {
         state.drinks.push({ id: 'd-' + Date.now(), category, name, basePrice, sizeLExtra, isActive });
       }
-      saveStorage();
+      saveStorage({ replaceMenu: true });
       closeEditDialog();
       render();
       showSnackbar(`Đã lưu giá món "${name}"`);
@@ -4034,7 +4214,7 @@
 
     function deleteDrink(id) {
       state.drinks = state.drinks.filter((d) => d.id !== id);
-      saveStorage();
+      saveStorage({ replaceMenu: true });
       render();
     }
 
@@ -4068,7 +4248,7 @@
       } else {
         state.toppings.push({ id: 't-' + Date.now(), name, price, isActive: true });
       }
-      saveStorage();
+      saveStorage({ replaceMenu: true });
       closeEditDialog();
       render();
       showSnackbar(`Đã lưu giá topping "${name}"`);
@@ -4076,7 +4256,7 @@
 
     function deleteTopping(id) {
       state.toppings = state.toppings.filter((t) => t.id !== id);
-      saveStorage();
+      saveStorage({ replaceMenu: true });
       render();
     }
 
@@ -4325,12 +4505,14 @@
       return candidates[0] || 'http://localhost:8090';
     }
 
-    async function fetchPrintBridge(pathAndQuery, options = {}, timeoutMs = 2500) {
+    async function fetchPrintBridge(pathAndQuery, options = {}, timeoutMs = 4500) {
       const candidates = getPrintBridgeCandidates();
       let lastErr = null;
       for (const base of candidates) {
+        const isLoopback = base.includes('localhost') || base.includes('127.0.0.1');
+        const effTimeout = isLoopback ? Math.min(timeoutMs, 1000) : Math.max(timeoutMs, 4500);
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), effTimeout) : null;
         try {
           const res = await fetch(`${base}${pathAndQuery}`, {
             ...options,
@@ -4389,7 +4571,7 @@
         lanPort: String(p.lanPort || (reqMode === 'LAN_DIRECT' ? 9100 : 8090)),
       });
       try {
-        const { res, base } = await fetchPrintBridge(`/api/printer/status?${qs.toString()}`, {}, 2500);
+        const { res, base } = await fetchPrintBridge(`/api/printer/status?${qs.toString()}`, {}, 4500);
         const data = await res.json();
         if (seq !== _printerStatusSeq) return p.connected;
         const ms = Math.max(1, Math.round(performance.now() - t0));
@@ -4398,6 +4580,10 @@
         p.tcpConnected = Boolean(data.tcpConnected);
         p.devicePath = data.devicePath || '';
         p.printerModel = data.printerModel || 'ANTECH AP3120USE';
+        if (data.httpsBridgeUrl && String(data.httpsBridgeUrl).startsWith('https://')) {
+          state.cloudBridgeUrl = String(data.httpsBridgeUrl).trim().replace(/\/+$/, '');
+          localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, state.cloudBridgeUrl);
+        }
         if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
           p.localLanIps = data.localLanIps;
           if (!p.lanIp) p.lanIp = data.localLanIps[0];
@@ -4405,17 +4591,18 @@
         if (data.hardwareSpecs) {
           p.hardwareSpecs = { ...p.hardwareSpecs, ...data.hardwareSpecs };
         }
+        const viaNote = base.startsWith('https://') ? ' • Cloud HTTPS' : '';
         if (reqMode === 'LAN_BRIDGE') {
           p.lastStatus = p.connected
-            ? `Đã kết nối Wi-Fi LAN (${p.lanIp}:${p.lanPort}) • USB sẵn sàng (${ms} ms)`
+            ? `Đã kết nối Wi-Fi LAN (${p.lanIp}:${p.lanPort})${viaNote} • USB sẵn sàng (${ms} ms)`
             : `Đã tới server ${base} nhưng máy in USB đang tắt (${ms} ms)`;
         } else if (reqMode === 'LAN_DIRECT') {
           p.lastStatus = p.connected
-            ? `Đã kết nối TCP/IP thẳng tới máy in ${p.lanIp}:${p.lanPort} (${ms} ms)`
+            ? `Đã kết nối TCP/IP thẳng tới máy in ${p.lanIp}:${p.lanPort}${viaNote} (${ms} ms)`
             : `Không kết nối được TCP ${p.lanIp}:${p.lanPort}${data.tcpError ? ' (' + data.tcpError + ')' : ''}`;
         } else {
           p.lastStatus = p.connected
-            ? `Đã kết nối USB trực tiếp (${ms} ms)`
+            ? `Đã kết nối USB trực tiếp${viaNote} (${ms} ms)`
             : 'Không tìm thấy máy in USB trên máy chủ';
         }
       } catch (err) {
@@ -4426,7 +4613,7 @@
         p.devicePath = '';
         p.lastStatus = reqMode === 'LAN_BRIDGE'
           ? `Không tới được Print Server (${getPrintBridgeBase()}). Kiểm tra cùng Wi-Fi & cổng 8090.`
-          : 'Chưa chạy usb_print_server.py (port 8090). Mở start_print_server.vbs trên máy tính.';
+          : 'Chưa kết nối được usb_print_server.py trên PC. Mở start_print_server.vbs + Cloud Tunnel trên máy tính.';
       }
       updatePrinterPillDom();
       if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
@@ -4665,7 +4852,7 @@
       const maxSpeed = (document.getElementById('specSpeedInput').value || '').trim() || '125 - 150 mm/s';
 
       state.printer.customSpecs = {
-        schemaVersion: 18,
+        schemaVersion: SPEC_SCHEMA_VERSION,
         dpi,
         headWidthMm,
         contentWMm,
@@ -4710,7 +4897,7 @@
         });
         state.printer.customSpecs = {
           ...state.printer.customSpecs,
-          schemaVersion: 18,
+          schemaVersion: SPEC_SCHEMA_VERSION,
           contentWMm: def.contentWMm,
           contentHMm: def.contentHMm,
           leftOffsetMm: def.leftOffsetMm,
@@ -4968,10 +5155,20 @@
           Đẩy 1 tem / Căn mép (${escapeHtml(p.paperSize)})
         </button>
 
-        <div style="padding:7px 10px;border-radius:10px;margin-bottom:9px;background:#e8f6f4;border:1px solid #b2dfdb;font-size:11px;color:var(--primary-dark);display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <span>
-            <strong>Đồng bộ tài khoản:</strong> <code>@${escapeHtml(getActiveAccountKey())}</code> • Tự động lưu theo tài khoản trên nhiều thiết bị
-          </span>
+        <div style="padding:7px 10px;border-radius:10px;margin-bottom:9px;background:#e8f6f4;border:1px solid #b2dfdb;font-size:11px;color:var(--primary-dark);line-height:1.45">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <span>
+              <strong>Đồng bộ tài khoản:</strong> <code>@${escapeHtml(getActiveAccountKey())}</code> • ${state.salesRecords.length} đơn DB
+            </span>
+            <button type="button" class="btn-tonal" style="padding:3px 9px;font-size:10.5px" onclick="manualFullSyncNow()">
+              Đồng bộ ngay
+            </button>
+          </div>
+          ${state.cloudBridgeUrl ? `
+            <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
+              Cloud HTTPS Bridge: <code>${escapeHtml(state.cloudBridgeUrl)}</code>
+            </div>
+          ` : ''}
         </div>
 
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
@@ -4980,22 +5177,46 @@
         </div>`;
     }
 
+    async function manualFullSyncNow() {
+      await discoverRemoteBridgeUrl();
+      const dbRes = await syncFullDatabaseWithServer({ initial: false });
+      const ok = await checkPrinterStatus(true);
+      if (dbRes && dbRes.ok) {
+        showSnackbar(`Đã đồng bộ DB (${state.salesRecords.length} đơn, ${state.users.length} tài khoản)${ok ? ' & kết nối máy in' : ''}`);
+      } else {
+        showSnackbar('Chưa kết nối được máy chủ đồng bộ trên PC');
+      }
+      if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+        renderPrinterDialogContent();
+      }
+    }
+
     function openPrinterDialog() {
       state.printer.isEditingSpecs = false;
       state.printer.expandedMode = null;
       renderPrinterDialogContent();
       document.getElementById('editDialogOverlay').classList.add('open');
-      checkPrinterStatus(true);
+      discoverRemoteBridgeUrl().then(() => checkPrinterStatus(true));
     }
 
     // Boot
     loadStorage();
     render();
-    if (state.currentUser) {
-      applyAccountSettingsForUser(state.currentUser.username, { syncRemote: true });
-    } else {
-      fetchAccountSettingsFromServer('').then(() => checkPrinterStatus(false));
-    }
+    (async function bootSync() {
+      await discoverRemoteBridgeUrl();
+      await syncFullDatabaseWithServer({ initial: true });
+      if (state.currentUser) {
+        await applyAccountSettingsForUser(state.currentUser.username, { syncRemote: true });
+      } else {
+        await fetchAccountSettingsFromServer('');
+        checkPrinterStatus(false);
+      }
+      setInterval(() => {
+        if (state.currentUser && !document.hidden) {
+          syncFullDatabaseWithServer({ initial: false });
+        }
+      }, 10000);
+    })();
   </script>
 </body>
 </html>
