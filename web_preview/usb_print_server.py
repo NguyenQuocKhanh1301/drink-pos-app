@@ -16,8 +16,10 @@ import functools
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import socket
 import struct
 import threading
+from urllib.parse import parse_qs, urlparse
 import winreg
 import zlib
 
@@ -26,6 +28,19 @@ WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 PREVIEW_PNG_PATH = os.path.join(WEB_DIR, 'last_printed_50x30.png')
 
 DOTS_PER_MM = 8  # 203 DPI thermal head (~8 dots/mm)
+
+HARDWARE_SPECS = {
+    'model': 'ANTECH AP3120USE',
+    'driverName': 'Anviet RP3xx Series',
+    'usbVidPid': 'VID_0FE6&PID_811E',
+    'dpi': 203,
+    'dotsPerMm': DOTS_PER_MM,
+    'headWidthMm': 80,
+    'supportedWidthsMm': '20 - 82 mm',
+    'maxSpeed': '125 - 150 mm/s',
+    'supportedCommands': ['ESCPOS', 'TSPL'],
+    'stripRows': 24,
+}
 
 PAPER_PRESETS = {
     '50x30': {
@@ -171,6 +186,51 @@ DT_NOPREFIX = 0x00000800
 DT_END_ELLIPSIS = 0x00008000
 
 USB_LOCK = threading.Lock()
+TCP_LOCK = threading.Lock()
+
+
+def get_local_lan_ips():
+    """Return local Wi-Fi/LAN IPv4 addresses, prioritizing the active default-route interface."""
+    ordered = []
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(0.5)
+        try:
+            sock.connect(('8.8.8.8', 80))
+            primary = sock.getsockname()[0]
+            if primary and not primary.startswith('127.'):
+                ordered.append(primary)
+        finally:
+            sock.close()
+    except OSError:
+        pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith('127.') and ip not in ordered:
+                ordered.append(ip)
+    except OSError:
+        pass
+    return ordered
+
+
+def test_tcp_printer(host, port, timeout=1.5):
+    """Check whether a LAN/Wi-Fi printer TCP socket (usually port 9100) accepts connections."""
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True, ''
+    except OSError as exc:
+        return False, str(exc)
+
+
+def write_raw_tcp(host, port, data_bytes, timeout=3.0):
+    """Send raw ESC/POS or TSPL bytes directly over TCP/IP socket (port 9100)."""
+    with TCP_LOCK:
+        with socket.create_connection((host, int(port)), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(data_bytes)
+            return len(data_bytes)
 
 
 def _test_open_write(device_path):
@@ -566,14 +626,38 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        clean_path = self.path.split('?')[0]
+        parsed = urlparse(self.path)
+        clean_path = parsed.path
         if clean_path == '/api/printer/status':
+            qs = parse_qs(parsed.query)
+            mode = str((qs.get('mode') or ['USB'])[0]).upper()
+            lan_ip = str((qs.get('lanIp') or [''])[0]).strip()
+            lan_port_raw = str((qs.get('lanPort') or ['9100'])[0]).strip()
+            try:
+                lan_port = int(lan_port_raw) if lan_port_raw else 9100
+            except ValueError:
+                lan_port = 9100
+
             dev_path = find_usb_printer_path()
+            usb_connected = bool(dev_path)
+            tcp_connected = False
+            tcp_error = ''
+            if mode == 'LAN_DIRECT' and lan_ip:
+                tcp_connected, tcp_error = test_tcp_printer(lan_ip, lan_port)
+
+            connected = tcp_connected if mode == 'LAN_DIRECT' else usb_connected
             self._send_json(200, {
                 'ok': True,
-                'connected': bool(dev_path),
+                'connected': connected,
+                'usbConnected': usb_connected,
+                'tcpConnected': tcp_connected,
+                'tcpError': tcp_error,
+                'connectionMode': mode,
                 'printerModel': 'ANTECH AP3120USE',
                 'devicePath': dev_path or '',
+                'localLanIps': get_local_lan_ips(),
+                'bridgePort': PORT,
+                'hardwareSpecs': HARDWARE_SPECS,
                 'paperPresets': PAPER_PRESETS,
                 'paperSize': '50x30',
                 'defaultCommand': 'ESCPOS',
@@ -582,7 +666,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        clean_path = self.path.split('?')[0]
+        clean_path = urlparse(self.path).path
         if clean_path not in ('/api/printer/print', '/api/printer/feed'):
             self._send_json(404, {'ok': False, 'error': 'Not found'})
             return
@@ -595,13 +679,36 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(400, {'ok': False, 'error': f'Invalid JSON: {exc}'})
             return
 
-        dev_path = find_usb_printer_path()
-        if not dev_path:
-            self._send_json(503, {
-                'ok': False,
-                'error': 'Không tìm thấy máy in ANTECH qua cổng USB. Kiểm tra nguồn và cáp USB.',
-            })
-            return
+        connection_mode = str(payload.get('connectionMode') or 'USB').upper()
+        lan_ip = str(payload.get('lanIp') or '').strip()
+        try:
+            lan_port = int(payload.get('lanPort') or (9100 if connection_mode == 'LAN_DIRECT' else PORT))
+        except (TypeError, ValueError):
+            lan_port = 9100 if connection_mode == 'LAN_DIRECT' else PORT
+
+        dev_path = ''
+        if connection_mode == 'LAN_DIRECT':
+            if not lan_ip:
+                self._send_json(400, {
+                    'ok': False,
+                    'error': 'Chưa nhập địa chỉ IP Wi-Fi / LAN của máy in (cổng 9100).',
+                })
+                return
+            target = f'tcp://{lan_ip}:{lan_port}'
+        else:
+            dev_path = find_usb_printer_path() or ''
+            if not dev_path:
+                self._send_json(503, {
+                    'ok': False,
+                    'error': 'Không tìm thấy máy in ANTECH qua cổng USB. Kiểm tra nguồn và cáp USB.',
+                })
+                return
+            target = dev_path
+
+        def send_packet(packet_bytes):
+            if connection_mode == 'LAN_DIRECT':
+                return write_raw_tcp(lan_ip, lan_port, packet_bytes)
+            return write_raw_usb(dev_path, packet_bytes)
 
         command = str(payload.get('command') or 'ESCPOS').upper()
         paper_key = str(payload.get('paperSize') or '50x30')
@@ -620,10 +727,12 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 else:
                     pitch_dots = int(round((geom['heightMm'] + geom['gapMm']) * DOTS_PER_MM))
                     pkt = b'\x1b\x40' + _feed_dots_escpos(pitch_dots)
-                bytes_written = write_raw_usb(dev_path, pkt)
+                bytes_written = send_packet(pkt)
                 self._send_json(200, {
                     'ok': True,
                     'action': 'feed',
+                    'connectionMode': connection_mode,
+                    'target': target,
                     'paperSize': geom['paperKey'],
                     'bytesWritten': bytes_written,
                 })
@@ -644,12 +753,14 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 mono, png_rows, pw, ph = render_ticket_bitmap(order, geom, idx, total_orders)
                 save_preview_png(png_rows, pw, ph, PREVIEW_PNG_PATH)
                 packet = build_tspl_packet(mono, geom) if command == 'TSPL' else build_escpos_packet(mono, geom)
-                total_bytes += write_raw_usb(dev_path, packet)
+                total_bytes += send_packet(packet)
                 tickets_printed += 1
 
             self._send_json(200, {
                 'ok': True,
                 'printerModel': 'ANTECH AP3120USE',
+                'connectionMode': connection_mode,
+                'target': target,
                 'devicePath': dev_path,
                 'command': command,
                 'paperSize': geom['paperKey'],

@@ -2,6 +2,7 @@ import 'package:drink_pos_app/models/drink.dart';
 import 'package:drink_pos_app/models/report_models.dart';
 import 'package:drink_pos_app/models/sale_record.dart';
 import 'package:drink_pos_app/services/database_service.dart';
+import 'package:drink_pos_app/services/printer_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -354,6 +355,35 @@ void main() {
       expect(popNv01.length, 1);
       expect(popNv01.first.totalCups, 2);
       expect(popNv01.first.totalRevenue, drink.basePrice * 2);
+    });
+
+    test('Cấu hình máy in LAN/Wi-Fi IP và tính đúng vùng in tem 50x30',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final g50x30 = PaperGeometry.compute('50x30');
+      expect(g50x30.contentWidthDots, 368);
+      expect(g50x30.contentHeightDots, 200);
+      expect(g50x30.offsetDots, 64);
+      expect(g50x30.feedDots, 56);
+
+      const cfgLan = PrinterConfig(
+        connectionMode: PrinterConnectionMode.lanBridge,
+        lanIp: '192.168.1.86',
+        lanPort: 8090,
+      );
+      expect(cfgLan.bridgeBaseUrl, 'http://192.168.1.86:8090');
+      expect(
+        cfgLan.statusEndpoint.toString(),
+        contains('mode=LAN_BRIDGE&lanIp=192.168.1.86&lanPort=8090'),
+      );
+
+      final service = PrinterService();
+      await service.updateConfig(cfgLan);
+      final reloaded = PrinterService();
+      await reloaded.initialize();
+      expect(reloaded.config.connectionMode, PrinterConnectionMode.lanBridge);
+      expect(reloaded.config.lanIp, '192.168.1.86');
+      expect(reloaded.config.lanPort, 8090);
     });
   });
 }

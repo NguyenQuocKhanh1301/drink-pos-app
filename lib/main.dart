@@ -7,11 +7,14 @@ import 'screens/reports_screen.dart';
 import 'screens/sales_history_screen.dart';
 import 'screens/staff_accounts_screen.dart';
 import 'services/database_service.dart';
+import 'services/printer_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final dbService = DatabaseService();
   await dbService.initialize();
+  await PrinterService.instance.initialize();
+  PrinterService.instance.checkStatus();
   runApp(DrinkPosApp(dbService: dbService));
 }
 

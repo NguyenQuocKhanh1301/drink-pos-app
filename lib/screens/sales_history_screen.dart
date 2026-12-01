@@ -3,11 +3,17 @@ import 'package:intl/intl.dart';
 
 import '../models/sale_record.dart';
 import '../services/database_service.dart';
+import '../services/printer_service.dart';
 
 class SalesHistoryScreen extends StatefulWidget {
   final DatabaseService db;
+  final PrinterService? printer;
 
-  const SalesHistoryScreen({super.key, required this.db});
+  const SalesHistoryScreen({
+    super.key,
+    required this.db,
+    this.printer,
+  });
 
   @override
   State<SalesHistoryScreen> createState() => _SalesHistoryScreenState();
@@ -15,6 +21,22 @@ class SalesHistoryScreen extends StatefulWidget {
 
 class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   String _filterMode = 'ALL'; // ALL | ACTIVE | AUDIT
+
+  PrinterService get _printer => widget.printer ?? PrinterService.instance;
+
+  Future<void> _reprintRecord(SaleRecord rec) async {
+    final ok = await _printer.printSaleRecords([rec]);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _printer.lastStatus.isNotEmpty
+              ? _printer.lastStatus
+              : (ok ? 'Đã gửi lệnh in lại thành công' : 'In thất bại'),
+        ),
+      ),
+    );
+  }
 
   Future<void> _openAdminEditDialog(SaleRecord rec) async {
     final customerCtrl = TextEditingController(text: rec.customerName);
@@ -382,6 +404,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                         record: rec,
                         currencyFmt: currencyFmt,
                         dateTimeFmt: dateTimeFmt,
+                        onReprint: () => _reprintRecord(rec),
                         onEdit: () => _openAdminEditDialog(rec),
                         onDelete: () => _confirmDeleteRecord(rec),
                       );
@@ -398,6 +421,7 @@ class _SaleAuditCard extends StatelessWidget {
   final SaleRecord record;
   final NumberFormat currencyFmt;
   final DateFormat dateTimeFmt;
+  final VoidCallback onReprint;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -405,6 +429,7 @@ class _SaleAuditCard extends StatelessWidget {
     required this.record,
     required this.currencyFmt,
     required this.dateTimeFmt,
+    required this.onReprint,
     required this.onEdit,
     required this.onDelete,
   });
@@ -465,6 +490,12 @@ class _SaleAuditCard extends StatelessWidget {
                           color: badgeFg,
                         ),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'In lại tem / bill',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.print_outlined, size: 18),
+                      onPressed: onReprint,
                     ),
                     IconButton(
                       tooltip: 'Sửa trực tiếp DB',
