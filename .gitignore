@@ -12,3 +12,4 @@ Thumbs.db
 __pycache__/
 *.pyc
 web_preview/pos_account_settings.json
+web_preview/print_server.log

@@ -20,6 +20,7 @@ import json
 import os
 import socket
 import struct
+import sys
 import threading
 from urllib.parse import parse_qs, urlparse
 import winreg
@@ -911,11 +912,24 @@ def _load_account_settings_store_locked():
 
 
 class PosPrintRequestHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        try:
+            super().log_message(format, *args)
+        except Exception:
+            pass
+
     def end_headers(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
+        origin = self.headers.get('Origin') or '*'
+        self.send_header('Access-Control-Allow-Origin', origin)
+        if origin != '*':
+            self.send_header('Vary', 'Origin')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header(
+            'Access-Control-Allow-Headers',
+            'Content-Type, Accept, Origin, X-Requested-With, Access-Control-Request-Private-Network',
+        )
         self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.send_header('Access-Control-Max-Age', '86400')
         super().end_headers()
 
     def _send_json(self, code, payload):
@@ -934,6 +948,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(204)
+        self.send_header('Content-Length', '0')
         self.end_headers()
 
     def do_GET(self):
@@ -1189,9 +1204,21 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(500, {'ok': False, 'error': str(exc)})
 
 
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def main():
+    if sys.stdout is None or sys.stderr is None:
+        log_path = os.path.join(WEB_DIR, 'print_server.log')
+        log_f = open(log_path, 'a', encoding='utf-8', buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_f
+        if sys.stderr is None:
+            sys.stderr = log_f
     handler = functools.partial(PosPrintRequestHandler, directory=WEB_DIR)
-    server = ThreadingHTTPServer(('0.0.0.0', PORT), handler)
+    server = ReusableThreadingHTTPServer(('0.0.0.0', PORT), handler)
     print(f'POS USB Print Server running on http://0.0.0.0:{PORT} (dir={WEB_DIR})', flush=True)
     server.serve_forever()
 
