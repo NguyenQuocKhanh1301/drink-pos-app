@@ -9,6 +9,8 @@ Exposes:
   - POST /api/printer/feed
   - GET  /api/account/settings
   - POST /api/account/settings
+  - GET  /api/db/sync
+  - POST /api/db/sync
 """
 
 import ctypes
@@ -30,7 +32,11 @@ PORT = 8090
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 PREVIEW_PNG_PATH = os.path.join(WEB_DIR, 'last_printed_50x30.png')
 ACCOUNT_SETTINGS_PATH = os.path.join(WEB_DIR, 'pos_account_settings.json')
+SHARED_DB_PATH = os.path.join(WEB_DIR, 'pos_shared_db.json')
+BRIDGE_CONFIG_PATH = os.path.join(WEB_DIR, 'bridge_config.json')
+SPEC_SCHEMA_VERSION = 21
 SETTINGS_LOCK = threading.Lock()
+SHARED_DB_LOCK = threading.Lock()
 
 DEFAULT_PRINTER_SETTINGS = {
     'connectionMode': 'LAN_DIRECT',
@@ -392,7 +398,7 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
     eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
     eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
 
-    is_v18_schema = specs.get('schemaVersion') == 18
+    is_v18_schema = (specs.get('schemaVersion') or 0) == SPEC_SCHEMA_VERSION
 
     if is_v18_schema and specs.get('contentWMm') is not None:
         try:
@@ -814,7 +820,7 @@ def normalize_printer_settings(raw, fallback=None):
         auto_print = base['autoPrint']
 
     custom_specs = raw.get('customSpecs')
-    if not (isinstance(custom_specs, dict) and custom_specs.get('schemaVersion') == 18):
+    if not (isinstance(custom_specs, dict) and custom_specs.get('schemaVersion') == SPEC_SCHEMA_VERSION):
         custom_specs = None
 
     return {
@@ -904,11 +910,182 @@ def _load_account_settings_store_locked():
 
     users = _normalize_users_list(loaded.get('users')) or []
     return {
-        'schemaVersion': 19,
+        'schemaVersion': SPEC_SCHEMA_VERSION,
         'defaultPrinter': default_printer,
         'accounts': accounts,
         'users': users,
     }
+
+
+def get_bridge_config():
+    if not os.path.exists(BRIDGE_CONFIG_PATH):
+        return {}
+    try:
+        with open(BRIDGE_CONFIG_PATH, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_shared_db_locked(db):
+    tmp_path = SHARED_DB_PATH + '.tmp'
+    with open(tmp_path, 'w', encoding='utf-8') as f:
+        json.dump(db, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, SHARED_DB_PATH)
+
+
+def _load_shared_db_locked():
+    now_iso = datetime.now().isoformat()
+    default_db = {
+        'schemaVersion': SPEC_SCHEMA_VERSION,
+        'revision': 0,
+        'updatedAt': now_iso,
+        'drinks': [],
+        'toppings': [],
+        'salesRecords': [],
+        'auditLogs': [],
+        'deletedSaleIds': [],
+    }
+    if not os.path.exists(SHARED_DB_PATH):
+        _save_shared_db_locked(default_db)
+        return default_db
+    try:
+        with open(SHARED_DB_PATH, 'r', encoding='utf-8') as f:
+            loaded = json.load(f)
+        if not isinstance(loaded, dict):
+            return default_db
+    except Exception:
+        return default_db
+
+    return {
+        'schemaVersion': SPEC_SCHEMA_VERSION,
+        'revision': int(loaded.get('revision') or 0),
+        'updatedAt': str(loaded.get('updatedAt') or now_iso),
+        'drinks': loaded.get('drinks') if isinstance(loaded.get('drinks'), list) else [],
+        'toppings': loaded.get('toppings') if isinstance(loaded.get('toppings'), list) else [],
+        'salesRecords': loaded.get('salesRecords') if isinstance(loaded.get('salesRecords'), list) else [],
+        'auditLogs': loaded.get('auditLogs') if isinstance(loaded.get('auditLogs'), list) else [],
+        'deletedSaleIds': loaded.get('deletedSaleIds') if isinstance(loaded.get('deletedSaleIds'), list) else [],
+    }
+
+
+def _pick_newer_sale_record(existing, incoming):
+    st_ex = str(existing.get('status') or 'ACTIVE').upper()
+    st_in = str(incoming.get('status') or 'ACTIVE').upper()
+    adj_ex = str(existing.get('adjustedAt') or '')
+    adj_in = str(incoming.get('adjustedAt') or '')
+    if adj_in and adj_in > adj_ex:
+        return incoming
+    if adj_ex and adj_ex > adj_in:
+        return existing
+    if st_ex == 'ACTIVE' and st_in != 'ACTIVE':
+        return incoming
+    if st_in == 'ACTIVE' and st_ex != 'ACTIVE':
+        return existing
+    return incoming if len(json.dumps(incoming, ensure_ascii=False)) >= len(json.dumps(existing, ensure_ascii=False)) else existing
+
+
+def _merge_shared_db_locked(payload):
+    db = _load_shared_db_locked()
+    now_iso = datetime.now().isoformat()
+    changed = False
+
+    deleted_set = set(str(x) for x in (db.get('deletedSaleIds') or []) if x)
+    incoming_deleted = payload.get('deletedSaleIds')
+    if isinstance(incoming_deleted, list):
+        for x in incoming_deleted:
+            if x:
+                sx = str(x)
+                if sx not in deleted_set:
+                    deleted_set.add(sx)
+                    changed = True
+
+    if isinstance(payload.get('drinks'), list):
+        if payload.get('replaceMenu') is True or not db['drinks']:
+            if payload['drinks'] != db['drinks']:
+                db['drinks'] = payload['drinks']
+                changed = True
+
+    if isinstance(payload.get('toppings'), list):
+        if payload.get('replaceMenu') is True or not db['toppings']:
+            if payload['toppings'] != db['toppings']:
+                db['toppings'] = payload['toppings']
+                changed = True
+
+    if payload.get('resetAll') is True:
+        db['drinks'] = []
+        db['toppings'] = []
+        db['salesRecords'] = []
+        db['auditLogs'] = []
+        changed = True
+    else:
+        sales_by_id = {}
+        for rec in (db.get('salesRecords') or []):
+            if isinstance(rec, dict) and rec.get('id'):
+                rid = str(rec['id'])
+                if rid not in deleted_set:
+                    sales_by_id[rid] = rec
+        if isinstance(payload.get('salesRecords'), list):
+            for rec in payload['salesRecords']:
+                if not isinstance(rec, dict) or not rec.get('id'):
+                    continue
+                rid = str(rec['id'])
+                if rid in deleted_set:
+                    continue
+                if rid not in sales_by_id:
+                    sales_by_id[rid] = rec
+                    changed = True
+                else:
+                    picked = _pick_newer_sale_record(sales_by_id[rid], rec)
+                    if picked != sales_by_id[rid]:
+                        sales_by_id[rid] = picked
+                        changed = True
+
+        # If server has deleted IDs previously active, remove them cleanly
+        next_sales = sorted(
+            sales_by_id.values(),
+            key=lambda r: str(r.get('createdAt') or ''),
+            reverse=True,
+        )
+        if next_sales != db['salesRecords']:
+            db['salesRecords'] = next_sales
+            changed = True
+
+        logs_by_id = {}
+        for log in (db.get('auditLogs') or []):
+            if isinstance(log, dict) and log.get('id'):
+                orig_id = str(log.get('originalRecordId') or '')
+                new_id = str(log.get('newRecordId') or '')
+                if orig_id not in deleted_set and new_id not in deleted_set:
+                    logs_by_id[str(log['id'])] = log
+        if isinstance(payload.get('auditLogs'), list):
+            for log in payload['auditLogs']:
+                if not isinstance(log, dict) or not log.get('id'):
+                    continue
+                lid = str(log['id'])
+                orig_id = str(log.get('originalRecordId') or '')
+                new_id = str(log.get('newRecordId') or '')
+                if orig_id in deleted_set or new_id in deleted_set:
+                    continue
+                if lid not in logs_by_id:
+                    logs_by_id[lid] = log
+                    changed = True
+        next_logs = sorted(
+            logs_by_id.values(),
+            key=lambda l: str(l.get('createdAt') or ''),
+            reverse=True,
+        )
+        if next_logs != db['auditLogs']:
+            db['auditLogs'] = next_logs
+            changed = True
+
+    db['deletedSaleIds'] = list(deleted_set)[-2000:]
+    if changed:
+        db['revision'] = int(db.get('revision') or 0) + 1
+        db['updatedAt'] = now_iso
+        _save_shared_db_locked(db)
+    return db
 
 
 class PosPrintRequestHandler(SimpleHTTPRequestHandler):
@@ -976,6 +1153,28 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             })
             return
 
+        if clean_path == '/api/db/sync':
+            with SHARED_DB_LOCK:
+                db = _load_shared_db_locked()
+            with SETTINGS_LOCK:
+                acct_store = _load_account_settings_store_locked()
+            bridge_cfg = get_bridge_config()
+            self._send_json(200, {
+                'ok': True,
+                'revision': db.get('revision', 0),
+                'updatedAt': db.get('updatedAt', ''),
+                'drinks': db.get('drinks', []),
+                'toppings': db.get('toppings', []),
+                'salesRecords': db.get('salesRecords', []),
+                'auditLogs': db.get('auditLogs', []),
+                'deletedSaleIds': db.get('deletedSaleIds', []),
+                'users': acct_store.get('users', []),
+                'accounts': acct_store.get('accounts', {}),
+                'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
+                'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
+            })
+            return
+
         if clean_path == '/api/printer/status':
             qs = parse_qs(parsed.query)
             mode = str((qs.get('mode') or ['USB'])[0]).upper()
@@ -994,6 +1193,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 tcp_connected, tcp_error = test_tcp_printer(lan_ip, lan_port)
 
             connected = tcp_connected if mode == 'LAN_DIRECT' else usb_connected
+            bridge_cfg = get_bridge_config()
             self._send_json(200, {
                 'ok': True,
                 'connected': connected,
@@ -1005,6 +1205,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'devicePath': dev_path or '',
                 'localLanIps': get_local_lan_ips(),
                 'bridgePort': PORT,
+                'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
                 'hardwareSpecs': HARDWARE_SPECS,
                 'paperPresets': PAPER_PRESETS,
                 'paperSize': '50x30',
@@ -1015,6 +1216,56 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         clean_path = urlparse(self.path).path
+        if clean_path == '/api/db/sync':
+            try:
+                payload = self._read_json_body()
+            except Exception as exc:
+                self._send_json(400, {'ok': False, 'error': f'Invalid JSON: {exc}'})
+                return
+
+            with SHARED_DB_LOCK:
+                db = _merge_shared_db_locked(payload)
+
+            with SETTINGS_LOCK:
+                acct_store = _load_account_settings_store_locked()
+                incoming_users = _normalize_users_list(payload.get('users'))
+                if incoming_users is not None:
+                    if payload.get('replaceUsers') is True or not acct_store.get('users'):
+                        acct_store['users'] = incoming_users
+                        _save_account_settings_store_locked(acct_store)
+                    else:
+                        existing_by_u = {
+                            str(u.get('username') or '').lower(): u
+                            for u in (acct_store.get('users') or [])
+                            if isinstance(u, dict) and u.get('username')
+                        }
+                        changed_users = False
+                        for u in incoming_users:
+                            uname_k = str(u.get('username') or '').lower()
+                            if uname_k and uname_k not in existing_by_u:
+                                existing_by_u[uname_k] = u
+                                changed_users = True
+                        if changed_users:
+                            acct_store['users'] = list(existing_by_u.values())
+                            _save_account_settings_store_locked(acct_store)
+
+            bridge_cfg = get_bridge_config()
+            self._send_json(200, {
+                'ok': True,
+                'revision': db.get('revision', 0),
+                'updatedAt': db.get('updatedAt', ''),
+                'drinks': db.get('drinks', []),
+                'toppings': db.get('toppings', []),
+                'salesRecords': db.get('salesRecords', []),
+                'auditLogs': db.get('auditLogs', []),
+                'deletedSaleIds': db.get('deletedSaleIds', []),
+                'users': acct_store.get('users', []),
+                'accounts': acct_store.get('accounts', {}),
+                'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
+                'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
+            })
+            return
+
         if clean_path == '/api/account/settings':
             try:
                 payload = self._read_json_body()
