@@ -1172,6 +1172,7 @@
       modifyState: null,
       accountSettings: {},
       syncServerUrl: '',
+      activeBridgeBase: '',
       printer: {
         connected: false,
         usbConnected: false,
@@ -1353,7 +1354,7 @@
       updatePrinterPillDom();
     }
 
-    function getAccountSyncEndpoints() {
+    function getPrintBridgeCandidates() {
       const urls = [];
       const addUrl = (u) => {
         if (!u || typeof u !== 'string') return;
@@ -1362,21 +1363,49 @@
         if (!urls.includes(clean)) urls.push(clean);
       };
 
-      if (!IS_NATIVE_APK && (window.location.port === '8090' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname))) {
+      const isHttpsWeb = !IS_NATIVE_APK && window.location.protocol === 'https:';
+      if (isHttpsWeb) {
+        // Trên HTTPS (vd: github.io), trình duyệt cho phép Mixed-Content tới loopback localhost / 127.0.0.1
+        if (state.activeBridgeBase && (state.activeBridgeBase.includes('localhost') || state.activeBridgeBase.includes('127.0.0.1'))) {
+          addUrl(state.activeBridgeBase);
+        }
+        addUrl('http://localhost:8090');
+        addUrl('http://127.0.0.1:8090');
+        if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
+          const host = state.printer.lanIp.trim();
+          const port = parseInt(state.printer.lanPort, 10) || 8090;
+          addUrl(`http://${host}:${port}`);
+        }
+        return urls;
+      }
+
+      if (
+        !IS_NATIVE_APK &&
+        (window.location.hostname === 'localhost' ||
+          window.location.hostname === '127.0.0.1' ||
+          window.location.port === '8090' ||
+          /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname))
+      ) {
         addUrl(window.location.origin);
+      }
+      if (state.activeBridgeBase) addUrl(state.activeBridgeBase);
+      if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
+        addUrl(`http://${state.printer.lanIp.trim()}:${parseInt(state.printer.lanPort, 10) || 8090}`);
       }
       if (state.syncServerUrl) addUrl(state.syncServerUrl);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
       if (savedSync) addUrl(savedSync);
-      if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
-        addUrl(`http://${state.printer.lanIp.trim()}:${parseInt(state.printer.lanPort, 10) || 8090}`);
-      }
       for (const ip of (state.printer.localLanIps || [])) {
         if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
       }
       addUrl('http://192.168.1.86:8090');
       addUrl('http://localhost:8090');
+      addUrl('http://127.0.0.1:8090');
       return urls;
+    }
+
+    function getAccountSyncEndpoints() {
+      return getPrintBridgeCandidates();
     }
 
     function absorbRemoteAccountPayload(data, { allowUserMerge = true } = {}) {
@@ -4289,24 +4318,37 @@
     // DIRECT USB & WI-FI / LAN THERMAL PRINTER
     // ==========================================
     function getPrintBridgeBase() {
-      if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
-        const host = state.printer.lanIp.trim();
-        const port = parseInt(state.printer.lanPort, 10) || 8090;
-        return `http://${host}:${port}`;
+      if (state.activeBridgeBase) {
+        return state.activeBridgeBase;
       }
-      if (
-        !IS_NATIVE_APK &&
-        (window.location.hostname === 'localhost' ||
-          window.location.hostname === '127.0.0.1' ||
-          window.location.port === '8090' ||
-          /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname))
-      ) {
-        return window.location.origin;
+      const candidates = getPrintBridgeCandidates();
+      return candidates[0] || 'http://localhost:8090';
+    }
+
+    async function fetchPrintBridge(pathAndQuery, options = {}, timeoutMs = 2500) {
+      const candidates = getPrintBridgeCandidates();
+      let lastErr = null;
+      for (const base of candidates) {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        try {
+          const res = await fetch(`${base}${pathAndQuery}`, {
+            ...options,
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          });
+          if (timer) clearTimeout(timer);
+          state.activeBridgeBase = base;
+          if (!state.syncServerUrl) {
+            state.syncServerUrl = base;
+            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+          }
+          return { res, base };
+        } catch (err) {
+          if (timer) clearTimeout(timer);
+          lastErr = err;
+        }
       }
-      if (state.syncServerUrl) {
-        return state.syncServerUrl;
-      }
-      return 'http://localhost:8090';
+      throw lastErr || new Error('Không kết nối được Print Server (port 8090)');
     }
 
     function savePrinterConfig() {
@@ -4341,14 +4383,13 @@
       const p = state.printer;
       const reqMode = p.connectionMode || 'USB';
       const t0 = performance.now();
-      const base = getPrintBridgeBase();
       const qs = new URLSearchParams({
         mode: reqMode,
         lanIp: p.lanIp || '',
         lanPort: String(p.lanPort || (reqMode === 'LAN_DIRECT' ? 9100 : 8090)),
       });
       try {
-        const res = await fetch(`${base}/api/printer/status?${qs.toString()}`);
+        const { res, base } = await fetchPrintBridge(`/api/printer/status?${qs.toString()}`, {}, 2500);
         const data = await res.json();
         if (seq !== _printerStatusSeq) return p.connected;
         const ms = Math.max(1, Math.round(performance.now() - t0));
@@ -4367,7 +4408,7 @@
         if (reqMode === 'LAN_BRIDGE') {
           p.lastStatus = p.connected
             ? `Đã kết nối Wi-Fi LAN (${p.lanIp}:${p.lanPort}) • USB sẵn sàng (${ms} ms)`
-            : `Đã tới server Wi-Fi ${p.lanIp}:${p.lanPort} nhưng máy in USB đang tắt (${ms} ms)`;
+            : `Đã tới server ${base} nhưng máy in USB đang tắt (${ms} ms)`;
         } else if (reqMode === 'LAN_DIRECT') {
           p.lastStatus = p.connected
             ? `Đã kết nối TCP/IP thẳng tới máy in ${p.lanIp}:${p.lanPort} (${ms} ms)`
@@ -4384,8 +4425,8 @@
         p.tcpConnected = false;
         p.devicePath = '';
         p.lastStatus = reqMode === 'LAN_BRIDGE'
-          ? `Không tới được Print Server tại ${base}. Kiểm tra cùng Wi-Fi & cổng 8090.`
-          : 'Chưa chạy usb_print_server.py trên máy tính (port 8090)';
+          ? `Không tới được Print Server (${getPrintBridgeBase()}). Kiểm tra cùng Wi-Fi & cổng 8090.`
+          : 'Chưa chạy usb_print_server.py (port 8090). Mở start_print_server.vbs trên máy tính.';
       }
       updatePrinterPillDom();
       if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
@@ -4399,7 +4440,7 @@
       const p = state.printer;
       const command = forceCommand || p.command || 'ESCPOS';
       try {
-        const res = await fetch(`${getPrintBridgeBase()}/api/printer/print`, {
+        const { res } = await fetchPrintBridge('/api/printer/print', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -4412,7 +4453,7 @@
             orders: records,
             isTest: false,
           }),
-        });
+        }, 6000);
         const data = await res.json();
         if (!res.ok || !data.ok) {
           throw new Error(data.error || `HTTP ${res.status}`);
@@ -4446,7 +4487,7 @@
     async function feedOneLabel() {
       const p = state.printer;
       try {
-        const res = await fetch(`${getPrintBridgeBase()}/api/printer/feed`, {
+        const { res } = await fetchPrintBridge('/api/printer/feed', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -4457,7 +4498,7 @@
             paperSize: p.paperSize,
             customSpecs: p.customSpecs,
           }),
-        });
+        }, 4000);
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         p.lastStatus = `Đã đẩy 1 bước giấy ${data.paperSize} (${data.bytesWritten} bytes)`;
