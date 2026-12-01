@@ -48,9 +48,9 @@ PAPER_PRESETS = {
         'widthMm': 50,
         'heightMm': 30,
         'contentWMm': 44,
-        'contentHMm': 24,
+        'contentHMm': 16,
         'leftOffsetMm': 22,
-        'feedMm': 8,
+        'feedMm': 16,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -59,9 +59,9 @@ PAPER_PRESETS = {
         'widthMm': 40,
         'heightMm': 30,
         'contentWMm': 34,
-        'contentHMm': 24,
+        'contentHMm': 16,
         'leftOffsetMm': 27,
-        'feedMm': 8,
+        'feedMm': 16,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -70,9 +70,9 @@ PAPER_PRESETS = {
         'widthMm': 50,
         'heightMm': 40,
         'contentWMm': 44,
-        'contentHMm': 34,
+        'contentHMm': 26,
         'leftOffsetMm': 22,
-        'feedMm': 8,
+        'feedMm': 16,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -81,9 +81,9 @@ PAPER_PRESETS = {
         'widthMm': 35,
         'heightMm': 22,
         'contentWMm': 30,
-        'contentHMm': 18,
+        'contentHMm': 12,
         'leftOffsetMm': 29,
-        'feedMm': 6,
+        'feedMm': 12,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -200,6 +200,7 @@ user32.DrawTextW.restype = ctypes.c_int
 DT_LEFT = 0x00000000
 DT_RIGHT = 0x00000002
 DT_WORDBREAK = 0x00000010
+DT_CALCRECT = 0x00000400
 DT_NOPREFIX = 0x00000800
 DT_END_ELLIPSIS = 0x00008000
 
@@ -376,12 +377,23 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
     eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
     eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
 
+    legacy_v16_spec = (
+        is_label
+        and specs.get('contentHMm') in (24, 24.0, 34, 34.0, 18, 18.0)
+        and specs.get('feedMm') in (None, 4, 4.0, 6, 6.0, 8, 8.0)
+        and (
+            (paper_key in ('50x30', '40x30') and float(specs.get('contentHMm')) == 24.0)
+            or (paper_key == '50x40' and float(specs.get('contentHMm')) == 34.0)
+            or (paper_key == '35x22' and float(specs.get('contentHMm')) == 18.0)
+        )
+    )
+
     if specs.get('contentWMm') is not None:
         try:
             content_w_mm = max(15.0, min(80.0, float(specs['contentWMm'])))
         except (TypeError, ValueError):
             pass
-    if specs.get('contentHMm') is not None:
+    if specs.get('contentHMm') is not None and not legacy_v16_spec:
         try:
             content_h_mm = max(10.0, min(150.0, float(specs['contentHMm'])))
         except (TypeError, ValueError):
@@ -399,15 +411,20 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
 
     default_feed_mm = max(2.0, (height_mm - content_h_mm) + eff_gap_mm) if is_label else float(preset['feedMm'])
     use_default_feed = specs.get('useDefaultFeed')
-    legacy_feed_6 = (
+    legacy_feed_old = (
         is_label
-        and use_default_feed is None
-        and specs.get('feedMm') is not None
-        and float(specs.get('feedMm')) == 6.0
-        and preset.get('feedMm') == 8
+        and (
+            legacy_v16_spec
+            or (
+                use_default_feed is None
+                and specs.get('feedMm') is not None
+                and float(specs.get('feedMm')) in (6.0, 8.0)
+                and preset.get('feedMm') == 16
+            )
+        )
     )
 
-    if use_default_feed is True or specs.get('feedMm') is None or legacy_feed_6:
+    if use_default_feed is True or specs.get('feedMm') is None or legacy_feed_old:
         eff_feed_mm = default_feed_mm
         use_default_feed_flag = True
     else:
@@ -493,6 +510,14 @@ def _draw_text(hdc, font, text, left, top, right, bottom, flags):
     gdi32.SelectObject(hdc, old)
 
 
+def _measure_text_height(hdc, font, text, max_width, flags):
+    old = gdi32.SelectObject(hdc, font)
+    rect = wintypes.RECT(0, 0, max_width, 0)
+    user32.DrawTextW(hdc, text, -1, ctypes.byref(rect), flags | DT_NOPREFIX | DT_CALCRECT)
+    gdi32.SelectObject(hdc, old)
+    return max(12, rect.bottom - rect.top)
+
+
 def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
     """Render proportional monochrome ticket bitmap matching selected paper geometry."""
     w = geom['contentW']
@@ -525,14 +550,24 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
 
         scale = min(w / 368.0, h / 200.0)
         scale = max(0.72, min(1.35, scale))
+        is_compact = h <= 144
 
-        f_hdr = _make_font(max(12, int(14 * scale)), bold=True)
-        f_small = _make_font(max(11, int(13 * scale)), bold=False)
-        f_cust = _make_font(max(13, int(15 * scale)), bold=True)
-        f_drink = _make_font(max(16, int(19 * scale)), bold=True)
-        f_opt = _make_font(max(12, int(15 * scale)), bold=False)
-        f_total_lbl = _make_font(max(12, int(15 * scale)), bold=True)
-        f_total_val = _make_font(max(17, int(21 * scale)), bold=True)
+        if is_compact:
+            f_hdr = _make_font(13, bold=True)
+            f_small = _make_font(11, bold=False)
+            f_cust = _make_font(12, bold=True)
+            f_drink = _make_font(14, bold=True)
+            f_opt = _make_font(11, bold=False)
+            f_total_lbl = _make_font(12, bold=True)
+            f_total_val = _make_font(15, bold=True)
+        else:
+            f_hdr = _make_font(max(12, int(14 * scale)), bold=True)
+            f_small = _make_font(max(11, int(13 * scale)), bold=False)
+            f_cust = _make_font(max(13, int(15 * scale)), bold=True)
+            f_drink = _make_font(max(16, int(19 * scale)), bold=True)
+            f_opt = _make_font(max(12, int(15 * scale)), bold=False)
+            f_total_lbl = _make_font(max(12, int(15 * scale)), bold=True)
+            f_total_val = _make_font(max(17, int(21 * scale)), bold=True)
 
         pad_x = 8
         created_at = order.get('createdAt') or ''
@@ -543,9 +578,9 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             time_str = datetime.now().strftime('%H:%M %d/%m')
 
         cup_suffix = f' • Ly {cup_index}/{cup_total}' if cup_total > 1 else ''
-        hdr_bottom = max(21, int(22 * scale))
-        _draw_text(hdc, f_hdr, 'CÀ CÊ', pad_x, 2, w // 2 + 12, hdr_bottom, DT_LEFT)
-        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 3, w - pad_x, hdr_bottom, DT_RIGHT)
+        hdr_bottom = 16 if is_compact else max(21, int(22 * scale))
+        _draw_text(hdc, f_hdr, 'CÀ CÊ', pad_x, 1 if is_compact else 2, w // 2 + 12, hdr_bottom, DT_LEFT)
+        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 2 if is_compact else 3, w - pad_x, hdr_bottom, DT_RIGHT)
 
         rule1_y = hdr_bottom + 1
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule1_y, w - pad_x, rule1_y + 2)), black_brush)
@@ -555,8 +590,8 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         pm_raw = str(order.get('paymentMethod') or 'CASH').upper()
         pm_tag = '[CK]' if pm_raw == 'TRANSFER' else '[TM]'
 
-        cust_top = rule1_y + 3
-        cust_h = max(18, int(20 * scale))
+        cust_top = rule1_y + (2 if is_compact else 3)
+        cust_h = 15 if is_compact else max(18, int(20 * scale))
         pm_w = max(46, int(52 * scale))
         _draw_text(
             hdc, f_cust, cust_label,
@@ -570,19 +605,25 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         qty = int(order.get('quantity') or 1)
         drink_name = str(order.get('drinkName') or 'Đồ uống')
         size = str(order.get('size') or 'M')
+        drink_text = f'{qty}x {drink_name} ({size})'
 
-        footer_h = max(30, int(35 * scale))
-        rule2_y = h - footer_h - 3
-        body_top = cust_top + cust_h + 2
-        drink_bottom = min(rule2_y - 32, body_top + int(44 * scale))
+        footer_h = 24 if is_compact else max(30, int(35 * scale))
+        rule2_y = h - footer_h
+        body_top = cust_top + cust_h + (1 if is_compact else 2)
+
+        measured_drink_h = _measure_text_height(
+            hdc, f_drink, drink_text, w - 2 * pad_x, DT_LEFT | DT_WORDBREAK
+        )
+        opt_line_h = 14 if is_compact else max(17, int(19 * scale))
+        reserve_for_opts = (opt_line_h * 2 + 4) if is_compact else 32
+        drink_bottom = min(rule2_y - reserve_for_opts, body_top + measured_drink_h + 1)
 
         _draw_text(
-            hdc, f_drink, f'{qty}x {drink_name} ({size})',
+            hdc, f_drink, drink_text,
             pad_x, body_top, w - pad_x, drink_bottom, DT_LEFT | DT_WORDBREAK
         )
 
-        opt_top = drink_bottom + 2
-        opt_line_h = max(17, int(19 * scale))
+        opt_top = drink_bottom + (1 if is_compact else 2)
         sugar = str(order.get('sugarLevel') or '100%')
         ice = str(order.get('iceLevel') or 'Bình thường')
         _draw_text(
@@ -590,23 +631,23 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             pad_x, opt_top, w - pad_x, min(rule2_y - 2, opt_top + opt_line_h), DT_LEFT | DT_END_ELLIPSIS
         )
 
-        top_top = opt_top + opt_line_h + 1
-        if top_top + 13 < rule2_y:
+        top_top = opt_top + opt_line_h + (1 if is_compact else 1)
+        if top_top + 11 < rule2_y:
             toppings = order.get('toppings') or []
             top_text = '+ ' + ', '.join(str(t) for t in toppings) if toppings else 'Không topping'
             _draw_text(
                 hdc, f_opt, top_text,
-                pad_x, top_top, w - pad_x, rule2_y - 2, DT_LEFT | DT_WORDBREAK
+                pad_x, top_top, w - pad_x, rule2_y - 2, DT_LEFT | DT_END_ELLIPSIS
             )
 
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + 2)), black_brush)
         _draw_text(
             hdc, f_total_lbl, f'TỔNG ({paper_key}):',
-            pad_x, rule2_y + 7, w // 2, h - 2, DT_LEFT
+            pad_x, rule2_y + (4 if is_compact else 7), w // 2, h - 1, DT_LEFT
         )
         _draw_text(
             hdc, f_total_val, format_vnd(order.get('totalAmount', 0)),
-            w // 2 - 20, rule2_y + 4, w - pad_x, h - 2, DT_RIGHT
+            w // 2 - 20, rule2_y + (3 if is_compact else 4), w - pad_x, h - 1, DT_RIGHT
         )
 
         gdi32.GdiFlush()
