@@ -1190,10 +1190,10 @@
     };
 
     const PAPER_PRESETS = {
-      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 8, gapMm: 2, isLabel: true },
-      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 24, leftOffsetMm: 27, feedMm: 8, gapMm: 2, isLabel: true },
-      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 34, leftOffsetMm: 22, feedMm: 8, gapMm: 2, isLabel: true },
-      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 18, leftOffsetMm: 29, feedMm: 6, gapMm: 2, isLabel: true },
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 16, leftOffsetMm: 22, feedMm: 16, gapMm: 2, isLabel: true },
+      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 16, leftOffsetMm: 27, feedMm: 16, gapMm: 2, isLabel: true },
+      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 26, leftOffsetMm: 22, feedMm: 16, gapMm: 2, isLabel: true },
+      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 12, leftOffsetMm: 29, feedMm: 12, gapMm: 2, isLabel: true },
       'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', widthMm: 58, heightMm: 45, contentWMm: 54, contentHMm: 45, leftOffsetMm: 14, feedMm: 6, gapMm: 0, isLabel: false },
       'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', widthMm: 72, heightMm: 50, contentWMm: 68, contentHMm: 50, leftOffsetMm: 0, feedMm: 6, gapMm: 0, isLabel: false },
     };
@@ -1210,11 +1210,22 @@
       let leftOffsetMm = preset.leftOffsetMm;
       let gapMm = preset.gapMm;
 
+      const legacyV16Spec = Boolean(
+        preset.isLabel &&
+        customSpecs &&
+        (
+          (['50x30', '40x30'].includes(paperKey) && Number(customSpecs.contentHMm) === 24) ||
+          (paperKey === '50x40' && Number(customSpecs.contentHMm) === 34) ||
+          (paperKey === '35x22' && Number(customSpecs.contentHMm) === 18)
+        ) &&
+        (customSpecs.feedMm == null || [4, 6, 8].includes(Number(customSpecs.feedMm)))
+      );
+
       if (customSpecs) {
         if (customSpecs.contentWMm != null && !isNaN(customSpecs.contentWMm)) {
           contentWMm = Math.max(15, Math.min(80, Number(customSpecs.contentWMm)));
         }
-        if (customSpecs.contentHMm != null && !isNaN(customSpecs.contentHMm)) {
+        if (customSpecs.contentHMm != null && !isNaN(customSpecs.contentHMm) && !legacyV16Spec) {
           contentHMm = Math.max(10, Math.min(150, Number(customSpecs.contentHMm)));
         }
         if (customSpecs.leftOffsetMm != null && !isNaN(customSpecs.leftOffsetMm)) {
@@ -1230,18 +1241,18 @@
         ? Math.max(2, roundMm((preset.heightMm - contentHMm) + gapMm))
         : preset.feedMm;
 
-      const legacyFeed6 = Boolean(
+      const legacyFeedOld = Boolean(
         preset.isLabel &&
         customSpecs &&
-        customSpecs.useDefaultFeed == null &&
-        customSpecs.feedMm != null &&
-        Number(customSpecs.feedMm) === 6 &&
-        preset.feedMm === 8
+        (
+          legacyV16Spec ||
+          (customSpecs.useDefaultFeed == null && customSpecs.feedMm != null && [6, 8].includes(Number(customSpecs.feedMm)) && preset.feedMm === 16)
+        )
       );
 
       let feedMm = defaultFeedMm;
       let useDefaultFeed = true;
-      if (customSpecs && !legacyFeed6) {
+      if (customSpecs && !legacyFeedOld) {
         if (customSpecs.useDefaultFeed === true || customSpecs.feedMm == null || isNaN(customSpecs.feedMm)) {
           feedMm = defaultFeedMm;
           useDefaultFeed = true;
@@ -1339,11 +1350,14 @@
           }
           if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object') {
             const specsCopy = { ...parsedP.customSpecs };
-            if (
-              ['50x30', '40x30', '50x40'].includes(ps) &&
-              specsCopy.useDefaultFeed == null &&
-              Number(specsCopy.feedMm) === 6
-            ) {
+            const isLegacyPresetHeight = (
+              (['50x30', '40x30'].includes(ps) && Number(specsCopy.contentHMm) === 24 && [6, 8].includes(Number(specsCopy.feedMm))) ||
+              (ps === '50x40' && Number(specsCopy.contentHMm) === 34 && [6, 8].includes(Number(specsCopy.feedMm))) ||
+              (ps === '35x22' && Number(specsCopy.contentHMm) === 18 && [4, 6].includes(Number(specsCopy.feedMm)))
+            );
+            if (isLegacyPresetHeight) {
+              const defPreset = PAPER_PRESETS[ps] || PAPER_PRESETS['50x30'];
+              specsCopy.contentHMm = defPreset.contentHMm;
               specsCopy.useDefaultFeed = true;
               specsCopy.feedMm = computeDefaultGeometry(ps, specsCopy).defaultFeedMm;
             }
