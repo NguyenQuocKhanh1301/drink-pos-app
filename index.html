@@ -457,17 +457,29 @@
       margin-bottom: 8px;
     }
     .cart-items {
-      max-height: 92px;
+      max-height: 132px;
       overflow-y: auto;
       margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
     .cart-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       font-size: 12.5px;
-      padding: 3px 0;
-      gap: 6px;
+      padding: 6px 8px;
+      gap: 8px;
+      border-radius: 10px;
+      border: 1px solid #e3ecea;
+      background: #f9fcfb;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .cart-row:hover {
+      background: var(--primary-light);
+      border-color: var(--primary);
     }
 
     /* Buttons */
@@ -986,6 +998,9 @@
       sales: 'web_pos_sales_v3',
       auditLogs: 'web_pos_audit_logs_v1',
       printerCfg: 'web_pos_printer_cfg_v3',
+      accountSettings: 'web_pos_account_settings_v1',
+      currentUser: 'web_pos_current_user_v1',
+      syncServerUrl: 'web_pos_sync_server_url_v1',
     };
 
     const MENU_CATEGORIES = [
@@ -1155,15 +1170,17 @@
       cart: [],
       sheetState: null,
       modifyState: null,
+      accountSettings: {},
+      syncServerUrl: '',
       printer: {
         connected: false,
         usbConnected: false,
         tcpConnected: false,
-        connectionMode: 'USB', // USB | LAN_BRIDGE | LAN_DIRECT
+        connectionMode: 'LAN_DIRECT', // USB | LAN_BRIDGE | LAN_DIRECT
         expandedMode: null, // null | USB | LAN_BRIDGE | LAN_DIRECT
         isEditingSpecs: false,
-        lanIp: '192.168.1.86',
-        lanPort: 8090,
+        lanIp: '192.168.1.111',
+        lanPort: 9100,
         localLanIps: ['192.168.1.86'],
         devicePath: '',
         printerModel: 'ANTECH AP3120USE',
@@ -1284,6 +1301,200 @@
       return String(pm || 'CASH').toUpperCase() === 'TRANSFER' ? 'Chuyển khoản' : 'Tiền mặt';
     }
 
+    function getActiveAccountKey(usernameOverride = null) {
+      const raw = usernameOverride || (state.currentUser && state.currentUser.username) || 'admin';
+      return String(raw).trim().toLowerCase() || 'admin';
+    }
+
+    function serializePrinterConfig() {
+      return {
+        connectionMode: ['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(state.printer.connectionMode)
+          ? state.printer.connectionMode
+          : 'LAN_DIRECT',
+        lanIp: String(state.printer.lanIp || '').trim() || '192.168.1.111',
+        lanPort: parseInt(state.printer.lanPort, 10) || (state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090),
+        autoPrint: state.printer.autoPrint !== false,
+        command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
+        paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
+        customSpecs: state.printer.customSpecs && state.printer.customSpecs.schemaVersion === 18
+          ? state.printer.customSpecs
+          : null,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    function applyPrinterConfigObject(parsedP, { persistLocal = true } = {}) {
+      if (!parsedP || typeof parsedP !== 'object') return;
+      state.printer.autoPrint = parsedP.autoPrint !== false;
+      state.printer.command = parsedP.command === 'TSPL' ? 'TSPL' : 'ESCPOS';
+      state.printer.paperSize = PAPER_PRESETS[parsedP.paperSize] ? parsedP.paperSize : '50x30';
+      if (['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(parsedP.connectionMode)) {
+        state.printer.connectionMode = parsedP.connectionMode;
+      }
+      if (typeof parsedP.lanIp === 'string' && parsedP.lanIp.trim()) {
+        state.printer.lanIp = parsedP.lanIp.trim();
+      } else {
+        state.printer.lanIp = state.printer.connectionMode === 'LAN_DIRECT' ? '192.168.1.111' : '192.168.1.86';
+      }
+      const parsedPort = parseInt(parsedP.lanPort, 10);
+      if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+        state.printer.lanPort = parsedPort;
+      } else {
+        state.printer.lanPort = state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090;
+      }
+      if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === 18) {
+        state.printer.customSpecs = parsedP.customSpecs;
+      } else {
+        state.printer.customSpecs = null;
+      }
+      if (persistLocal) {
+        localStorage.setItem(STORAGE_KEYS.printerCfg, JSON.stringify(serializePrinterConfig()));
+      }
+      updatePrinterPillDom();
+    }
+
+    function getAccountSyncEndpoints() {
+      const urls = [];
+      const addUrl = (u) => {
+        if (!u || typeof u !== 'string') return;
+        const clean = u.replace(/\/+$/, '');
+        if (!clean.startsWith('http://') && !clean.startsWith('https://')) return;
+        if (!urls.includes(clean)) urls.push(clean);
+      };
+
+      if (!IS_NATIVE_APK && (window.location.port === '8090' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname))) {
+        addUrl(window.location.origin);
+      }
+      if (state.syncServerUrl) addUrl(state.syncServerUrl);
+      const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
+      if (savedSync) addUrl(savedSync);
+      if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
+        addUrl(`http://${state.printer.lanIp.trim()}:${parseInt(state.printer.lanPort, 10) || 8090}`);
+      }
+      for (const ip of (state.printer.localLanIps || [])) {
+        if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
+      }
+      addUrl('http://192.168.1.86:8090');
+      addUrl('http://localhost:8090');
+      return urls;
+    }
+
+    function absorbRemoteAccountPayload(data, { allowUserMerge = true } = {}) {
+      if (!data || !data.ok) return;
+      if (data.accounts && typeof data.accounts === 'object') {
+        for (const [uname, entry] of Object.entries(data.accounts)) {
+          const cleanU = String(uname || '').trim().toLowerCase();
+          if (!cleanU || !entry || typeof entry !== 'object') continue;
+          const pCfg = entry.printer && typeof entry.printer === 'object' ? entry.printer : entry;
+          state.accountSettings[cleanU] = {
+            ...pCfg,
+            updatedAt: entry.updatedAt || pCfg.updatedAt || '',
+          };
+        }
+        localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+      }
+      if (allowUserMerge && Array.isArray(data.users) && data.users.length > 0 && !isAdmin()) {
+        const merged = data.users.slice();
+        if (!merged.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
+          merged.unshift(structuredClone(DEFAULT_ADMIN));
+        }
+        state.users = merged;
+        localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
+      }
+    }
+
+    async function fetchAccountSettingsFromServer(username = '') {
+      const endpoints = getAccountSyncEndpoints();
+      const qs = username ? `?username=${encodeURIComponent(String(username).trim().toLowerCase())}` : '';
+      for (const base of endpoints) {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 1800) : null;
+        try {
+          const res = await fetch(`${base}/api/account/settings${qs}`, ctrl ? { signal: ctrl.signal } : undefined);
+          if (timer) clearTimeout(timer);
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (data && data.ok) {
+            state.syncServerUrl = base;
+            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+            absorbRemoteAccountPayload(data);
+            return data;
+          }
+        } catch (_) {
+          if (timer) clearTimeout(timer);
+        }
+      }
+      return null;
+    }
+
+    async function syncAccountSettingsToServer(includeUsers = false, usernameOverride = null) {
+      const uname = getActiveAccountKey(usernameOverride);
+      const cfg = serializePrinterConfig();
+      const bodyObj = {
+        username: uname,
+        printer: cfg,
+      };
+      if (includeUsers || isAdmin()) {
+        bodyObj.users = state.users;
+      }
+      const endpoints = getAccountSyncEndpoints();
+      for (const base of endpoints) {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
+        try {
+          const res = await fetch(`${base}/api/account/settings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyObj),
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          });
+          if (timer) clearTimeout(timer);
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (data && data.ok) {
+            state.syncServerUrl = base;
+            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+            absorbRemoteAccountPayload(data, { allowUserMerge: false });
+            return data;
+          }
+        } catch (_) {
+          if (timer) clearTimeout(timer);
+        }
+      }
+      return null;
+    }
+
+    async function applyAccountSettingsForUser(username, { syncRemote = true } = {}) {
+      const uname = getActiveAccountKey(username);
+      const localEntry = state.accountSettings[uname];
+      if (localEntry && typeof localEntry === 'object') {
+        applyPrinterConfigObject(localEntry);
+      }
+
+      if (!syncRemote) return;
+      const remoteData = await fetchAccountSettingsFromServer(uname);
+      if (remoteData && remoteData.ok && remoteData.printer) {
+        const prevSerialized = JSON.stringify(serializePrinterConfig());
+        state.accountSettings[uname] = {
+          ...remoteData.printer,
+          updatedAt: remoteData.updatedAt || new Date().toISOString(),
+        };
+        localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+        applyPrinterConfigObject(remoteData.printer);
+
+        if (!remoteData.hasSavedAccount && localEntry) {
+          // Tài khoản đã có setting cục bộ trước khi đồng bộ server -> đẩy lên server
+          applyPrinterConfigObject(localEntry);
+          syncAccountSettingsToServer(isAdmin(), uname);
+        } else if (JSON.stringify(serializePrinterConfig()) !== prevSerialized) {
+          if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+            renderPrinterDialogContent();
+          }
+        }
+      }
+      checkPrinterStatus(true);
+    }
+
     function loadStorage() {
       localStorage.removeItem('web_pos_drinks_v1');
       localStorage.removeItem('web_pos_toppings_v1');
@@ -1300,38 +1511,26 @@
       const s = localStorage.getItem(STORAGE_KEYS.sales);
       const a = localStorage.getItem(STORAGE_KEYS.auditLogs);
       const p = localStorage.getItem(STORAGE_KEYS.printerCfg);
+      const acctRaw = localStorage.getItem(STORAGE_KEYS.accountSettings);
+      const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
+      const curUserRaw = localStorage.getItem(STORAGE_KEYS.currentUser);
 
-      const curHost = window.location.hostname;
-      if (curHost && curHost !== 'localhost' && curHost !== '127.0.0.1' && /^\d+\.\d+\.\d+\.\d+$/.test(curHost)) {
-        state.printer.lanIp = curHost;
-        state.printer.connectionMode = 'LAN_BRIDGE';
-        state.printer.lanPort = Number(window.location.port) || 8090;
+      if (savedSync) {
+        state.syncServerUrl = savedSync;
+      }
+
+      if (acctRaw) {
+        try {
+          const parsedAcct = JSON.parse(acctRaw);
+          if (parsedAcct && typeof parsedAcct === 'object') {
+            state.accountSettings = parsedAcct;
+          }
+        } catch (_) {}
       }
 
       if (p) {
         try {
-          const parsedP = JSON.parse(p);
-          state.printer.autoPrint = parsedP.autoPrint !== false;
-          state.printer.command = parsedP.command === 'TSPL' ? 'TSPL' : 'ESCPOS';
-          const ps = PAPER_PRESETS[parsedP.paperSize] ? parsedP.paperSize : '50x30';
-          state.printer.paperSize = ps;
-          if (['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(parsedP.connectionMode)) {
-            state.printer.connectionMode = parsedP.connectionMode;
-          }
-          if (typeof parsedP.lanIp === 'string' && parsedP.lanIp.trim()) {
-            state.printer.lanIp = parsedP.lanIp.trim();
-          }
-          const parsedPort = parseInt(parsedP.lanPort, 10);
-          if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
-            state.printer.lanPort = parsedPort;
-          } else {
-            state.printer.lanPort = state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090;
-          }
-          if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object') {
-            state.printer.customSpecs = parsedP.customSpecs.schemaVersion === 18
-              ? parsedP.customSpecs
-              : null;
-          }
+          applyPrinterConfigObject(JSON.parse(p), { persistLocal: false });
         } catch (_) {}
       }
 
@@ -1339,6 +1538,24 @@
       if (!state.users.some((x) => x.username.toLowerCase() === 'admin')) {
         state.users.unshift(structuredClone(DEFAULT_ADMIN));
       }
+
+      if (curUserRaw) {
+        try {
+          const parsedU = JSON.parse(curUserRaw);
+          const uname = String((parsedU && parsedU.username) || '').trim().toLowerCase();
+          const matched = state.users.find((x) => x.username.toLowerCase() === uname && x.isActive);
+          if (matched) {
+            state.currentUser = matched;
+            const userAcctCfg = state.accountSettings[uname];
+            if (userAcctCfg && typeof userAcctCfg === 'object') {
+              applyPrinterConfigObject(userAcctCfg, { persistLocal: true });
+            }
+          } else {
+            localStorage.removeItem(STORAGE_KEYS.currentUser);
+          }
+        } catch (_) {}
+      }
+
       const parsedDrinks = d ? JSON.parse(d) : [];
       state.drinks = (Array.isArray(parsedDrinks) && parsedDrinks.length > 0
         ? parsedDrinks
@@ -1366,7 +1583,7 @@
 
     function updateBadge() {
       const badge = document.getElementById('historyBadge');
-      if (!isAdmin()) {
+      if (!state.currentUser) {
         badge.style.display = 'none';
         return;
       }
@@ -1423,13 +1640,18 @@
     // ==========================================
     // AUTHENTICATION & RBAC
     // ==========================================
-    function handleLoginSubmit(e) {
+    async function handleLoginSubmit(e) {
       if (e) e.preventDefault();
       const username = document.getElementById('loginUsername').value.trim().toLowerCase();
       const password = document.getElementById('loginPassword').value;
       const errEl = document.getElementById('loginError');
 
-      const found = state.users.find((u) => u.username.toLowerCase() === username && u.password === password);
+      let found = state.users.find((u) => u.username.toLowerCase() === username && u.password === password);
+      if (!found) {
+        // Thử đồng bộ danh sách tài khoản từ server trong trường hợp Admin vừa tạo tài khoản từ thiết bị khác
+        await fetchAccountSettingsFromServer(username);
+        found = state.users.find((u) => u.username.toLowerCase() === username && u.password === password);
+      }
       if (!found) {
         errEl.textContent = 'Sai tên đăng nhập hoặc mật khẩu';
         errEl.style.display = 'block';
@@ -1445,8 +1667,13 @@
       state.currentTab = 0;
       state.sessionOrderIds = [];
       state.cart = [];
+      localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: found.username }));
+      await applyAccountSettingsForUser(found.username, { syncRemote: true });
+      if (found.role === 'admin') {
+        syncAccountSettingsToServer(true, found.username);
+      }
       render();
-      showSnackbar(`Xin chào ${found.displayName} (${found.role === 'admin' ? 'Admin' : 'Nhân viên'})`);
+      showSnackbar(`Xin chào ${found.displayName} • Đã đồng bộ cấu hình @${found.username}`);
     }
 
     function logoutUser() {
@@ -1454,6 +1681,7 @@
       state.currentTab = 0;
       state.sessionOrderIds = [];
       state.cart = [];
+      localStorage.removeItem(STORAGE_KEYS.currentUser);
       closeCustomizeSheet();
       closeEditDialog();
       render();
@@ -1461,14 +1689,15 @@
 
     function switchTab(idx) {
       if (!isAdmin()) {
-        state.currentTab = 0;
+        state.currentTab = idx === 2 ? 2 : 0;
       } else {
         state.currentTab = idx;
       }
-      document.querySelectorAll('.nav-item').forEach((btn, i) => {
-        btn.classList.toggle('active', i === state.currentTab);
+      document.querySelectorAll('.nav-item').forEach((btn) => {
+        const tabIdx = Number(btn.dataset.tab);
+        btn.classList.toggle('active', tabIdx === state.currentTab);
         const icon = btn.querySelector('.material-symbols-rounded');
-        icon.classList.toggle('icon-filled', i === state.currentTab);
+        if (icon) icon.classList.toggle('icon-filled', tabIdx === state.currentTab);
       });
       render();
     }
@@ -1627,16 +1856,30 @@
       }
 
       appBarEl.style.display = 'flex';
-      // Phân quyền: Nhân viên KHÔNG có thanh điều hướng sang DB / Báo cáo / Giá / Tài khoản
+      // Phân quyền: Nhân viên truy cập Chọn món (tab 0) và Lịch sử DB chỉ xem & in (tab 2)
       if (!isAdmin()) {
-        state.currentTab = 0;
-        navEl.style.display = 'none';
+        if (state.currentTab !== 0 && state.currentTab !== 2) {
+          state.currentTab = 0;
+        }
+        navEl.style.display = 'grid';
+        navEl.style.gridTemplateColumns = 'repeat(2, 1fr)';
+        document.querySelectorAll('.nav-item').forEach((btn) => {
+          const tabIdx = Number(btn.dataset.tab);
+          const allowed = tabIdx === 0 || tabIdx === 2;
+          btn.style.display = allowed ? 'flex' : 'none';
+          btn.classList.toggle('active', tabIdx === state.currentTab);
+          const icon = btn.querySelector('.material-symbols-rounded');
+          if (icon) icon.classList.toggle('icon-filled', tabIdx === state.currentTab);
+        });
       } else {
         navEl.style.display = 'grid';
-        document.querySelectorAll('.nav-item').forEach((btn, i) => {
-          btn.classList.toggle('active', i === state.currentTab);
+        navEl.style.gridTemplateColumns = 'repeat(5, 1fr)';
+        document.querySelectorAll('.nav-item').forEach((btn) => {
+          const tabIdx = Number(btn.dataset.tab);
+          btn.style.display = 'flex';
+          btn.classList.toggle('active', tabIdx === state.currentTab);
           const icon = btn.querySelector('.material-symbols-rounded');
-          icon.classList.toggle('icon-filled', i === state.currentTab);
+          if (icon) icon.classList.toggle('icon-filled', tabIdx === state.currentTab);
         });
       }
 
@@ -1689,9 +1932,9 @@
         document.getElementById('mainFabIcon').textContent = 'add';
         document.getElementById('mainFabLabel').textContent = 'Thêm mới';
         renderMenuPriceScreen(bodyEl);
-      } else if (state.currentTab === 2 && isAdmin()) {
-        titleEl.textContent = 'Lịch Sử DB & Audit';
-        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
+      } else if (state.currentTab === 2) {
+        titleEl.textContent = isAdmin() ? 'Lịch Sử DB & Audit' : 'Lịch Sử DB (Chỉ xem & In)';
+        actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${userChipHtml}${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         renderHistoryScreen(bodyEl);
       } else if (state.currentTab === 3 && isAdmin()) {
         titleEl.textContent = 'Báo Cáo Doanh Thu';
@@ -2018,6 +2261,7 @@
               <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px">
                 <span class="material-symbols-rounded" style="color:var(--primary)">shopping_bag</span>
                 Đơn đang chọn (${state.cart.length} món)
+                <span style="font-size:10.5px;font-weight:600;color:var(--text-muted)">• Chạm món để sửa</span>
               </div>
               <button class="btn-text" onclick="clearCart()">Xoá giỏ</button>
             </div>
@@ -2025,17 +2269,25 @@
               ${custText} • ${formatPaymentMethod(state.currentPaymentMethod)}
             </div>
             <div class="cart-items">
-              ${state.cart.map((item, idx) => `
-                <div class="cart-row">
-                  <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                    ${item.quantity}x ${escapeHtml(item.drinkName)} (${item.size})
-                  </span>
-                  <strong>${formatVnd(item.totalAmount)}</strong>
-                  <button class="icon-btn" style="width:24px;height:24px" onclick="removeCartItem(${idx})">
-                    <span class="material-symbols-rounded" style="font-size:16px">close</span>
-                  </button>
-                </div>
-              `).join('')}
+              ${state.cart.map((item, idx) => {
+                const optSummary = `Đường ${item.sugarLevel} • ${item.iceLevel}${item.toppings && item.toppings.length ? ' • +' + item.toppings.join(', ') : ''}`;
+                return `
+                  <div class="cart-row" data-cart-idx="${idx}" onclick="openEditCartItemSheet(${idx})" title="Bấm để sửa món này trước khi lưu">
+                    <div style="flex:1;min-width:0">
+                      <div style="display:flex;align-items:center;gap:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700">
+                        <span style="overflow:hidden;text-overflow:ellipsis">${item.quantity}x ${escapeHtml(item.drinkName)} (${item.size})</span>
+                        <span class="material-symbols-rounded" style="font-size:14px;color:var(--primary);flex-shrink:0">edit</span>
+                      </div>
+                      <div style="font-size:10.8px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                        ${escapeHtml(optSummary)}
+                      </div>
+                    </div>
+                    <strong style="white-space:nowrap">${formatVnd(item.totalAmount)}</strong>
+                    <button class="icon-btn" title="Xoá món khỏi giỏ" style="width:24px;height:24px;flex-shrink:0" onclick="event.stopPropagation(); removeCartItem(${idx})">
+                      <span class="material-symbols-rounded" style="font-size:16px">close</span>
+                    </button>
+                  </div>`;
+              }).join('')}
             </div>
             <button class="btn-primary" style="width:100%" onclick="saveCartToDatabase()">
               <span class="material-symbols-rounded" style="font-size:18px">check_circle</span>
@@ -2165,6 +2417,11 @@
             <span class="material-symbols-rounded" style="font-size:20px">warning</span>
             <span>Kiểm toán Plan 1: ${auditCount} lần sửa/huỷ • Giảm trừ: ${formatVnd(reducedAmount)}</span>
           </div>` : ''}
+        ${!isAdmin() ? `
+          <div id="staffHistoryReadonlyBanner" style="margin:0 14px 8px;padding:8px 12px;border-radius:10px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:8px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Chế độ Nhân viên: Xem Lịch sử DB &amp; In bill (Không có quyền sửa hoặc xoá đơn)</span>
+          </div>` : ''}
         <div style="display:flex;gap:6px;padding:0 14px;flex-wrap:wrap">
           <button class="chip ${state.historyFilter === 'ALL' ? 'selected' : ''}" onclick="state.historyFilter='ALL';render()">Tất cả (${allRecords.length})</button>
           <button class="chip ${state.historyFilter === 'ACTIVE' ? 'selected' : ''}" onclick="state.historyFilter='ACTIVE';render()">Hiệu lực (${activeRecords.length})</button>
@@ -2191,17 +2448,22 @@
                   </span>
                   <div style="display:flex;align-items:center;gap:4px">
                     <span class="status-badge ${badgeClass}">${badgeText}</span>
-                    <button class="icon-btn" style="padding:3px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')">
-                      <span class="material-symbols-rounded" style="font-size:17px;color:var(--indigo)">print</span>
-                    </button>
                     ${isAdmin() ? `
+                      <button class="icon-btn" style="padding:3px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')">
+                        <span class="material-symbols-rounded" style="font-size:17px;color:var(--indigo)">print</span>
+                      </button>
                       <button class="icon-btn" style="padding:3px" title="Admin sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')">
                         <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span>
                       </button>
                       <button class="icon-btn" style="padding:3px" title="Admin xoá bản ghi DB" onclick="openAdminDeleteDbDialog('${rec.id}')">
                         <span class="material-symbols-rounded" style="font-size:17px;color:var(--danger)">delete</span>
                       </button>
-                    ` : ''}
+                    ` : `
+                      <button class="btn-tonal history-print-btn" style="padding:4px 9px;font-size:11.5px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')">
+                        <span class="material-symbols-rounded" style="font-size:15px">print</span>
+                        In
+                      </button>
+                    `}
                   </div>
                 </div>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
@@ -3006,9 +3268,59 @@
     function openCustomizeSheet(drinkId) {
       const drink = state.drinks.find((d) => d.id === drinkId);
       if (!drink) return;
-      state.sheetState = { drink, size: 'M', sugar: '100%', ice: 'Bình thường', toppingIds: new Set(), quantity: 1 };
+      state.sheetState = {
+        drink,
+        size: 'M',
+        sugar: '100%',
+        ice: 'Bình thường',
+        toppingIds: new Set(),
+        quantity: 1,
+        editingCartIndex: null,
+      };
       renderCustomizeSheet();
       document.getElementById('customizeOverlay').classList.add('open');
+    }
+
+    function openEditCartItemSheet(cartIndex) {
+      const idx = Number(cartIndex);
+      if (isNaN(idx) || idx < 0 || idx >= state.cart.length) return;
+      const item = state.cart[idx];
+      const matchedDrink = state.drinks.find((d) => d.id === item.drinkId)
+        || state.drinks.find((d) => d.name === item.drinkName)
+        || {
+          id: item.drinkId || 'custom',
+          category: 'Khác',
+          name: item.drinkName,
+          basePrice: Math.round((item.totalAmount || 0) / Math.max(1, item.quantity || 1)),
+          sizeLExtra: item.size === 'L' ? 5000 : 0,
+          isActive: true,
+        };
+      const itemTops = Array.isArray(item.toppings) ? item.toppings : [];
+      const topIds = new Set(
+        state.toppings.filter((t) => itemTops.includes(t.name)).map((t) => t.id)
+      );
+      state.sheetState = {
+        drink: matchedDrink,
+        size: matchedDrink.sizeLExtra > 0 && item.size === 'L' ? 'L' : 'M',
+        sugar: item.sugarLevel || '100%',
+        ice: item.iceLevel || 'Bình thường',
+        toppingIds: topIds,
+        quantity: Math.max(1, item.quantity || 1),
+        editingCartIndex: idx,
+      };
+      renderCustomizeSheet();
+      document.getElementById('customizeOverlay').classList.add('open');
+    }
+
+    function changeSheetDrink(drinkId) {
+      if (!state.sheetState) return;
+      const nextDrink = state.drinks.find((d) => d.id === drinkId);
+      if (!nextDrink) return;
+      state.sheetState.drink = nextDrink;
+      if (!(nextDrink.sizeLExtra > 0)) {
+        state.sheetState.size = 'M';
+      }
+      renderCustomizeSheet();
     }
 
     function closeCustomizeSheet() {
@@ -3030,15 +3342,31 @@
       if (!st) return;
       const { total } = computeSheetTotal();
       const activeToppings = state.toppings.filter((t) => t.isActive);
+      const isEditingCart = typeof st.editingCartIndex === 'number' && st.editingCartIndex >= 0;
+      const selectableDrinks = state.drinks.filter((d) => d.isActive || d.id === st.drink.id);
 
       document.getElementById('customizeSheet').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
           <div>
-            <span class="drink-cat-badge" style="display:inline-block;margin-bottom:4px">${escapeHtml(st.drink.category || 'Khác')}</span>
+            ${isEditingCart ? `
+              <span class="status-badge badge-adjusted" style="display:inline-block;margin-bottom:4px">
+                ĐANG SỬA MÓN TRONG GIỎ (#${st.editingCartIndex + 1})
+              </span>
+            ` : `
+              <span class="drink-cat-badge" style="display:inline-block;margin-bottom:4px">${escapeHtml(st.drink.category || 'Khác')}</span>
+            `}
             <h2 style="font-size:18px;font-weight:800">${escapeHtml(st.drink.name)}</h2>
           </div>
           <button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button>
         </div>
+        ${isEditingCart ? `
+          <div style="margin-bottom:10px">
+            <label style="display:block;font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:4px">Đổi sang món khác (nếu cần)</label>
+            <select class="select-box" id="sheetEditDrinkSelect" style="padding:8px 10px;font-size:12.5px" onchange="changeSheetDrink(this.value)">
+              ${selectableDrinks.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === st.drink.id ? 'selected' : ''}>${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
         <hr style="border:none;border-top:1px solid var(--border);margin-bottom:12px" />
         <strong style="font-size:13px">1. Chọn Size</strong>
         ${st.drink.sizeLExtra > 0 ? `
@@ -3092,10 +3420,23 @@
             <option value="TRANSFER" ${state.currentPaymentMethod === 'TRANSFER' ? 'selected' : ''}>Chuyển khoản</option>
           </select>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <button class="btn-outlined" onclick="addSheetToCart()"><span class="material-symbols-rounded" style="font-size:18px">add_shopping_cart</span>Thêm vào giỏ</button>
-          <button class="btn-primary" onclick="saveSheetImmediately()"><span class="material-symbols-rounded" style="font-size:18px">save</span>Lưu đơn ngay</button>
-        </div>`;
+        ${isEditingCart ? `
+          <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:10px">
+            <button class="btn-outlined" style="color:var(--danger);border-color:var(--danger)" onclick="removeCartItemFromSheet()">
+              <span class="material-symbols-rounded" style="font-size:18px">delete</span>
+              Xoá khỏi giỏ
+            </button>
+            <button class="btn-primary" id="btnSaveCartItemEdit" onclick="saveCartItemEdit()">
+              <span class="material-symbols-rounded" style="font-size:18px">check_circle</span>
+              Cập nhật món
+            </button>
+          </div>
+        ` : `
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <button class="btn-outlined" onclick="addSheetToCart()"><span class="material-symbols-rounded" style="font-size:18px">add_shopping_cart</span>Thêm vào giỏ</button>
+            <button class="btn-primary" onclick="saveSheetImmediately()"><span class="material-symbols-rounded" style="font-size:18px">save</span>Lưu đơn ngay</button>
+          </div>
+        `}`;
     }
 
     function onSheetCustomerInput(val) {
@@ -3125,6 +3466,7 @@
       return {
         id: 'sale-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
         createdAt: new Date().toISOString(),
+        drinkId: st.drink.id,
         drinkName: st.drink.name,
         size: st.size,
         sugarLevel: st.sugar,
@@ -3144,6 +3486,36 @@
         adjustedAt: null,
         adjustedBy: null,
       };
+    }
+
+    function saveCartItemEdit() {
+      const st = state.sheetState;
+      if (!st || typeof st.editingCartIndex !== 'number') return;
+      const idx = st.editingCartIndex;
+      if (idx < 0 || idx >= state.cart.length) {
+        closeCustomizeSheet();
+        return;
+      }
+      const existing = state.cart[idx];
+      const nextRec = buildRecordFromSheet();
+      nextRec.id = existing.id || nextRec.id;
+      nextRec.createdAt = existing.createdAt || nextRec.createdAt;
+      state.cart[idx] = nextRec;
+      closeCustomizeSheet();
+      render();
+      showSnackbar(`Đã cập nhật món ${nextRec.quantity}x ${nextRec.drinkName} trong giỏ`);
+    }
+
+    function removeCartItemFromSheet() {
+      const st = state.sheetState;
+      if (!st || typeof st.editingCartIndex !== 'number') return;
+      const idx = st.editingCartIndex;
+      closeCustomizeSheet();
+      if (idx >= 0 && idx < state.cart.length) {
+        state.cart.splice(idx, 1);
+        render();
+        showSnackbar('Đã xoá món khỏi giỏ hàng');
+      }
     }
 
     function addSheetToCart() {
@@ -3552,6 +3924,7 @@
         createdAt: new Date().toISOString(),
       });
       saveStorage();
+      syncAccountSettingsToServer(true);
       closeEditDialog();
       render();
       showSnackbar(`Đã tạo tài khoản nhân viên @${username}`);
@@ -3563,6 +3936,7 @@
       if (!u || u.role === 'admin') return;
       u.isActive = !u.isActive;
       saveStorage();
+      syncAccountSettingsToServer(true);
       render();
     }
 
@@ -3570,6 +3944,7 @@
       if (!isAdmin()) return;
       state.users = state.users.filter((x) => x.id !== userId || x.role === 'admin');
       saveStorage();
+      syncAccountSettingsToServer(true);
       render();
     }
 
@@ -3923,26 +4298,24 @@
         !IS_NATIVE_APK &&
         (window.location.hostname === 'localhost' ||
           window.location.hostname === '127.0.0.1' ||
-          window.location.port === '8090')
+          window.location.port === '8090' ||
+          /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname))
       ) {
         return window.location.origin;
+      }
+      if (state.syncServerUrl) {
+        return state.syncServerUrl;
       }
       return 'http://localhost:8090';
     }
 
     function savePrinterConfig() {
-      localStorage.setItem(
-        STORAGE_KEYS.printerCfg,
-        JSON.stringify({
-          connectionMode: state.printer.connectionMode,
-          lanIp: state.printer.lanIp,
-          lanPort: state.printer.lanPort,
-          autoPrint: state.printer.autoPrint,
-          command: state.printer.command,
-          paperSize: state.printer.paperSize,
-          customSpecs: state.printer.customSpecs,
-        })
-      );
+      const cfg = serializePrinterConfig();
+      localStorage.setItem(STORAGE_KEYS.printerCfg, JSON.stringify(cfg));
+      const uname = getActiveAccountKey();
+      state.accountSettings[uname] = cfg;
+      localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+      syncAccountSettingsToServer(isAdmin(), uname);
     }
 
     function updatePrinterPillDom() {
@@ -4317,7 +4690,11 @@
 
     function renderModeConfigPanelHtml(p, specs) {
       if (!p.expandedMode) return '';
-      const ipCandidates = Array.from(new Set([...(p.localLanIps || []), '192.168.1.86', 'localhost'])).filter(Boolean);
+      const isDirect = p.expandedMode === 'LAN_DIRECT';
+      const defaultCandidates = isDirect
+        ? ['192.168.1.111', ...(p.localLanIps || []), '192.168.1.86']
+        : [...(p.localLanIps || []), '192.168.1.86', 'localhost'];
+      const ipCandidates = Array.from(new Set(defaultCandidates)).filter(Boolean);
       if (p.expandedMode === 'USB') {
         return `
           <div id="modeConfigPanel" style="padding:9px 10px;border-radius:12px;border:1px solid var(--primary);background:#f2fbf9;margin-bottom:9px">
@@ -4336,7 +4713,6 @@
           </div>`;
       }
 
-      const isDirect = p.expandedMode === 'LAN_DIRECT';
       return `
         <div id="modeConfigPanel" style="padding:9px 10px;border-radius:12px;border:1px solid var(--primary);background:#f2fbf9;margin-bottom:9px">
           <div style="font-size:11.5px;font-weight:800;color:var(--primary-dark);margin-bottom:6px;display:flex;align-items:center;gap:6px">
@@ -4551,6 +4927,12 @@
           Đẩy 1 tem / Căn mép (${escapeHtml(p.paperSize)})
         </button>
 
+        <div style="padding:7px 10px;border-radius:10px;margin-bottom:9px;background:#e8f6f4;border:1px solid #b2dfdb;font-size:11px;color:var(--primary-dark);display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <span>
+            <strong>Đồng bộ tài khoản:</strong> <code>@${escapeHtml(getActiveAccountKey())}</code> • Tự động lưu theo tài khoản trên nhiều thiết bị
+          </span>
+        </div>
+
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
           <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap (${escapeHtml(p.paperSize)})</div>
           <img src="${previewUrl}" alt="Mẫu tem in" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" onerror="this.style.display='none'" />
@@ -4568,7 +4950,11 @@
     // Boot
     loadStorage();
     render();
-    checkPrinterStatus(false);
+    if (state.currentUser) {
+      applyAccountSettingsForUser(state.currentUser.username, { syncRemote: true });
+    } else {
+      fetchAccountSettingsFromServer('').then(() => checkPrinterStatus(false));
+    }
   </script>
 </body>
 </html>
