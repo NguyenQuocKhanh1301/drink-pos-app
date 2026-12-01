@@ -985,7 +985,7 @@
       toppings: 'web_pos_toppings_v3',
       sales: 'web_pos_sales_v3',
       auditLogs: 'web_pos_audit_logs_v1',
-      printerCfg: 'web_pos_printer_cfg_v2',
+      printerCfg: 'web_pos_printer_cfg_v3',
     };
 
     const MENU_CATEGORIES = [
@@ -1189,12 +1189,12 @@
     };
 
     const PAPER_PRESETS = {
-      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, leftOffsetMm: 8, gapMm: 2, isLabel: true },
-      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, leftOffsetMm: 12, gapMm: 2, isLabel: true },
-      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, leftOffsetMm: 8, gapMm: 2, isLabel: true },
-      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, leftOffsetMm: 14, gapMm: 2, isLabel: true },
-      'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', widthMm: 58, heightMm: 45, leftOffsetMm: 4, gapMm: 0, isLabel: false },
-      'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', widthMm: 72, heightMm: 50, leftOffsetMm: 0, gapMm: 0, isLabel: false },
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 6, gapMm: 2, isLabel: true },
+      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 24, leftOffsetMm: 27, feedMm: 6, gapMm: 2, isLabel: true },
+      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 34, leftOffsetMm: 22, feedMm: 6, gapMm: 2, isLabel: true },
+      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 18, leftOffsetMm: 29, feedMm: 4, gapMm: 2, isLabel: true },
+      'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', widthMm: 58, heightMm: 45, contentWMm: 54, contentHMm: 45, leftOffsetMm: 14, feedMm: 6, gapMm: 0, isLabel: false },
+      'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', widthMm: 72, heightMm: 50, contentWMm: 68, contentHMm: 50, leftOffsetMm: 0, feedMm: 6, gapMm: 0, isLabel: false },
     };
 
     function computeDefaultGeometry(paperKey, customSpecs = null) {
@@ -1202,31 +1202,36 @@
       const dpi = customSpecs && customSpecs.dpi ? Math.max(100, Math.min(600, parseInt(customSpecs.dpi, 10) || 203)) : 203;
       const dpm = Math.max(4, Math.round(dpi / 25.4));
       const round8 = (v) => Math.max(8, Math.floor(Math.round(v) / 8) * 8);
-      const effOffset = preset.leftOffsetMm;
-      const effGap = preset.gapMm;
-      let contentW = Math.max(240, round8((preset.widthMm - 4) * dpm));
-      let contentH = preset.isLabel
-        ? Math.max(144, round8((preset.heightMm - 5) * dpm))
-        : Math.max(280, round8(preset.heightMm * dpm));
-      let offsetDots = Math.max(0, Math.floor(Math.round(effOffset * dpm) / 8) * 8);
-      let feedDots = preset.isLabel
-        ? Math.max(0, Math.round((preset.heightMm + effGap) * dpm) - contentH)
-        : 48;
+      const roundMm = (v) => Math.round(Number(v) * 10) / 10;
+
+      let contentWMm = preset.contentWMm;
+      let contentHMm = preset.contentHMm;
+      let leftOffsetMm = preset.leftOffsetMm;
+      let feedMm = preset.feedMm;
+      let gapMm = preset.gapMm;
 
       if (customSpecs) {
-        if (customSpecs.contentW != null && !isNaN(customSpecs.contentW)) {
-          contentW = round8(Math.max(120, Math.min(640, parseInt(customSpecs.contentW, 10))));
+        if (customSpecs.contentWMm != null && !isNaN(customSpecs.contentWMm)) {
+          contentWMm = Math.max(15, Math.min(80, Number(customSpecs.contentWMm)));
         }
-        if (customSpecs.contentH != null && !isNaN(customSpecs.contentH)) {
-          contentH = round8(Math.max(80, Math.min(1200, parseInt(customSpecs.contentH, 10))));
+        if (customSpecs.contentHMm != null && !isNaN(customSpecs.contentHMm)) {
+          contentHMm = Math.max(10, Math.min(150, Number(customSpecs.contentHMm)));
         }
-        if (customSpecs.offsetDots != null && !isNaN(customSpecs.offsetDots)) {
-          offsetDots = Math.max(0, Math.min(240, Math.floor(parseInt(customSpecs.offsetDots, 10) / 8) * 8));
+        if (customSpecs.leftOffsetMm != null && !isNaN(customSpecs.leftOffsetMm)) {
+          leftOffsetMm = Math.max(0, Math.min(35, Number(customSpecs.leftOffsetMm)));
         }
-        if (customSpecs.feedDots != null && !isNaN(customSpecs.feedDots)) {
-          feedDots = Math.max(0, Math.min(400, parseInt(customSpecs.feedDots, 10)));
+        if (customSpecs.feedMm != null && !isNaN(customSpecs.feedMm)) {
+          feedMm = Math.max(0, Math.min(50, Number(customSpecs.feedMm)));
+        }
+        if (customSpecs.gapMm != null && !isNaN(customSpecs.gapMm)) {
+          gapMm = Math.max(0, Math.min(20, Number(customSpecs.gapMm)));
         }
       }
+
+      const contentW = Math.max(120, Math.min(640, round8(contentWMm * dpm)));
+      const contentH = Math.max(80, Math.min(1200, round8(contentHMm * dpm)));
+      const offsetDots = Math.max(0, Math.min(320, Math.floor(Math.round(leftOffsetMm * dpm) / 8) * 8));
+      const feedDots = Math.max(0, Math.min(500, Math.round((feedMm + gapMm) * dpm)));
 
       const headWidthMm = customSpecs && customSpecs.headWidthMm
         ? Math.max(20, Math.min(120, Number(customSpecs.headWidthMm)))
@@ -1235,7 +1240,22 @@
         ? String(customSpecs.maxSpeed).trim()
         : (state.printer.hardwareSpecs.maxSpeed || '125 - 150 mm/s');
 
-      return { preset, dpi, dpm, headWidthMm, maxSpeed, contentW, contentH, offsetDots, feedDots };
+      return {
+        preset,
+        dpi,
+        dpm,
+        headWidthMm: roundMm(headWidthMm),
+        maxSpeed,
+        contentWMm: roundMm(contentWMm),
+        contentHMm: roundMm(contentHMm),
+        leftOffsetMm: roundMm(leftOffsetMm),
+        feedMm: roundMm(feedMm),
+        gapMm: roundMm(gapMm),
+        contentW,
+        contentH,
+        offsetDots,
+        feedDots,
+      };
     }
 
     function isAdmin() {
@@ -1254,6 +1274,7 @@
       localStorage.removeItem('web_pos_sales_v1');
       localStorage.removeItem('web_pos_sales_v2');
       localStorage.removeItem('web_pos_printer_cfg_v1');
+      localStorage.removeItem('web_pos_printer_cfg_v2');
 
       const u = localStorage.getItem(STORAGE_KEYS.users);
       const d = localStorage.getItem(STORAGE_KEYS.drinks);
@@ -4008,7 +4029,9 @@
         p.lastBytes = data.bytesWritten || 0;
         p.previewTs = Date.now();
         const viaLabel = p.connectionMode === 'USB' ? 'USB' : `Wi-Fi ${p.lanIp}:${p.lanPort}`;
-        p.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} qua ${viaLabel} (${data.command}, ${data.contentDots}, lề ${data.offsetDots} dots, ${data.bytesWritten} bytes)`;
+        const wMm = data.contentWMm || computeDefaultGeometry(p.paperSize, p.customSpecs).contentWMm;
+        const hMm = data.contentHMm || computeDefaultGeometry(p.paperSize, p.customSpecs).contentHMm;
+        p.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} qua ${viaLabel} (${data.command}, ${wMm}×${hMm} mm, lề ${data.leftOffsetMm} mm, khe ${data.gapMm} mm, ${data.bytesWritten} bytes)`;
         updatePrinterPillDom();
         showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) qua ${viaLabel}!`);
         return true;
@@ -4152,26 +4175,31 @@
     function savePrinterSpecs() {
       const dpi = Math.max(100, Math.min(600, parseInt(document.getElementById('specDpiInput').value, 10) || 203));
       const headWidthMm = Math.max(20, Math.min(120, parseFloat(document.getElementById('specHeadWidthInput').value) || 80));
-      const contentW = Math.max(120, Math.min(640, parseInt(document.getElementById('specContentWInput').value, 10) || 368));
-      const contentH = Math.max(80, Math.min(1200, parseInt(document.getElementById('specContentHInput').value, 10) || 200));
-      const offsetDots = Math.max(0, Math.min(240, parseInt(document.getElementById('specOffsetDotsInput').value, 10) || 0));
-      const feedDots = Math.max(0, Math.min(400, parseInt(document.getElementById('specFeedDotsInput').value, 10) || 0));
+      const contentWMm = Math.max(15, Math.min(80, parseFloat(document.getElementById('specContentWMmInput').value) || 44));
+      const contentHMm = Math.max(10, Math.min(150, parseFloat(document.getElementById('specContentHMmInput').value) || 24));
+      const offsetRaw = parseFloat(document.getElementById('specOffsetMmInput').value);
+      const leftOffsetMm = Math.max(0, Math.min(35, isNaN(offsetRaw) ? 22 : offsetRaw));
+      const feedRaw = parseFloat(document.getElementById('specFeedMmInput').value);
+      const feedMm = Math.max(0, Math.min(50, isNaN(feedRaw) ? 6 : feedRaw));
+      const gapRaw = parseFloat(document.getElementById('specGapMmInput').value);
+      const gapMm = Math.max(0, Math.min(20, isNaN(gapRaw) ? 2 : gapRaw));
       const maxSpeed = (document.getElementById('specSpeedInput').value || '').trim() || '125 - 150 mm/s';
 
       state.printer.customSpecs = {
         dpi,
         headWidthMm,
-        contentW: Math.floor(contentW / 8) * 8,
-        contentH: Math.floor(contentH / 8) * 8,
-        offsetDots: Math.floor(offsetDots / 8) * 8,
-        feedDots,
+        contentWMm,
+        contentHMm,
+        leftOffsetMm,
+        feedMm,
+        gapMm,
         maxSpeed,
       };
       state.printer.isEditingSpecs = false;
       state.printer.expandedMode = null;
       savePrinterConfig();
       renderPrinterDialogContent();
-      showSnackbar('Đã lưu thông số kỹ thuật máy in');
+      showSnackbar('Đã lưu thông số kỹ thuật máy in (mm)');
     }
 
     function resetPrinterSpecsToDefault() {
@@ -4200,10 +4228,11 @@
         });
         state.printer.customSpecs = {
           ...state.printer.customSpecs,
-          contentW: def.contentW,
-          contentH: def.contentH,
-          offsetDots: def.offsetDots,
-          feedDots: def.feedDots,
+          contentWMm: def.contentWMm,
+          contentHMm: def.contentHMm,
+          leftOffsetMm: def.leftOffsetMm,
+          feedMm: def.feedMm,
+          gapMm: def.gapMm,
         };
       }
       savePrinterConfig();
@@ -4310,32 +4339,38 @@
               </div>
               <div>
                 <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Khổ đầu in (mm)</div>
-                <input type="number" min="20" max="120" step="1" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specHeadWidthInput" value="${geom.headWidthMm}" />
+                <input type="number" min="20" max="120" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specHeadWidthInput" value="${geom.headWidthMm}" />
               </div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
               <div>
-                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Vùng in Rộng (dots)</div>
-                <input type="number" min="120" max="640" step="8" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specContentWInput" value="${geom.contentW}" />
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Vùng in Rộng (mm)</div>
+                <input type="number" min="15" max="80" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specContentWMmInput" value="${geom.contentWMm}" />
               </div>
               <div>
-                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Vùng in Cao (dots)</div>
-                <input type="number" min="80" max="1200" step="8" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specContentHInput" value="${geom.contentH}" />
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Vùng in Cao (mm)</div>
+                <input type="number" min="10" max="150" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specContentHMmInput" value="${geom.contentHMm}" />
               </div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
               <div>
-                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Lề trái (dots)</div>
-                <input type="number" min="0" max="240" step="8" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specOffsetDotsInput" value="${geom.offsetDots}" />
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Lề trái (mm)</div>
+                <input type="number" min="0" max="35" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specOffsetMmInput" value="${geom.leftOffsetMm}" />
               </div>
               <div>
-                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Bước đẩy (dots)</div>
-                <input type="number" min="0" max="400" step="1" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specFeedDotsInput" value="${geom.feedDots}" />
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Bước đẩy (mm)</div>
+                <input type="number" min="0" max="50" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specFeedMmInput" value="${geom.feedMm}" />
               </div>
             </div>
-            <div style="margin-bottom:10px">
-              <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Tốc độ in</div>
-              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specSpeedInput" value="${escapeHtml(geom.maxSpeed)}" placeholder="VD: 125 - 150 mm/s" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+              <div>
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Khe hở giữa 2 lần in (mm)</div>
+                <input type="number" min="0" max="20" step="0.5" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specGapMmInput" value="${geom.gapMm}" />
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Tốc độ in</div>
+                <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="specSpeedInput" value="${escapeHtml(geom.maxSpeed)}" placeholder="VD: 125 - 150 mm/s" />
+              </div>
             </div>
             <div style="display:flex;gap:8px">
               <button type="button" id="btnSaveSpecs" class="btn-primary" style="flex:1;padding:9px 10px;font-size:12.5px" onclick="savePrinterSpecs()">
@@ -4375,11 +4410,11 @@
             Kết nối: <code>${escapeHtml(endpointDisplay)}</code> • Khổ: <strong>${escapeHtml(geom.preset.label)}</strong>
           </div>
           <div id="printerSpecsBox" style="margin-top:6px;padding-top:6px;border-top:1px dashed ${p.connected ? '#81c784' : '#ffb74d'};display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:10.8px;color:var(--text-main)">
-            <div>Độ phân giải: <strong>${geom.dpi} × ${geom.dpi} DPI</strong> (${geom.dpm} dots/mm)</div>
+            <div>Độ phân giải: <strong>${geom.dpi} × ${geom.dpi} DPI</strong></div>
             <div>Khổ đầu in: <strong>${geom.headWidthMm} mm</strong> (${escapeHtml(specs.supportedWidthsMm || '20 - 82 mm')})</div>
-            <div>Vùng in: <strong>${geom.contentW} × ${geom.contentH} dots</strong></div>
-            <div>Lề / Bước đẩy: <strong>${geom.offsetDots} dots</strong> / <strong>${geom.feedDots} dots</strong></div>
-            <div>Driver: <strong>${escapeHtml(specs.driverName || 'Anviet RP3xx Series')}</strong></div>
+            <div>Vùng in: <strong>${geom.contentWMm} × ${geom.contentHMm} mm</strong></div>
+            <div>Lề trái / Bước đẩy: <strong>${geom.leftOffsetMm} mm</strong> / <strong>${geom.feedMm} mm</strong></div>
+            <div>Khe hở 2 lần in: <strong>${geom.gapMm} mm</strong></div>
             <div>Tốc độ: <strong>${escapeHtml(geom.maxSpeed)}</strong></div>
           </div>
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
