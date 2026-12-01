@@ -7,6 +7,8 @@ Exposes:
   - GET  /api/printer/status
   - POST /api/printer/print
   - POST /api/printer/feed
+  - GET  /api/account/settings
+  - POST /api/account/settings
 """
 
 import ctypes
@@ -26,6 +28,18 @@ import zlib
 PORT = 8090
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 PREVIEW_PNG_PATH = os.path.join(WEB_DIR, 'last_printed_50x30.png')
+ACCOUNT_SETTINGS_PATH = os.path.join(WEB_DIR, 'pos_account_settings.json')
+SETTINGS_LOCK = threading.Lock()
+
+DEFAULT_PRINTER_SETTINGS = {
+    'connectionMode': 'LAN_DIRECT',
+    'lanIp': '192.168.1.111',
+    'lanPort': 9100,
+    'autoPrint': True,
+    'command': 'ESCPOS',
+    'paperSize': '50x30',
+    'customSpecs': None,
+}
 
 DOTS_PER_MM = 8  # 203 DPI thermal head (~8 dots/mm)
 
@@ -764,6 +778,138 @@ def build_tspl_packet(mono_bytes, geom):
     return cmd_head + inv + b'\r\nPRINT 1,1\r\n'
 
 
+def normalize_printer_settings(raw, fallback=None):
+    """Normalize per-account printer configuration dictionary."""
+    base = dict(fallback or DEFAULT_PRINTER_SETTINGS)
+    if not isinstance(raw, dict):
+        return base
+
+    mode = str(raw.get('connectionMode') or base['connectionMode']).upper()
+    if mode not in ('USB', 'LAN_BRIDGE', 'LAN_DIRECT'):
+        mode = base['connectionMode']
+
+    lan_ip = str(raw.get('lanIp') if raw.get('lanIp') is not None else base['lanIp']).strip()
+    if not lan_ip:
+        lan_ip = '192.168.1.111' if mode == 'LAN_DIRECT' else '192.168.1.86'
+
+    default_port = 9100 if mode == 'LAN_DIRECT' else PORT
+    try:
+        lan_port = int(raw.get('lanPort') if raw.get('lanPort') is not None else default_port)
+        if lan_port <= 0 or lan_port > 65535:
+            lan_port = default_port
+    except (TypeError, ValueError):
+        lan_port = default_port
+
+    cmd = str(raw.get('command') or base['command']).upper()
+    if cmd not in ('ESCPOS', 'TSPL'):
+        cmd = 'ESCPOS'
+
+    paper_size = str(raw.get('paperSize') or base['paperSize'])
+    if paper_size not in PAPER_PRESETS:
+        paper_size = '50x30'
+
+    auto_print = raw.get('autoPrint')
+    if auto_print is None:
+        auto_print = base['autoPrint']
+
+    custom_specs = raw.get('customSpecs')
+    if not (isinstance(custom_specs, dict) and custom_specs.get('schemaVersion') == 18):
+        custom_specs = None
+
+    return {
+        'connectionMode': mode,
+        'lanIp': lan_ip,
+        'lanPort': lan_port,
+        'autoPrint': bool(auto_print),
+        'command': cmd,
+        'paperSize': paper_size,
+        'customSpecs': custom_specs,
+    }
+
+
+def _normalize_users_list(raw_users):
+    """Validate serialized POS user list so accounts stay well-formed across devices."""
+    if not isinstance(raw_users, list):
+        return None
+    cleaned = []
+    seen = set()
+    for item in raw_users:
+        if not isinstance(item, dict):
+            continue
+        uname = str(item.get('username') or '').strip().lower()
+        if not uname or uname in seen:
+            continue
+        seen.add(uname)
+        role = 'admin' if item.get('role') == 'admin' or uname == 'admin' else 'staff'
+        cleaned.append({
+            'id': str(item.get('id') or f'u-{uname}'),
+            'username': uname,
+            'password': str(item.get('password') or ''),
+            'displayName': str(item.get('displayName') or uname).strip() or uname,
+            'role': role,
+            'isActive': bool(item.get('isActive', True)),
+            'createdAt': str(item.get('createdAt') or datetime.now().isoformat()),
+        })
+    return cleaned
+
+
+def _save_account_settings_store_locked(store):
+    tmp_path = ACCOUNT_SETTINGS_PATH + '.tmp'
+    with open(tmp_path, 'w', encoding='utf-8') as f:
+        json.dump(store, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, ACCOUNT_SETTINGS_PATH)
+
+
+def _load_account_settings_store_locked():
+    now_iso = datetime.now().isoformat()
+    default_store = {
+        'schemaVersion': 19,
+        'defaultPrinter': dict(DEFAULT_PRINTER_SETTINGS),
+        'accounts': {
+            'admin': {
+                'printer': dict(DEFAULT_PRINTER_SETTINGS),
+                'updatedAt': now_iso,
+            }
+        },
+        'users': [],
+    }
+    if not os.path.exists(ACCOUNT_SETTINGS_PATH):
+        _save_account_settings_store_locked(default_store)
+        return default_store
+
+    try:
+        with open(ACCOUNT_SETTINGS_PATH, 'r', encoding='utf-8') as f:
+            loaded = json.load(f)
+        if not isinstance(loaded, dict):
+            return default_store
+    except Exception:
+        return default_store
+
+    default_printer = normalize_printer_settings(loaded.get('defaultPrinter'), DEFAULT_PRINTER_SETTINGS)
+    raw_accounts = loaded.get('accounts')
+    accounts = {}
+    if isinstance(raw_accounts, dict):
+        for uname, entry in raw_accounts.items():
+            clean_u = str(uname or '').strip().lower()
+            if not clean_u:
+                continue
+            printer_raw = entry.get('printer') if isinstance(entry, dict) else entry
+            accounts[clean_u] = {
+                'printer': normalize_printer_settings(printer_raw, default_printer),
+                'updatedAt': str(entry.get('updatedAt') or '') if isinstance(entry, dict) else '',
+            }
+    if 'admin' not in accounts:
+        accounts['admin'] = {'printer': dict(default_printer), 'updatedAt': now_iso}
+
+    users = _normalize_users_list(loaded.get('users')) or []
+    return {
+        'schemaVersion': 19,
+        'defaultPrinter': default_printer,
+        'accounts': accounts,
+        'users': users,
+    }
+
+
 class PosPrintRequestHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header('Access-Control-Allow-Origin', '*')
@@ -776,9 +922,15 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _read_json_body(self):
+        length = int(self.headers.get('Content-Length') or '0')
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode('utf-8')) if raw else {}
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -787,6 +939,28 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         clean_path = parsed.path
+        if clean_path == '/api/account/settings':
+            qs = parse_qs(parsed.query)
+            username = str((qs.get('username') or [''])[0]).strip().lower()
+            with SETTINGS_LOCK:
+                store = _load_account_settings_store_locked()
+            accounts = store.get('accounts', {})
+            default_printer = store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
+            entry = accounts.get(username) if username else None
+            printer_cfg = entry['printer'] if isinstance(entry, dict) else dict(default_printer)
+            updated_at = entry.get('updatedAt', '') if isinstance(entry, dict) else ''
+            self._send_json(200, {
+                'ok': True,
+                'username': username,
+                'hasSavedAccount': bool(username and username in accounts),
+                'printer': printer_cfg,
+                'updatedAt': updated_at,
+                'defaultPrinter': default_printer,
+                'accounts': accounts,
+                'users': store.get('users', []),
+            })
+            return
+
         if clean_path == '/api/printer/status':
             qs = parse_qs(parsed.query)
             mode = str((qs.get('mode') or ['USB'])[0]).upper()
@@ -826,14 +1000,57 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         clean_path = urlparse(self.path).path
+        if clean_path == '/api/account/settings':
+            try:
+                payload = self._read_json_body()
+            except Exception as exc:
+                self._send_json(400, {'ok': False, 'error': f'Invalid JSON: {exc}'})
+                return
+
+            username = str(payload.get('username') or '').strip().lower()
+            now_iso = datetime.now().isoformat()
+            with SETTINGS_LOCK:
+                store = _load_account_settings_store_locked()
+                default_printer = store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
+                if username:
+                    raw_printer = payload.get('printer')
+                    if isinstance(raw_printer, dict):
+                        norm_printer = normalize_printer_settings(raw_printer, default_printer)
+                        store['accounts'][username] = {
+                            'printer': norm_printer,
+                            'updatedAt': now_iso,
+                        }
+                        if username == 'admin':
+                            store['defaultPrinter'] = norm_printer
+                    elif username not in store['accounts']:
+                        store['accounts'][username] = {
+                            'printer': dict(default_printer),
+                            'updatedAt': now_iso,
+                        }
+
+                incoming_users = _normalize_users_list(payload.get('users'))
+                if incoming_users is not None and (username == 'admin' or not store.get('users')):
+                    store['users'] = incoming_users
+
+                _save_account_settings_store_locked(store)
+
+            entry = store['accounts'].get(username, {}) if username else {}
+            self._send_json(200, {
+                'ok': True,
+                'username': username,
+                'printer': entry.get('printer', store['defaultPrinter']),
+                'updatedAt': entry.get('updatedAt', now_iso),
+                'accounts': store['accounts'],
+                'users': store.get('users', []),
+            })
+            return
+
         if clean_path not in ('/api/printer/print', '/api/printer/feed'):
             self._send_json(404, {'ok': False, 'error': 'Not found'})
             return
 
         try:
-            length = int(self.headers.get('Content-Length') or '0')
-            raw = self.rfile.read(length)
-            payload = json.loads(raw.decode('utf-8')) if raw else {}
+            payload = self._read_json_body()
         except Exception as exc:
             self._send_json(400, {'ok': False, 'error': f'Invalid JSON: {exc}'})
             return

@@ -246,6 +246,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
         NumberFormat.currency(locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
     final dateTimeFmt = DateFormat('dd/MM/yyyy - HH:mm:ss');
 
+    final isAdmin = widget.db.isAdmin;
     final allRecords = widget.db.salesRecords;
     final activeRecords = widget.db.activeSalesRecords;
     final totalRevenue =
@@ -266,7 +267,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Lịch Sử DB & Kiểm Toán'),
+        title: Text(
+          isAdmin ? 'Lịch Sử DB & Kiểm Toán' : 'Lịch Sử DB (Chỉ xem & In)',
+        ),
         actions: [
           IconButton(
             tooltip: 'Tải lại từ Database',
@@ -327,6 +330,37 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
               ],
             ),
           ),
+          if (!isAdmin)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.green.shade50,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.green.shade200),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.visibility_outlined,
+                    color: Colors.green.shade800,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Chế độ Nhân viên: Chỉ xem lịch sử DB & In lại bill (Không có quyền sửa hoặc xoá)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.green.shade900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (auditCount > 0)
             Container(
               width: double.infinity,
@@ -402,6 +436,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                       final rec = displayedRecords[index];
                       return _SaleAuditCard(
                         record: rec,
+                        isAdmin: isAdmin,
                         currencyFmt: currencyFmt,
                         dateTimeFmt: dateTimeFmt,
                         onReprint: () => _reprintRecord(rec),
@@ -419,6 +454,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
 
 class _SaleAuditCard extends StatelessWidget {
   final SaleRecord record;
+  final bool isAdmin;
   final NumberFormat currencyFmt;
   final DateFormat dateTimeFmt;
   final VoidCallback onReprint;
@@ -427,6 +463,7 @@ class _SaleAuditCard extends StatelessWidget {
 
   const _SaleAuditCard({
     required this.record,
+    required this.isAdmin,
     required this.currencyFmt,
     required this.dateTimeFmt,
     required this.onReprint,
@@ -497,22 +534,24 @@ class _SaleAuditCard extends StatelessWidget {
                       icon: const Icon(Icons.print_outlined, size: 18),
                       onPressed: onReprint,
                     ),
-                    IconButton(
-                      tooltip: 'Sửa trực tiếp DB',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                      onPressed: onEdit,
-                    ),
-                    IconButton(
-                      tooltip: 'Xoá khỏi DB',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(
-                        Icons.delete_outline,
-                        size: 18,
-                        color: Colors.redAccent,
+                    if (isAdmin) ...[
+                      IconButton(
+                        tooltip: 'Sửa trực tiếp DB',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        onPressed: onEdit,
                       ),
-                      onPressed: onDelete,
-                    ),
+                      IconButton(
+                        tooltip: 'Xoá khỏi DB',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          size: 18,
+                          color: Colors.redAccent,
+                        ),
+                        onPressed: onDelete,
+                      ),
+                    ],
                   ],
                 ),
               ],

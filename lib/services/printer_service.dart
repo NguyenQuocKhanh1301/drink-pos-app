@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -324,9 +325,9 @@ class PrinterConfig {
   final bool autoPrint;
 
   const PrinterConfig({
-    this.connectionMode = PrinterConnectionMode.usb,
-    this.lanIp = '192.168.1.86',
-    this.lanPort = 8090,
+    this.connectionMode = PrinterConnectionMode.lanDirect,
+    this.lanIp = '192.168.1.111',
+    this.lanPort = 9100,
     this.command = 'ESCPOS',
     this.paperSize = '50x30',
     this.customSpecs,
@@ -409,7 +410,9 @@ class PrinterConfig {
       connectionMode: mode,
       lanIp: (json['lanIp']?.toString().trim().isNotEmpty ?? false)
           ? json['lanIp'].toString().trim()
-          : '192.168.1.86',
+          : (mode == PrinterConnectionMode.lanDirect
+              ? '192.168.1.111'
+              : '192.168.1.86'),
       lanPort: (parsedPort != null && parsedPort > 0 && parsedPort <= 65535)
           ? parsedPort
           : (mode == PrinterConnectionMode.lanDirect ? 9100 : 8090),
@@ -427,9 +430,11 @@ class PrinterConfig {
 
 class PrinterService extends ChangeNotifier {
   static const String _storageKey = 'pos_printer_config_v3';
+  static const String _lastAccountKey = 'pos_printer_last_account_v1';
   static final PrinterService instance = PrinterService();
 
   PrinterConfig _config = const PrinterConfig();
+  String _currentAccountUsername = 'admin';
   bool _connected = false;
   String _printerModel = 'ANTECH AP3120USE';
   String _devicePath = '';
@@ -437,15 +442,27 @@ class PrinterService extends ChangeNotifier {
   List<String> _localLanIps = const [];
 
   PrinterConfig get config => _config;
+  String get currentAccountUsername => _currentAccountUsername;
   bool get connected => _connected;
   String get printerModel => _printerModel;
   String get devicePath => _devicePath;
   String get lastStatus => _lastStatus;
   List<String> get localLanIps => _localLanIps;
 
+  static String _accountStorageKey(String username) {
+    final clean = username.trim().toLowerCase();
+    return 'pos_printer_config_user_${clean.isEmpty ? "admin" : clean}';
+  }
+
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
+    _currentAccountUsername =
+        (prefs.getString(_lastAccountKey)?.trim().toLowerCase().isNotEmpty ??
+                false)
+            ? prefs.getString(_lastAccountKey)!.trim().toLowerCase()
+            : 'admin';
+    final raw = prefs.getString(_accountStorageKey(_currentAccountUsername)) ??
+        prefs.getString(_storageKey);
     if (raw != null && raw.isNotEmpty) {
       try {
         _config = PrinterConfig.fromJson(
@@ -457,11 +474,115 @@ class PrinterService extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<String> _syncCandidateBaseUrls() {
+    final urls = <String>[];
+    void addBase(String base) {
+      if (base.isNotEmpty && !urls.contains(base)) {
+        urls.add(base);
+      }
+    }
+
+    if (_config.connectionMode == PrinterConnectionMode.lanBridge &&
+        _config.lanIp.trim().isNotEmpty) {
+      addBase('http://${_config.lanIp.trim()}:${_config.lanPort}');
+    }
+    for (final ip in _localLanIps) {
+      if (ip.trim().isNotEmpty) {
+        addBase('http://${ip.trim()}:8090');
+      }
+    }
+    addBase('http://192.168.1.86:8090');
+    addBase('http://localhost:8090');
+    return urls;
+  }
+
+  Future<void> loadSettingsForAccount(
+    String username, {
+    bool syncRemote = true,
+  }) async {
+    final cleanUser =
+        username.trim().toLowerCase().isEmpty ? 'admin' : username.trim().toLowerCase();
+    _currentAccountUsername = cleanUser;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lastAccountKey, cleanUser);
+
+    final acctRaw = prefs.getString(_accountStorageKey(cleanUser));
+    if (acctRaw != null && acctRaw.isNotEmpty) {
+      try {
+        _config = PrinterConfig.fromJson(
+          jsonDecode(acctRaw) as Map<String, dynamic>,
+        );
+        await prefs.setString(_storageKey, jsonEncode(_config.toJson()));
+        notifyListeners();
+      } catch (_) {}
+    } else {
+      _config = const PrinterConfig();
+      notifyListeners();
+    }
+
+    if (!syncRemote) return;
+    for (final base in _syncCandidateBaseUrls()) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(milliseconds: 1500);
+      try {
+        final uri = Uri.parse(
+          '$base/api/account/settings?username=${Uri.encodeQueryComponent(cleanUser)}',
+        );
+        final req = await client.getUrl(uri);
+        final res = await req.close().timeout(const Duration(milliseconds: 1800));
+        if (res.statusCode != 200) continue;
+        final body = await res.transform(utf8.decoder).join();
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        if (data['ok'] == true && data['printer'] is Map<String, dynamic>) {
+          _config = PrinterConfig.fromJson(
+            data['printer'] as Map<String, dynamic>,
+          );
+          final encoded = jsonEncode(_config.toJson());
+          await prefs.setString(_accountStorageKey(cleanUser), encoded);
+          await prefs.setString(_storageKey, encoded);
+          notifyListeners();
+          return;
+        }
+      } catch (_) {
+      } finally {
+        client.close(force: true);
+      }
+    }
+  }
+
+  Future<void> _syncConfigToServer(PrinterConfig next) async {
+    final encoded = jsonEncode({
+      'username': _currentAccountUsername,
+      'printer': next.toJson(),
+    });
+    for (final base in _syncCandidateBaseUrls()) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(milliseconds: 1500);
+      try {
+        final uri = Uri.parse('$base/api/account/settings');
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(encoded));
+        final res = await req.close().timeout(const Duration(milliseconds: 1800));
+        if (res.statusCode == 200) {
+          return;
+        }
+      } catch (_) {
+      } finally {
+        client.close(force: true);
+      }
+    }
+  }
+
   Future<void> updateConfig(PrinterConfig next) async {
     _config = next;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_storageKey, jsonEncode(next.toJson()));
+    final encoded = jsonEncode(next.toJson());
+    await prefs.setString(_storageKey, encoded);
+    await prefs.setString(_accountStorageKey(_currentAccountUsername), encoded);
+    await prefs.setString(_lastAccountKey, _currentAccountUsername);
     notifyListeners();
+    unawaited(_syncConfigToServer(next));
   }
 
   Future<void> refreshLocalLanIps() async {

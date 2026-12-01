@@ -69,6 +69,80 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
     });
   }
 
+  void _openEditCartItemSheet(int cartIndex) {
+    if (cartIndex < 0 || cartIndex >= _cart.length) return;
+    final item = _cart[cartIndex];
+    final activeDrinks = widget.db.drinks.where((d) => d.isActive).toList();
+    final matchedDrink = widget.db.drinks.firstWhere(
+      (d) => d.name == item.drinkName,
+      orElse: () => activeDrinks.isNotEmpty
+          ? activeDrinks.first
+          : Drink(
+              id: 'custom',
+              name: item.drinkName,
+              basePrice: (item.totalAmount / (item.quantity > 0 ? item.quantity : 1)).round(),
+              sizeLExtra: item.size == 'L' ? 5000 : 0,
+              updatedAt: DateTime.now(),
+            ),
+    );
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return _DrinkCustomizeSheet(
+          drink: matchedDrink,
+          availableDrinks: activeDrinks,
+          availableToppings:
+              widget.db.toppings.where((t) => t.isActive).toList(),
+          currencyFmt: _currencyFmt,
+          initialCustomerName: _customerNameCtrl.text.trim(),
+          initialPaymentMethod: _paymentMethod,
+          initialRecord: item,
+          onCustomerChanged: (custName, payMethod) {
+            setState(() {
+              _customerNameCtrl.text = custName;
+              _paymentMethod = payMethod;
+              _syncCustomerToCart();
+            });
+          },
+          onSaveImmediately: (record) async {
+            Navigator.of(ctx).pop();
+            await _saveRecordsToDatabase([record]);
+            if (mounted) {
+              _startNewCustomerCycle();
+            }
+          },
+          onAddToCart: (record) {},
+          onUpdateCartItem: (updated) {
+            Navigator.of(ctx).pop();
+            setState(() {
+              _customerNameCtrl.text = updated.customerName;
+              _paymentMethod = updated.paymentMethod;
+              _cart[cartIndex] = updated.copyWith(id: item.id);
+              _syncCustomerToCart();
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Đã cập nhật ${updated.quantity}x ${updated.drinkName} trong giỏ hàng',
+                ),
+                duration: const Duration(seconds: 2),
+              ),
+            );
+          },
+          onRemoveFromCart: () {
+            Navigator.of(ctx).pop();
+            setState(() {
+              _cart.removeAt(cartIndex);
+            });
+          },
+          buildRecord: widget.db.buildSaleRecord,
+        );
+      },
+    );
+  }
+
   void _openCustomizeSheet(Drink drink) {
     showModalBottomSheet<void>(
       context: context,
@@ -1129,10 +1203,10 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Đơn đang chọn (${_cart.length} món)',
+                  'Đơn đang chọn (${_cart.length} món • Chạm để sửa)',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
-                    fontSize: 15,
+                    fontSize: 14.5,
                   ),
                 ),
               ),
@@ -1143,38 +1217,73 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
             ],
           ),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 110),
+            constraints: const BoxConstraints(maxHeight: 132),
             child: ListView.builder(
               shrinkWrap: true,
               itemCount: _cart.length,
               itemBuilder: (context, idx) {
                 final item = _cart[idx];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${item.quantity}x ${item.drinkName} (${item.size})',
-                          style: const TextStyle(fontSize: 13),
-                          overflow: TextOverflow.ellipsis,
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _openEditCartItemSheet(idx),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 4,
+                      horizontal: 4,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      '${item.quantity}x ${item.drinkName} (${item.size})',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.edit_outlined,
+                                    size: 14,
+                                    color: Colors.teal.shade700,
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                item.optionsSummary,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.grey.shade600,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Text(
-                        _currencyFmt.format(item.totalAmount),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
+                        Text(
+                          _currencyFmt.format(item.totalAmount),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 16),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () {
-                          setState(() => _cart.removeAt(idx));
-                        },
-                      ),
-                    ],
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setState(() => _cart.removeAt(idx));
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -1212,14 +1321,18 @@ class _PosOrderScreenState extends State<PosOrderScreen> {
 
 class _DrinkCustomizeSheet extends StatefulWidget {
   final Drink drink;
+  final List<Drink> availableDrinks;
   final List<Topping> availableToppings;
   final NumberFormat currencyFmt;
   final String initialCustomerName;
   final String initialPaymentMethod;
+  final SaleRecord? initialRecord;
   final void Function(String customerName, String paymentMethod)
       onCustomerChanged;
   final ValueChanged<SaleRecord> onSaveImmediately;
   final ValueChanged<SaleRecord> onAddToCart;
+  final ValueChanged<SaleRecord>? onUpdateCartItem;
+  final VoidCallback? onRemoveFromCart;
   final SaleRecord Function({
     required Drink drink,
     required String size,
@@ -1233,13 +1346,17 @@ class _DrinkCustomizeSheet extends StatefulWidget {
 
   const _DrinkCustomizeSheet({
     required this.drink,
+    this.availableDrinks = const [],
     required this.availableToppings,
     required this.currencyFmt,
     required this.initialCustomerName,
     required this.initialPaymentMethod,
+    this.initialRecord,
     required this.onCustomerChanged,
     required this.onSaveImmediately,
     required this.onAddToCart,
+    this.onUpdateCartItem,
+    this.onRemoveFromCart,
     required this.buildRecord,
   });
 
@@ -1255,6 +1372,7 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
     'Không đá',
   ];
 
+  late Drink _selectedDrink;
   String _selectedSize = 'M';
   String _selectedSugar = '100%';
   String _selectedIce = 'Bình thường';
@@ -1263,12 +1381,32 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
   late final TextEditingController _sheetCustomerCtrl;
   late String _sheetPaymentMethod;
 
+  bool get _isEditingCart => widget.initialRecord != null;
+
   @override
   void initState() {
     super.initState();
+    _selectedDrink = widget.drink;
     _sheetCustomerCtrl =
         TextEditingController(text: widget.initialCustomerName);
     _sheetPaymentMethod = widget.initialPaymentMethod;
+    final rec = widget.initialRecord;
+    if (rec != null) {
+      _selectedSize =
+          (_selectedDrink.sizeLExtra > 0 && rec.size == 'L') ? 'L' : 'M';
+      _selectedSugar = _sugarOptions.contains(rec.sugarLevel)
+          ? rec.sugarLevel
+          : _sugarOptions.first;
+      _selectedIce = _iceOptions.contains(rec.iceLevel)
+          ? rec.iceLevel
+          : _iceOptions.first;
+      _quantity = rec.quantity > 0 ? rec.quantity : 1;
+      for (final top in widget.availableToppings) {
+        if (rec.toppings.contains(top.name)) {
+          _selectedToppingIds.add(top.id);
+        }
+      }
+    }
   }
 
   @override
@@ -1282,8 +1420,8 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
       .toList();
 
   int get _currentTotal => SaleRecord.calculateTotal(
-        basePrice: widget.drink.basePrice,
-        sizeLExtra: widget.drink.sizeLExtra,
+        basePrice: _selectedDrink.basePrice,
+        sizeLExtra: _selectedDrink.sizeLExtra,
         size: _selectedSize,
         toppingPrices: _chosenToppings.map((t) => t.price).toList(),
         quantity: _quantity,
@@ -1291,7 +1429,7 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
 
   SaleRecord _createRecord() {
     return widget.buildRecord(
-      drink: widget.drink,
+      drink: _selectedDrink,
       size: _selectedSize,
       sugarLevel: _selectedSugar,
       iceLevel: _selectedIce,
@@ -1304,6 +1442,9 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final selectableDrinks = widget.availableDrinks.isNotEmpty
+        ? widget.availableDrinks
+        : [_selectedDrink];
     return Container(
       padding: EdgeInsets.only(
         left: 20,
@@ -1323,12 +1464,32 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    widget.drink.name,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_isEditingCart)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Chip(
+                            label: const Text(
+                              'SỬA MÓN TRONG GIỎ',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: Colors.orange.shade50,
+                          ),
+                        ),
+                      Text(
+                        _selectedDrink.name,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -1337,19 +1498,53 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
                 ),
               ],
             ),
+            if (_isEditingCart && selectableDrinks.length > 1) ...[
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                value: selectableDrinks.any((d) => d.id == _selectedDrink.id)
+                    ? _selectedDrink.id
+                    : selectableDrinks.first.id,
+                decoration: const InputDecoration(
+                  labelText: 'Đổi sang món khác (nếu cần)',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                items: selectableDrinks
+                    .map(
+                      (d) => DropdownMenuItem(
+                        value: d.id,
+                        child: Text(
+                          '${d.name} (${widget.currencyFmt.format(d.basePrice)})',
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (nextId) {
+                  if (nextId == null) return;
+                  final nextDrink =
+                      selectableDrinks.firstWhere((d) => d.id == nextId);
+                  setState(() {
+                    _selectedDrink = nextDrink;
+                    if (_selectedDrink.sizeLExtra <= 0) {
+                      _selectedSize = 'M';
+                    }
+                  });
+                },
+              ),
+            ],
             const Divider(),
             const Text(
               '1. Chọn Size',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            if (widget.drink.sizeLExtra > 0)
+            if (_selectedDrink.sizeLExtra > 0)
               Row(
                 children: [
                   Expanded(
                     child: ChoiceChip(
                       label: Text(
-                        'Size vừa (${widget.currencyFmt.format(widget.drink.basePrice)})',
+                        'Size vừa (${widget.currencyFmt.format(_selectedDrink.basePrice)})',
                       ),
                       selected: _selectedSize == 'M',
                       onSelected: (_) => setState(() => _selectedSize = 'M'),
@@ -1359,7 +1554,7 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
                   Expanded(
                     child: ChoiceChip(
                       label: Text(
-                        'Size lớn (+${widget.currencyFmt.format(widget.drink.sizeLExtra)})',
+                        'Size lớn (+${widget.currencyFmt.format(_selectedDrink.sizeLExtra)})',
                       ),
                       selected: _selectedSize == 'L',
                       onSelected: (_) => setState(() => _selectedSize = 'L'),
@@ -1370,7 +1565,7 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
             else
               ChoiceChip(
                 label: Text(
-                  'Tiêu chuẩn (${widget.currencyFmt.format(widget.drink.basePrice)})',
+                  'Tiêu chuẩn (${widget.currencyFmt.format(_selectedDrink.basePrice)})',
                 ),
                 selected: true,
                 onSelected: (_) {},
@@ -1542,25 +1737,52 @@ class _DrinkCustomizeSheetState extends State<_DrinkCustomizeSheet> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => widget.onAddToCart(_createRecord()),
-                    icon: const Icon(Icons.add_shopping_cart),
-                    label: const Text('Thêm vào giỏ'),
+            if (_isEditingCart)
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.redAccent,
+                        side: const BorderSide(color: Colors.redAccent),
+                      ),
+                      onPressed: widget.onRemoveFromCart,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Xoá khỏi giỏ'),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => widget.onSaveImmediately(_createRecord()),
-                    icon: const Icon(Icons.save_alt),
-                    label: const Text('Lưu đơn ngay'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () =>
+                          widget.onUpdateCartItem?.call(_createRecord()),
+                      icon: const Icon(Icons.check_circle_outline),
+                      label: const Text('Cập nhật món'),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => widget.onAddToCart(_createRecord()),
+                      icon: const Icon(Icons.add_shopping_cart),
+                      label: const Text('Thêm vào giỏ'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () =>
+                          widget.onSaveImmediately(_createRecord()),
+                      icon: const Icon(Icons.save_alt),
+                      label: const Text('Lưu đơn ngay'),
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),

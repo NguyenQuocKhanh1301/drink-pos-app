@@ -58,10 +58,38 @@ class _MainShellPageState extends State<MainShellPage> {
           return LoginScreen(db: widget.db);
         }
 
-        // Nhân viên: chỉ truy cập màn hình Chọn món & Sửa đơn phiên hiện tại,
-        // hoàn toàn không có quyền xem DB, Báo cáo, Thiết lập giá hay Tài khoản.
+        // Nhân viên: truy cập Chọn món (POS) và Lịch sử DB (chỉ xem & in, không sửa/xoá)
         if (!widget.db.isAdmin) {
-          return PosOrderScreen(db: widget.db);
+          final staffPages = [
+            PosOrderScreen(db: widget.db),
+            SalesHistoryScreen(db: widget.db),
+          ];
+          final safeStaffIdx = _currentIndex == 1 ? 1 : 0;
+          return Scaffold(
+            body: staffPages[safeStaffIdx],
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: safeStaffIdx,
+              onDestinationSelected: (idx) {
+                setState(() => _currentIndex = idx == 1 ? 1 : 0);
+              },
+              destinations: [
+                const NavigationDestination(
+                  icon: Icon(Icons.point_of_sale_outlined),
+                  selectedIcon: Icon(Icons.point_of_sale),
+                  label: 'Chọn món',
+                ),
+                NavigationDestination(
+                  icon: Badge(
+                    isLabelVisible: widget.db.salesRecords.isNotEmpty,
+                    label: Text('${widget.db.salesRecords.length}'),
+                    child: const Icon(Icons.receipt_long_outlined),
+                  ),
+                  selectedIcon: const Icon(Icons.receipt_long),
+                  label: 'Lịch sử DB',
+                ),
+              ],
+            ),
+          );
         }
 
         // Admin: toàn quyền 5 tab

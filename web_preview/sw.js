@@ -1,4 +1,4 @@
-const CACHE_NAME = 'drink-pos-pwa-v18';
+const CACHE_NAME = 'drink-pos-pwa-v19';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -27,9 +27,13 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first: ưu tiên bản mới nhất khi có mạng/Wi-Fi, tự động dùng cache khi mất kết nối
+// Network-first: ưu tiên bản mới nhất khi có mạng/Wi-Fi, bỏ qua cache cho API đồng bộ & máy in
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  try {
+    const reqUrl = new URL(event.request.url);
+    if (reqUrl.pathname.includes('/api/')) return;
+  } catch (_) {}
   event.respondWith(
     fetch(event.request)
       .then((response) => {

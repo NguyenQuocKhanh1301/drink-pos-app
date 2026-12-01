@@ -198,12 +198,18 @@ void main() {
       );
       await db.saveSaleRecords([order]);
 
-      // Nhân viên KHÔNG xem được DB tổng, Báo cáo hay Danh sách tài khoản
-      expect(db.salesRecords, isEmpty);
+      // Nhân viên xem được Lịch sử DB để in lại, nhưng KHÔNG xem được Audit Log, Báo cáo hay Tài khoản
+      expect(db.salesRecords.length, 1);
+      expect(db.activeSalesRecords.length, 1);
       expect(db.auditLogs, isEmpty);
       expect(db.users, isEmpty);
       expect(db.getReportBuckets(ReportPeriodType.weekly), isEmpty);
-      // Nhưng nhân viên sửa được đơn vừa tạo trong phiên hiện tại
+      // Nhân viên KHÔNG có quyền sửa hoặc xoá bản ghi DB trực tiếp
+      await db.adminUpdateSaleRecord(order.copyWith(totalAmount: 99999));
+      expect(db.salesRecords.first.totalAmount, 60000);
+      await db.adminDeleteSaleRecord(order.id);
+      expect(db.salesRecords.length, 1);
+      // Và nhân viên xem được đơn vừa tạo trong phiên hiện tại
       expect(db.sessionActiveOrders.length, 1);
 
       // Nhân viên sửa thành 1 ly Cà phê sữa đá (20.000đ) kèm lý do bắt buộc
@@ -403,16 +409,30 @@ void main() {
       expect(cfgLan.geometry.gapMm, 3);
       expect(cfgLan.geometry.maxSpeed, '150 mm/s');
 
-      final service = PrinterService();
+      await service.loadSettingsForAccount('admin', syncRemote: false);
       await service.updateConfig(cfgLan);
+      await service.loadSettingsForAccount('nv01', syncRemote: false);
+      expect(service.config.connectionMode, PrinterConnectionMode.lanDirect);
+      expect(service.config.lanIp, '192.168.1.111');
+      await service.updateConfig(
+        const PrinterConfig(
+          connectionMode: PrinterConnectionMode.usb,
+          paperSize: '40x30',
+        ),
+      );
+
       final reloaded = PrinterService();
-      await reloaded.initialize();
+      await reloaded.loadSettingsForAccount('admin', syncRemote: false);
       expect(reloaded.config.connectionMode, PrinterConnectionMode.lanBridge);
       expect(reloaded.config.lanIp, '192.168.1.86');
       expect(reloaded.config.lanPort, 8090);
       expect(reloaded.config.customSpecs?.dpi, 300);
       expect(reloaded.config.customSpecs?.leftOffsetMm, 20);
       expect(reloaded.config.customSpecs?.gapMm, 3);
+
+      await reloaded.loadSettingsForAccount('nv01', syncRemote: false);
+      expect(reloaded.config.connectionMode, PrinterConnectionMode.usb);
+      expect(reloaded.config.paperSize, '40x30');
     });
   });
 }

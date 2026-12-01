@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +12,7 @@ import '../models/order_audit_log.dart';
 import '../models/report_models.dart';
 import '../models/sale_record.dart';
 import '../models/topping.dart';
+import 'printer_service.dart';
 
 class DatabaseService extends ChangeNotifier {
   static const String _drinksStorageKey = 'pos_drinks_cache_v3';
@@ -174,10 +176,10 @@ class DatabaseService extends ChangeNotifier {
   List<Drink> get drinks => List.unmodifiable(_drinks);
   List<Topping> get toppings => List.unmodifiable(_toppings);
 
-  /// Chỉ Admin được phép xem toàn bộ DB bán hàng & nhật ký kiểm toán
+  /// Admin và Nhân viên xem được Lịch sử DB (nhân viên chỉ xem & in, không sửa/xoá)
   List<SaleRecord> get salesRecords =>
-      isAdmin ? List.unmodifiable(_salesRecords) : const [];
-  List<SaleRecord> get activeSalesRecords => isAdmin
+      isLoggedIn ? List.unmodifiable(_salesRecords) : const [];
+  List<SaleRecord> get activeSalesRecords => isLoggedIn
       ? List.unmodifiable(_salesRecords.where((r) => r.isActive))
       : const [];
   List<OrderAuditLog> get auditLogs =>
@@ -336,6 +338,7 @@ class DatabaseService extends ChangeNotifier {
     }
     _currentUser = user;
     _sessionOrderIds.clear();
+    unawaited(PrinterService.instance.loadSettingsForAccount(user.username));
     notifyListeners();
     return null;
   }
