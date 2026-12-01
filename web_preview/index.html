@@ -1190,16 +1190,17 @@
     };
 
     const PAPER_PRESETS = {
-      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 16, leftOffsetMm: 22, feedMm: 16, gapMm: 2, isLabel: true },
-      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 16, leftOffsetMm: 27, feedMm: 16, gapMm: 2, isLabel: true },
-      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 26, leftOffsetMm: 22, feedMm: 16, gapMm: 2, isLabel: true },
-      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 12, leftOffsetMm: 29, feedMm: 12, gapMm: 2, isLabel: true },
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn Sapo trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 14, leftOffsetMm: 22, feedMm: 18, gapMm: 2, isLabel: true },
+      '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 14, leftOffsetMm: 27, feedMm: 18, gapMm: 2, isLabel: true },
+      '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 18, gapMm: 2, isLabel: true },
+      '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 10, leftOffsetMm: 29, feedMm: 14, gapMm: 2, isLabel: true },
       'K58': { label: 'Bill cuộn 58 mm (K58 liên tục)', widthMm: 58, heightMm: 45, contentWMm: 54, contentHMm: 45, leftOffsetMm: 14, feedMm: 6, gapMm: 0, isLabel: false },
       'K80': { label: 'Bill cuộn 80 mm (K80 liên tục)', widthMm: 72, heightMm: 50, contentWMm: 68, contentHMm: 50, leftOffsetMm: 0, feedMm: 6, gapMm: 0, isLabel: false },
     };
 
     function computeDefaultGeometry(paperKey, customSpecs = null) {
       const preset = PAPER_PRESETS[paperKey] || PAPER_PRESETS['50x30'];
+      const isV18 = Boolean(customSpecs && customSpecs.schemaVersion === 18);
       const dpi = customSpecs && customSpecs.dpi ? Math.max(100, Math.min(600, parseInt(customSpecs.dpi, 10) || 203)) : 203;
       const dpm = Math.max(4, Math.round(dpi / 25.4));
       const round8 = (v) => Math.max(8, Math.floor(Math.round(v) / 8) * 8);
@@ -1210,22 +1211,11 @@
       let leftOffsetMm = preset.leftOffsetMm;
       let gapMm = preset.gapMm;
 
-      const legacyV16Spec = Boolean(
-        preset.isLabel &&
-        customSpecs &&
-        (
-          (['50x30', '40x30'].includes(paperKey) && Number(customSpecs.contentHMm) === 24) ||
-          (paperKey === '50x40' && Number(customSpecs.contentHMm) === 34) ||
-          (paperKey === '35x22' && Number(customSpecs.contentHMm) === 18)
-        ) &&
-        (customSpecs.feedMm == null || [4, 6, 8].includes(Number(customSpecs.feedMm)))
-      );
-
-      if (customSpecs) {
+      if (isV18) {
         if (customSpecs.contentWMm != null && !isNaN(customSpecs.contentWMm)) {
           contentWMm = Math.max(15, Math.min(80, Number(customSpecs.contentWMm)));
         }
-        if (customSpecs.contentHMm != null && !isNaN(customSpecs.contentHMm) && !legacyV16Spec) {
+        if (customSpecs.contentHMm != null && !isNaN(customSpecs.contentHMm)) {
           contentHMm = Math.max(10, Math.min(150, Number(customSpecs.contentHMm)));
         }
         if (customSpecs.leftOffsetMm != null && !isNaN(customSpecs.leftOffsetMm)) {
@@ -1241,26 +1231,15 @@
         ? Math.max(2, roundMm((preset.heightMm - contentHMm) + gapMm))
         : preset.feedMm;
 
-      const legacyFeedOld = Boolean(
-        preset.isLabel &&
-        customSpecs &&
-        (
-          legacyV16Spec ||
-          (customSpecs.useDefaultFeed == null && customSpecs.feedMm != null && [6, 8].includes(Number(customSpecs.feedMm)) && preset.feedMm === 16)
-        )
-      );
-
       let feedMm = defaultFeedMm;
       let useDefaultFeed = true;
-      if (customSpecs && !legacyFeedOld) {
+      if (isV18) {
         if (customSpecs.useDefaultFeed === true || customSpecs.feedMm == null || isNaN(customSpecs.feedMm)) {
           feedMm = defaultFeedMm;
           useDefaultFeed = true;
         } else {
           feedMm = Math.max(0, Math.min(50, Number(customSpecs.feedMm)));
-          useDefaultFeed = customSpecs.useDefaultFeed === false
-            ? Math.abs(feedMm - defaultFeedMm) < 0.05
-            : Math.abs(feedMm - defaultFeedMm) < 0.05;
+          useDefaultFeed = Math.abs(feedMm - defaultFeedMm) < 0.05;
         }
       }
 
@@ -1349,19 +1328,9 @@
             state.printer.lanPort = state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090;
           }
           if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object') {
-            const specsCopy = { ...parsedP.customSpecs };
-            const isLegacyPresetHeight = (
-              (['50x30', '40x30'].includes(ps) && Number(specsCopy.contentHMm) === 24 && [6, 8].includes(Number(specsCopy.feedMm))) ||
-              (ps === '50x40' && Number(specsCopy.contentHMm) === 34 && [6, 8].includes(Number(specsCopy.feedMm))) ||
-              (ps === '35x22' && Number(specsCopy.contentHMm) === 18 && [4, 6].includes(Number(specsCopy.feedMm)))
-            );
-            if (isLegacyPresetHeight) {
-              const defPreset = PAPER_PRESETS[ps] || PAPER_PRESETS['50x30'];
-              specsCopy.contentHMm = defPreset.contentHMm;
-              specsCopy.useDefaultFeed = true;
-              specsCopy.feedMm = computeDefaultGeometry(ps, specsCopy).defaultFeedMm;
-            }
-            state.printer.customSpecs = specsCopy;
+            state.printer.customSpecs = parsedP.customSpecs.schemaVersion === 18
+              ? parsedP.customSpecs
+              : null;
           }
         } catch (_) {}
       }
@@ -4282,6 +4251,7 @@
       const maxSpeed = (document.getElementById('specSpeedInput').value || '').trim() || '125 - 150 mm/s';
 
       state.printer.customSpecs = {
+        schemaVersion: 18,
         dpi,
         headWidthMm,
         contentWMm,
@@ -4326,6 +4296,7 @@
         });
         state.printer.customSpecs = {
           ...state.printer.customSpecs,
+          schemaVersion: 18,
           contentWMm: def.contentWMm,
           contentHMm: def.contentHMm,
           leftOffsetMm: def.leftOffsetMm,

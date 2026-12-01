@@ -362,16 +362,16 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final g50x30 = PaperGeometry.compute('50x30');
       expect(g50x30.contentWMm, 44);
-      expect(g50x30.contentHMm, 16);
+      expect(g50x30.contentHMm, 14);
       expect(g50x30.leftOffsetMm, 22);
-      expect(g50x30.feedMm, 16);
-      expect(g50x30.defaultFeedMm, 16);
+      expect(g50x30.feedMm, 18);
+      expect(g50x30.defaultFeedMm, 18);
       expect(g50x30.useDefaultFeed, isTrue);
       expect(g50x30.gapMm, 2);
       expect(g50x30.contentWidthDots, 352);
-      expect(g50x30.contentHeightDots, 128);
+      expect(g50x30.contentHeightDots, 112);
       expect(g50x30.offsetDots, 176);
-      expect(g50x30.feedDots, 128);
+      expect(g50x30.feedDots, 144);
 
       const customSpecs = PrinterHardwareSpecs(
         dpi: 300,

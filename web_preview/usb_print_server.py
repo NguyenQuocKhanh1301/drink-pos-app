@@ -44,13 +44,13 @@ HARDWARE_SPECS = {
 
 PAPER_PRESETS = {
     '50x30': {
-        'label': 'Tem 50 x 30 mm (Chuẩn trà sữa)',
+        'label': 'Tem 50 x 30 mm (Chuẩn Sapo trà sữa)',
         'widthMm': 50,
         'heightMm': 30,
         'contentWMm': 44,
-        'contentHMm': 16,
+        'contentHMm': 14,
         'leftOffsetMm': 22,
-        'feedMm': 16,
+        'feedMm': 18,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -59,9 +59,9 @@ PAPER_PRESETS = {
         'widthMm': 40,
         'heightMm': 30,
         'contentWMm': 34,
-        'contentHMm': 16,
+        'contentHMm': 14,
         'leftOffsetMm': 27,
-        'feedMm': 16,
+        'feedMm': 18,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -70,9 +70,9 @@ PAPER_PRESETS = {
         'widthMm': 50,
         'heightMm': 40,
         'contentWMm': 44,
-        'contentHMm': 26,
+        'contentHMm': 24,
         'leftOffsetMm': 22,
-        'feedMm': 16,
+        'feedMm': 18,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -81,9 +81,9 @@ PAPER_PRESETS = {
         'widthMm': 35,
         'heightMm': 22,
         'contentWMm': 30,
-        'contentHMm': 12,
+        'contentHMm': 10,
         'leftOffsetMm': 29,
-        'feedMm': 12,
+        'feedMm': 14,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -377,54 +377,33 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
     eff_offset_mm = preset['leftOffsetMm'] if left_offset_mm is None else max(0.0, float(left_offset_mm))
     eff_gap_mm = preset['gapMm'] if gap_mm is None else max(0.0, float(gap_mm))
 
-    legacy_v16_spec = (
-        is_label
-        and specs.get('contentHMm') in (24, 24.0, 34, 34.0, 18, 18.0)
-        and specs.get('feedMm') in (None, 4, 4.0, 6, 6.0, 8, 8.0)
-        and (
-            (paper_key in ('50x30', '40x30') and float(specs.get('contentHMm')) == 24.0)
-            or (paper_key == '50x40' and float(specs.get('contentHMm')) == 34.0)
-            or (paper_key == '35x22' and float(specs.get('contentHMm')) == 18.0)
-        )
-    )
+    is_v18_schema = specs.get('schemaVersion') == 18
 
-    if specs.get('contentWMm') is not None:
+    if is_v18_schema and specs.get('contentWMm') is not None:
         try:
             content_w_mm = max(15.0, min(80.0, float(specs['contentWMm'])))
         except (TypeError, ValueError):
             pass
-    if specs.get('contentHMm') is not None and not legacy_v16_spec:
+    if is_v18_schema and specs.get('contentHMm') is not None:
         try:
             content_h_mm = max(10.0, min(150.0, float(specs['contentHMm'])))
         except (TypeError, ValueError):
             pass
-    if specs.get('leftOffsetMm') is not None:
+    if is_v18_schema and specs.get('leftOffsetMm') is not None:
         try:
             eff_offset_mm = max(0.0, min(35.0, float(specs['leftOffsetMm'])))
         except (TypeError, ValueError):
             pass
-    if specs.get('gapMm') is not None:
+    if is_v18_schema and specs.get('gapMm') is not None:
         try:
             eff_gap_mm = max(0.0, min(20.0, float(specs['gapMm'])))
         except (TypeError, ValueError):
             pass
 
     default_feed_mm = max(2.0, (height_mm - content_h_mm) + eff_gap_mm) if is_label else float(preset['feedMm'])
-    use_default_feed = specs.get('useDefaultFeed')
-    legacy_feed_old = (
-        is_label
-        and (
-            legacy_v16_spec
-            or (
-                use_default_feed is None
-                and specs.get('feedMm') is not None
-                and float(specs.get('feedMm')) in (6.0, 8.0)
-                and preset.get('feedMm') == 16
-            )
-        )
-    )
+    use_default_feed = specs.get('useDefaultFeed') if is_v18_schema else True
 
-    if use_default_feed is True or specs.get('feedMm') is None or legacy_feed_old:
+    if use_default_feed is True or not is_v18_schema or specs.get('feedMm') is None:
         eff_feed_mm = default_feed_mm
         use_default_feed_flag = True
     else:
@@ -440,32 +419,32 @@ def resolve_paper_geometry(paper_key, left_offset_mm=None, gap_mm=None, custom_s
     default_feed_dots = max(0, min(500, int(round(default_feed_mm * dots_per_mm))))
     feed_dots = max(0, min(500, int(round(eff_feed_mm * dots_per_mm))))
 
-    # Optional backward compatibility for explicit dot overrides
-    if specs.get('contentW') is not None and specs.get('contentWMm') is None:
+    # Optional backward compatibility for explicit dot overrides (v18 schema only)
+    if is_v18_schema and specs.get('contentW') is not None and specs.get('contentWMm') is None:
         try:
             content_w = _round8(max(120, min(640, int(specs['contentW']))))
             content_w_mm = round(content_w / dots_per_mm, 1)
         except (TypeError, ValueError):
             pass
-    if specs.get('contentH') is not None and specs.get('contentHMm') is None:
+    if is_v18_schema and specs.get('contentH') is not None and specs.get('contentHMm') is None:
         try:
             content_h = _round8(max(80, min(1200, int(specs['contentH']))))
             content_h_mm = round(content_h / dots_per_mm, 1)
         except (TypeError, ValueError):
             pass
-    if specs.get('offsetDots') is not None and specs.get('leftOffsetMm') is None:
+    if is_v18_schema and specs.get('offsetDots') is not None and specs.get('leftOffsetMm') is None:
         try:
             offset_dots = max(0, min(320, (int(specs['offsetDots']) // 8) * 8))
             eff_offset_mm = round(offset_dots / dots_per_mm, 1)
         except (TypeError, ValueError):
             pass
-    if specs.get('feedDots') is not None and specs.get('feedMm') is None and specs.get('gapMm') is None:
+    if is_v18_schema and specs.get('feedDots') is not None and specs.get('feedMm') is None and specs.get('gapMm') is None:
         try:
             feed_dots = max(0, min(500, int(specs['feedDots'])))
         except (TypeError, ValueError):
             pass
 
-    extra_feed_dots = max(0, feed_dots - default_feed_dots) if is_label else 0
+    extra_feed_dots = 0 if (use_default_feed_flag or not is_label) else max(0, feed_dots - default_feed_dots)
     fmt_num = lambda v: int(v) if float(v).is_integer() else round(float(v), 1)
     return {
         'paperKey': paper_key if paper_key in PAPER_PRESETS else '50x30',
@@ -550,9 +529,19 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
 
         scale = min(w / 368.0, h / 200.0)
         scale = max(0.72, min(1.35, scale))
+        is_sapo_112 = h <= 120
         is_compact = h <= 144
 
-        if is_compact:
+        if is_sapo_112:
+            # Sapo FnB 50x30 compact standard: fits within y=0..105 with 7px blank bottom guard
+            f_hdr = _make_font(12, bold=True)
+            f_small = _make_font(11, bold=False)
+            f_cust = _make_font(11, bold=True)
+            f_drink = _make_font(13, bold=True)
+            f_opt = _make_font(11, bold=False)
+            f_total_lbl = _make_font(11, bold=True)
+            f_total_val = _make_font(14, bold=True)
+        elif is_compact:
             f_hdr = _make_font(13, bold=True)
             f_small = _make_font(11, bold=False)
             f_cust = _make_font(12, bold=True)
@@ -578,20 +567,21 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             time_str = datetime.now().strftime('%H:%M %d/%m')
 
         cup_suffix = f' • Ly {cup_index}/{cup_total}' if cup_total > 1 else ''
-        hdr_bottom = 16 if is_compact else max(21, int(22 * scale))
-        _draw_text(hdc, f_hdr, 'CÀ CÊ', pad_x, 1 if is_compact else 2, w // 2 + 12, hdr_bottom, DT_LEFT)
-        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 2 if is_compact else 3, w - pad_x, hdr_bottom, DT_RIGHT)
+        hdr_bottom = 14 if is_sapo_112 else (16 if is_compact else max(21, int(22 * scale)))
+        _draw_text(hdc, f_hdr, 'CÀ CÊ', pad_x, 0 if is_sapo_112 else (1 if is_compact else 2), w // 2 + 12, hdr_bottom, DT_LEFT)
+        _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 1 if is_sapo_112 else (2 if is_compact else 3), w - pad_x, hdr_bottom, DT_RIGHT)
 
         rule1_y = hdr_bottom + 1
-        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule1_y, w - pad_x, rule1_y + 2)), black_brush)
+        rule1_h = 1 if is_sapo_112 else 2
+        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule1_y, w - pad_x, rule1_y + rule1_h)), black_brush)
 
         cust_raw = str(order.get('customerName') or '').strip()
         cust_label = f'Khách: {cust_raw}' if cust_raw else 'Khách: Khách lẻ'
         pm_raw = str(order.get('paymentMethod') or 'CASH').upper()
         pm_tag = '[CK]' if pm_raw == 'TRANSFER' else '[TM]'
 
-        cust_top = rule1_y + (2 if is_compact else 3)
-        cust_h = 15 if is_compact else max(18, int(20 * scale))
+        cust_top = rule1_y + (1 if is_sapo_112 else (2 if is_compact else 3))
+        cust_h = 13 if is_sapo_112 else (15 if is_compact else max(18, int(20 * scale)))
         pm_w = max(46, int(52 * scale))
         _draw_text(
             hdc, f_cust, cust_label,
@@ -607,47 +597,59 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         size = str(order.get('size') or 'M')
         drink_text = f'{qty}x {drink_name} ({size})'
 
-        footer_h = 24 if is_compact else max(30, int(35 * scale))
+        footer_h = 24 if is_sapo_112 else (24 if is_compact else max(30, int(35 * scale)))
         rule2_y = h - footer_h
         body_top = cust_top + cust_h + (1 if is_compact else 2)
 
+        f_drink_eff = f_drink
+        f_drink_small = None
         measured_drink_h = _measure_text_height(
             hdc, f_drink, drink_text, w - 2 * pad_x, DT_LEFT | DT_WORDBREAK
         )
-        opt_line_h = 14 if is_compact else max(17, int(19 * scale))
-        reserve_for_opts = (opt_line_h * 2 + 4) if is_compact else 32
-        drink_bottom = min(rule2_y - reserve_for_opts, body_top + measured_drink_h + 1)
+        if is_sapo_112 and measured_drink_h > 20:
+            f_drink_small = _make_font(12, bold=True)
+            f_drink_eff = f_drink_small
+            measured_drink_h = _measure_text_height(
+                hdc, f_drink_eff, drink_text, w - 2 * pad_x, DT_LEFT | DT_WORDBREAK
+            )
+        opt_line_h = 13 if is_sapo_112 else (14 if is_compact else max(17, int(19 * scale)))
+        reserve_for_opts = (opt_line_h * 2 + 2) if is_sapo_112 else ((opt_line_h * 2 + 4) if is_compact else 32)
+        drink_bottom = min(rule2_y - reserve_for_opts, body_top + measured_drink_h)
 
         _draw_text(
-            hdc, f_drink, drink_text,
+            hdc, f_drink_eff, drink_text,
             pad_x, body_top, w - pad_x, drink_bottom, DT_LEFT | DT_WORDBREAK
         )
+        if f_drink_small is not None:
+            gdi32.DeleteObject(f_drink_small)
 
-        opt_top = drink_bottom + (1 if is_compact else 2)
+        opt_top = drink_bottom + (1 if not is_sapo_112 else 0)
         sugar = str(order.get('sugarLevel') or '100%')
         ice = str(order.get('iceLevel') or 'Bình thường')
         _draw_text(
             hdc, f_opt, f'Đường {sugar} • {ice}',
-            pad_x, opt_top, w - pad_x, min(rule2_y - 2, opt_top + opt_line_h), DT_LEFT | DT_END_ELLIPSIS
+            pad_x, opt_top, w - pad_x, min(rule2_y - 1, opt_top + opt_line_h), DT_LEFT | DT_END_ELLIPSIS
         )
 
-        top_top = opt_top + opt_line_h + (1 if is_compact else 1)
-        if top_top + 11 < rule2_y:
+        top_top = opt_top + opt_line_h + (1 if not is_sapo_112 else 0)
+        if top_top + 10 < rule2_y:
             toppings = order.get('toppings') or []
             top_text = '+ ' + ', '.join(str(t) for t in toppings) if toppings else 'Không topping'
             _draw_text(
                 hdc, f_opt, top_text,
-                pad_x, top_top, w - pad_x, rule2_y - 2, DT_LEFT | DT_END_ELLIPSIS
+                pad_x, top_top, w - pad_x, rule2_y - 1, DT_LEFT | DT_END_ELLIPSIS
             )
 
-        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + 2)), black_brush)
+        rule2_h = 1 if is_sapo_112 else 2
+        total_bottom = min(h - 7, rule2_y + 18) if is_sapo_112 else (h - 1)
+        user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + rule2_h)), black_brush)
         _draw_text(
             hdc, f_total_lbl, f'TỔNG ({paper_key}):',
-            pad_x, rule2_y + (4 if is_compact else 7), w // 2, h - 1, DT_LEFT
+            pad_x, rule2_y + (2 if is_sapo_112 else (4 if is_compact else 7)), w // 2, total_bottom, DT_LEFT
         )
         _draw_text(
             hdc, f_total_val, format_vnd(order.get('totalAmount', 0)),
-            w // 2 - 20, rule2_y + (3 if is_compact else 4), w - pad_x, h - 1, DT_RIGHT
+            w // 2 - 20, rule2_y + (2 if is_sapo_112 else (3 if is_compact else 4)), w - pad_x, total_bottom, DT_RIGHT
         )
 
         gdi32.GdiFlush()
@@ -737,7 +739,7 @@ def build_escpos_packet(mono_bytes, geom):
         # Trigger printer hardware default label FEED (GS FF = 0x1D 0x0C) to advance
         # across the inter-label Gap and position the tear line at the tear bar.
         out.append(b'\x1d\x0c')
-        if geom.get('extraFeedDots', 0) > 0:
+        if not geom.get('useDefaultFeed', True) and geom.get('extraFeedDots', 0) > 0:
             out.append(_feed_dots_escpos(geom['extraFeedDots']))
     else:
         out.append(b'\x1b\x64\x03\x1d\x56\x42\x00')
@@ -885,7 +887,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 elif geom['isLabel']:
                     pkt = b'\x1b\x40\x1d\x0c' + (
                         _feed_dots_escpos(geom['extraFeedDots'])
-                        if geom.get('extraFeedDots', 0) > 0
+                        if (not geom.get('useDefaultFeed', True) and geom.get('extraFeedDots', 0) > 0)
                         else b''
                     )
                 else:
