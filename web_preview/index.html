@@ -1002,9 +1002,10 @@
       currentUser: 'web_pos_current_user_v1',
       syncServerUrl: 'web_pos_sync_server_url_v1',
       cloudBridgeUrl: 'web_pos_cloud_bridge_url_v1',
+      lanBridgeUrl: 'web_pos_lan_bridge_url_v1',
       deletedSaleIds: 'web_pos_deleted_sale_ids_v1',
     };
-    const SPEC_SCHEMA_VERSION = 21;
+    const SPEC_SCHEMA_VERSION = 22;
 
     const MENU_CATEGORIES = [
       'Cà Phê',
@@ -1177,6 +1178,7 @@
       deletedSaleIds: [],
       syncServerUrl: '',
       cloudBridgeUrl: '',
+      lanBridgeUrl: 'http://192.168.1.86:8090',
       activeBridgeBase: '',
       dbRevision: 0,
       lastDbSyncAt: '',
@@ -1192,6 +1194,8 @@
         lanIp: '192.168.1.111',
         lanPort: 9100,
         localLanIps: ['192.168.1.86'],
+        discoveredPrinters: [],
+        scanningPrinters: false,
         devicePath: '',
         printerModel: 'ANTECH AP3120USE',
         autoPrint: true,
@@ -1364,26 +1368,41 @@
     }
 
     async function discoverRemoteBridgeUrl() {
-      if (IS_NATIVE_APK) return state.cloudBridgeUrl || '';
+      if (IS_NATIVE_APK) return state.lanBridgeUrl || state.cloudBridgeUrl || '';
       if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') {
-        return state.cloudBridgeUrl || '';
+        return state.lanBridgeUrl || state.cloudBridgeUrl || '';
       }
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
       try {
         const res = await fetch(`./bridge_config.json?t=${Date.now()}`, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' });
         if (timer) clearTimeout(timer);
-        if (!res.ok) return state.cloudBridgeUrl || '';
+        if (!res.ok) return state.lanBridgeUrl || state.cloudBridgeUrl || '';
         const cfg = await res.json();
+        const lanUrl = String((cfg && cfg.lanUrl) || '').trim().replace(/\/+$/, '');
+        if (lanUrl.startsWith('http://') || lanUrl.startsWith('https://')) {
+          state.lanBridgeUrl = lanUrl;
+          localStorage.setItem(STORAGE_KEYS.lanBridgeUrl, lanUrl);
+        }
         const url = String((cfg && cfg.httpsBridgeUrl) || '').trim().replace(/\/+$/, '');
         if (url.startsWith('https://')) {
           state.cloudBridgeUrl = url;
           localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, url);
+        } else {
+          state.cloudBridgeUrl = '';
+          localStorage.removeItem(STORAGE_KEYS.cloudBridgeUrl);
+          if (state.activeBridgeBase && state.activeBridgeBase.includes('trycloudflare.com')) {
+            state.activeBridgeBase = '';
+          }
+          if (state.syncServerUrl && state.syncServerUrl.includes('trycloudflare.com')) {
+            state.syncServerUrl = '';
+            localStorage.removeItem(STORAGE_KEYS.syncServerUrl);
+          }
         }
       } catch (_) {
         if (timer) clearTimeout(timer);
       }
-      return state.cloudBridgeUrl || '';
+      return state.lanBridgeUrl || state.cloudBridgeUrl || '';
     }
 
     function getPrintBridgeCandidates() {
@@ -1395,20 +1414,9 @@
         if (!urls.includes(clean)) urls.push(clean);
       };
 
-      const savedCloud = state.cloudBridgeUrl || localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl) || '';
+      const savedCloud = state.cloudBridgeUrl || '';
+      const savedLan = state.lanBridgeUrl || localStorage.getItem(STORAGE_KEYS.lanBridgeUrl) || 'http://192.168.1.86:8090';
       const isHttpsWeb = !IS_NATIVE_APK && window.location.protocol === 'https:';
-      if (isHttpsWeb) {
-        // Trên HTTPS (github.io): trên PC ưu tiên loopback http://localhost:8090,
-        // trên điện thoại (kể cả 4G/Zalo) loopback fail nhanh rồi chuyển sang HTTPS Cloud Bridge (*.trycloudflare.com).
-        if (state.activeBridgeBase && state.activeBridgeBase.startsWith('https://')) {
-          addUrl(state.activeBridgeBase);
-        }
-        addUrl('http://localhost:8090');
-        addUrl('http://127.0.0.1:8090');
-        if (savedCloud.startsWith('https://')) addUrl(savedCloud);
-        if (state.activeBridgeBase) addUrl(state.activeBridgeBase);
-        return urls;
-      }
 
       if (
         !IS_NATIVE_APK &&
@@ -1419,13 +1427,31 @@
       ) {
         addUrl(window.location.origin);
       }
-      if (state.activeBridgeBase) addUrl(state.activeBridgeBase);
+
+      if (state.activeBridgeBase && !state.activeBridgeBase.includes('trycloudflare.com')) {
+        addUrl(state.activeBridgeBase);
+      }
+
+      if (isHttpsWeb) {
+        // Trên HTTPS (github.io): ưu tiên trực tiếp máy chủ Wi-Fi LAN (localhost trên PC hoặc IP LAN 192.168.1.x trong cùng Wi-Fi)
+        addUrl('http://localhost:8090');
+        addUrl('http://127.0.0.1:8090');
+        if (savedLan) addUrl(savedLan);
+        for (const ip of (state.printer.localLanIps || [])) {
+          if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
+        }
+        addUrl('http://192.168.1.86:8090');
+        if (savedCloud.startsWith('https://')) addUrl(savedCloud);
+        return urls;
+      }
+
       if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
         addUrl(`http://${state.printer.lanIp.trim()}:${parseInt(state.printer.lanPort, 10) || 8090}`);
       }
-      if (state.syncServerUrl) addUrl(state.syncServerUrl);
+      if (state.syncServerUrl && !state.syncServerUrl.includes('trycloudflare.com')) addUrl(state.syncServerUrl);
+      if (savedLan) addUrl(savedLan);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
-      if (savedSync) addUrl(savedSync);
+      if (savedSync && !savedSync.includes('trycloudflare.com')) addUrl(savedSync);
       for (const ip of (state.printer.localLanIps || [])) {
         if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
       }
@@ -1560,9 +1586,16 @@
         state.dbRevision = Number(data.revision || 0);
         state.lastDbSyncAt = data.updatedAt || new Date().toISOString();
 
+        if (data.lanUrl && String(data.lanUrl).startsWith('http')) {
+          state.lanBridgeUrl = String(data.lanUrl).trim().replace(/\/+$/, '');
+          localStorage.setItem(STORAGE_KEYS.lanBridgeUrl, state.lanBridgeUrl);
+        }
         if (data.httpsBridgeUrl && String(data.httpsBridgeUrl).startsWith('https://')) {
           state.cloudBridgeUrl = String(data.httpsBridgeUrl).trim().replace(/\/+$/, '');
           localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, state.cloudBridgeUrl);
+        } else if ('httpsBridgeUrl' in data && !data.httpsBridgeUrl) {
+          state.cloudBridgeUrl = '';
+          localStorage.removeItem(STORAGE_KEYS.cloudBridgeUrl);
         }
 
         if (Array.isArray(data.deletedSaleIds)) {
@@ -1693,14 +1726,18 @@
       const acctRaw = localStorage.getItem(STORAGE_KEYS.accountSettings);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
       const savedCloud = localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl);
+      const savedLan = localStorage.getItem(STORAGE_KEYS.lanBridgeUrl);
       const delRaw = localStorage.getItem(STORAGE_KEYS.deletedSaleIds);
       const curUserRaw = localStorage.getItem(STORAGE_KEYS.currentUser);
 
-      if (savedSync) {
+      if (savedSync && !savedSync.includes('trycloudflare.com')) {
         state.syncServerUrl = savedSync;
       }
       if (savedCloud) {
         state.cloudBridgeUrl = savedCloud;
+      }
+      if (savedLan && savedLan.startsWith('http')) {
+        state.lanBridgeUrl = savedLan;
       }
       if (delRaw) {
         try {
@@ -4448,36 +4485,43 @@
     }
 
     function openInstallDialog() {
+      const lanBase = (state.lanBridgeUrl || `http://${(state.printer.localLanIps && state.printer.localLanIps[0]) || '192.168.1.86'}:8090`).replace(/\/+$/, '');
+      const lanUrl = `${lanBase}/`;
       const shareUrl = `${getMobileUrl()}/`;
-      const qrSvg = buildQrSvg(shareUrl, 124);
+      const qrSvg = buildQrSvg(lanUrl, 124);
       const canOneTap = Boolean(deferredInstallPrompt);
 
       document.getElementById('installDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-          <h3 style="font-size:15px;font-weight:800">Cài Đặt Lên Điện Thoại (iOS &amp; Android)</h3>
+          <h3 style="font-size:15px;font-weight:800">Kết Nối Điện Thoại Cùng Wi-Fi &amp; Cài Đặt</h3>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeInstallDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
         <p style="font-size:11.5px;color:var(--text-muted);line-height:1.35">
-          Quét mã QR hoặc gửi link HTTPS qua Zalo để dùng mọi nơi:
+          <strong>Cùng Wi-Fi quán (Không cần Cloudflare):</strong> Quét mã QR hoặc mở link Wi-Fi LAN bên dưới trên mọi điện thoại / iPad để đồng bộ &amp; in trực tiếp:
         </p>
         <div class="qr-box">
           ${qrSvg}
-          <span style="font-size:10.5px;color:var(--text-muted);margin-top:4px">Quét bằng Camera hoặc Zalo trên iPhone / Android</span>
+          <span style="font-size:10.5px;color:var(--primary-dark);font-weight:700;margin-top:4px">QR Wi-Fi nội bộ: ${escapeHtml(lanUrl)}</span>
         </div>
         <div class="url-copy-row">
-          <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">link</span>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${shareUrl}</span>
-          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${shareUrl}')">Sao chép</button>
+          <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">wifi</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700">${escapeHtml(lanUrl)}</span>
+          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${escapeHtml(lanUrl)}')">Sao chép</button>
+        </div>
+        <div class="url-copy-row" style="margin-top:5px">
+          <span class="material-symbols-rounded" style="font-size:17px;color:var(--text-muted)">link</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(shareUrl)}</span>
+          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${escapeHtml(shareUrl)}')">Sao chép</button>
         </div>
         ${canOneTap ? `<button class="btn-primary" style="width:100%;margin-bottom:6px;padding:9px 14px" onclick="triggerPwaInstall()"><span class="material-symbols-rounded" style="font-size:18px">install_mobile</span>Cài Đặt PWA Ngay</button>` : ''}
         <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-primary" style="width:100%;margin-bottom:8px;padding:9px 14px;text-decoration:none">
           <span class="material-symbols-rounded" style="font-size:18px">download</span>
           Tải File APK Android (POS_Ban_Nuoc.apk)
         </a>
-        <div class="guide-step"><strong>iPhone / iPad (Safari):</strong> Mở link bằng Safari → nút <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>.</div>
-        <div class="guide-step"><strong>Android:</strong> Bấm nút <strong>Tải File APK</strong> ở trên (hoặc chọn <em>Cài đặt ứng dụng</em> trong menu Chrome <strong>⋮</strong>).</div>`;
+        <div class="guide-step"><strong>iPhone / iPad / Android cùng Wi-Fi:</strong> Chỉ cần mở <code>${escapeHtml(lanUrl)}</code> bằng Safari / Chrome → in &amp; đồng bộ DB tức thì, không cần Cloudflare.</div>
+        <div class="guide-step"><strong>Thêm ra màn hình chính:</strong> Safari → <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong> (hoặc tải file APK cho Android).</div>`;
       document.getElementById('installDialogOverlay').classList.add('open');
     }
 
@@ -4505,6 +4549,33 @@
       return candidates[0] || 'http://localhost:8090';
     }
 
+    function maybeRedirectToWifiLanBridge() {
+      if (IS_NATIVE_APK || window.location.protocol !== 'https:') return;
+      if (window.location.search.includes('stay=1')) return;
+      try {
+        if (sessionStorage.getItem('pos_wifi_redirect_tried') === '1') return;
+      } catch (_) {}
+      const targetBase = (state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, '');
+      if (!targetBase.startsWith('http://')) return;
+      try {
+        sessionStorage.setItem('pos_wifi_redirect_tried', '1');
+      } catch (_) {}
+      const probe = new Image();
+      let done = false;
+      const timer = setTimeout(() => { done = true; }, 1400);
+      probe.onload = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        window.location.replace(`${targetBase}/?v=22`);
+      };
+      probe.onerror = () => {
+        done = true;
+        clearTimeout(timer);
+      };
+      probe.src = `${targetBase}/last_printed_50x30.png?t=${Date.now()}`;
+    }
+
     async function fetchPrintBridge(pathAndQuery, options = {}, timeoutMs = 4500) {
       const candidates = getPrintBridgeCandidates();
       let lastErr = null;
@@ -4519,17 +4590,24 @@
             ...(ctrl ? { signal: ctrl.signal } : {}),
           });
           if (timer) clearTimeout(timer);
+          if (!res.ok && (res.status >= 500 || base.includes('trycloudflare.com'))) {
+            throw new Error(`Bridge HTTP ${res.status}`);
+          }
           state.activeBridgeBase = base;
-          if (!state.syncServerUrl) {
+          if (!state.syncServerUrl && !base.includes('trycloudflare.com')) {
             state.syncServerUrl = base;
             localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
           }
           return { res, base };
         } catch (err) {
           if (timer) clearTimeout(timer);
+          if (state.activeBridgeBase === base) {
+            state.activeBridgeBase = '';
+          }
           lastErr = err;
         }
       }
+      maybeRedirectToWifiLanBridge();
       throw lastErr || new Error('Không kết nối được Print Server (port 8090)');
     }
 
@@ -4580,9 +4658,16 @@
         p.tcpConnected = Boolean(data.tcpConnected);
         p.devicePath = data.devicePath || '';
         p.printerModel = data.printerModel || 'ANTECH AP3120USE';
+        if (data.lanUrl && String(data.lanUrl).startsWith('http')) {
+          state.lanBridgeUrl = String(data.lanUrl).trim().replace(/\/+$/, '');
+          localStorage.setItem(STORAGE_KEYS.lanBridgeUrl, state.lanBridgeUrl);
+        }
         if (data.httpsBridgeUrl && String(data.httpsBridgeUrl).startsWith('https://')) {
           state.cloudBridgeUrl = String(data.httpsBridgeUrl).trim().replace(/\/+$/, '');
           localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, state.cloudBridgeUrl);
+        } else if ('httpsBridgeUrl' in data && !data.httpsBridgeUrl) {
+          state.cloudBridgeUrl = '';
+          localStorage.removeItem(STORAGE_KEYS.cloudBridgeUrl);
         }
         if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
           p.localLanIps = data.localLanIps;
@@ -4611,9 +4696,10 @@
         p.usbConnected = false;
         p.tcpConnected = false;
         p.devicePath = '';
+        const lanHint = state.lanBridgeUrl || 'http://192.168.1.86:8090';
         p.lastStatus = reqMode === 'LAN_BRIDGE'
           ? `Không tới được Print Server (${getPrintBridgeBase()}). Kiểm tra cùng Wi-Fi & cổng 8090.`
-          : 'Chưa kết nối được usb_print_server.py trên PC. Mở start_print_server.vbs + Cloud Tunnel trên máy tính.';
+          : `Chưa kết nối được usb_print_server.py trên PC. Thiết bị cùng Wi-Fi mở: ${lanHint}/`;
       }
       updatePrinterPillDom();
       if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
@@ -4752,6 +4838,51 @@
         state.printer.lanPort = 8090;
       }
       state.printer.expandedMode = state.printer.connectionMode;
+      savePrinterConfig();
+      updatePrinterPillDom();
+      renderPrinterDialogContent();
+      checkPrinterStatus(true);
+    }
+
+    async function scanWifiPrinters() {
+      const p = state.printer;
+      p.scanningPrinters = true;
+      renderPrinterDialogContent();
+      try {
+        const { res } = await fetchPrintBridge('/api/printer/scan?port=9100', {}, 6000);
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        p.discoveredPrinters = Array.isArray(data.printers) ? data.printers : [];
+        if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
+          p.localLanIps = data.localLanIps;
+        }
+        if (p.discoveredPrinters.length > 0) {
+          const first = p.discoveredPrinters[0];
+          p.connectionMode = 'LAN_DIRECT';
+          p.expandedMode = 'LAN_DIRECT';
+          p.lanIp = first.ip;
+          p.lanPort = first.port || 9100;
+          savePrinterConfig();
+          showSnackbar(`Tìm thấy máy in Wi-Fi: ${first.ip}:${p.lanPort}`);
+        } else {
+          showSnackbar('Không tìm thấy máy in cổng 9100 trên mạng Wi-Fi');
+        }
+      } catch (err) {
+        showSnackbar(`Lỗi quét mạng Wi-Fi: ${err.message || err}`);
+      } finally {
+        p.scanningPrinters = false;
+        await checkPrinterStatus(true);
+        if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+      }
+    }
+
+    function selectScannedPrinter(ip, port = 9100) {
+      state.printer.connectionMode = 'LAN_DIRECT';
+      state.printer.expandedMode = 'LAN_DIRECT';
+      state.printer.lanIp = String(ip || '').trim();
+      state.printer.lanPort = parseInt(port, 10) || 9100;
       savePrinterConfig();
       updatePrinterPillDom();
       renderPrinterDialogContent();
@@ -4963,6 +5094,22 @@
               <button type="button" class="chip ${p.lanIp === ip ? 'selected' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="applyQuickLanIp('${escapeHtml(ip)}')">${escapeHtml(ip)}</button>
             `).join('')}
           </div>
+          ${isDirect ? `
+            <div style="margin-bottom:7px">
+              <button type="button" id="btnScanWifiPrinters" class="btn-outlined" style="width:100%;justify-content:center;gap:6px;padding:6px 10px;font-size:11.5px;margin-bottom:${(p.discoveredPrinters && p.discoveredPrinters.length) ? '6px' : '0'}" ${p.scanningPrinters ? 'disabled' : ''} onclick="scanWifiPrinters()">
+                <span class="material-symbols-rounded" style="font-size:15px">search</span>
+                ${p.scanningPrinters ? 'Đang quét mạng Wi-Fi (:9100)...' : 'Quét mạng Wi-Fi tìm máy in (:9100)'}
+              </button>
+              ${(p.discoveredPrinters && p.discoveredPrinters.length > 0) ? `
+                <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+                  <span style="font-size:10.5px;color:var(--primary-dark);font-weight:700">Tìm thấy:</span>
+                  ${p.discoveredPrinters.map((dp) => `
+                    <button type="button" class="chip ${p.lanIp === dp.ip ? 'selected' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="selectScannedPrinter('${escapeHtml(dp.ip)}', ${dp.port || 9100})">${escapeHtml(dp.ip)}:${dp.port || 9100}</button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
           <button type="button" id="btnTestLanConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             ${isDirect ? 'Kiểm tra &amp; Lưu kết nối LAN 9100' : 'Kiểm tra &amp; Lưu kết nối IP'}
@@ -5101,6 +5248,11 @@
             Bước đẩy (${geom.feedMm} mm${geom.preset.isLabel ? ` = lề dưới ${geom.bottomMarginMm} mm + Gap ${geom.gapMm} mm • GS FF` : ''}): Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
           </div>
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
+          ${(!p.connected && !IS_NATIVE_APK && window.location.protocol === 'https:') ? `
+            <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=22" class="btn-primary" style="display:flex;width:100%;margin-top:7px;padding:7px 10px;font-size:11.5px;justify-content:center;text-decoration:none">
+              Mở POS qua Wi-Fi nội bộ (${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')})
+            </a>
+          ` : ''}
         </div>
 
         <div id="connectionModesSection" class="input-group" style="margin-bottom:8px">
@@ -5164,8 +5316,11 @@
               Đồng bộ ngay
             </button>
           </div>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
+            Wi-Fi LAN (Không cần Cloudflare): <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=22" style="color:var(--primary-dark);font-weight:700"><code>${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')}/</code></a>
+          </div>
           ${state.cloudBridgeUrl ? `
-            <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
+            <div style="font-size:10px;color:var(--text-muted);margin-top:2px;word-break:break-all">
               Cloud HTTPS Bridge: <code>${escapeHtml(state.cloudBridgeUrl)}</code>
             </div>
           ` : ''}

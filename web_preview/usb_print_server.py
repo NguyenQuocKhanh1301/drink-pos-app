@@ -13,6 +13,7 @@ Exposes:
   - POST /api/db/sync
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from ctypes import wintypes
 from datetime import datetime
@@ -22,7 +23,9 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 from urllib.parse import parse_qs, urlparse
 import winreg
@@ -34,9 +37,11 @@ PREVIEW_PNG_PATH = os.path.join(WEB_DIR, 'last_printed_50x30.png')
 ACCOUNT_SETTINGS_PATH = os.path.join(WEB_DIR, 'pos_account_settings.json')
 SHARED_DB_PATH = os.path.join(WEB_DIR, 'pos_shared_db.json')
 BRIDGE_CONFIG_PATH = os.path.join(WEB_DIR, 'bridge_config.json')
-SPEC_SCHEMA_VERSION = 21
+SPEC_SCHEMA_VERSION = 22
 SETTINGS_LOCK = threading.Lock()
 SHARED_DB_LOCK = threading.Lock()
+BRIDGE_PUBLISH_LOCK = threading.Lock()
+_SUBPROCESS_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 
 DEFAULT_PRINTER_SETTINGS = {
     'connectionMode': 'LAN_DIRECT',
@@ -918,14 +923,164 @@ def _load_account_settings_store_locked():
 
 
 def get_bridge_config():
-    if not os.path.exists(BRIDGE_CONFIG_PATH):
-        return {}
+    """Return local bridge_config.json merged with active Wi-Fi LAN IP info."""
+    data = {}
+    if os.path.exists(BRIDGE_CONFIG_PATH):
+        try:
+            with open(BRIDGE_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+    lan_ips = get_local_lan_ips()
+    if lan_ips and not data.get('lanUrl'):
+        data['lanUrl'] = f'http://{lan_ips[0]}:{PORT}'
+    return data
+
+
+def _save_wifi_bridge_config(port=PORT):
+    """Persist pure Wi-Fi LAN configuration (without Cloudflare) to bridge_config.json."""
+    lan_ips = get_local_lan_ips()
+    lan_ip = lan_ips[0] if lan_ips else '127.0.0.1'
+    with SETTINGS_LOCK:
+        acct_store = _load_account_settings_store_locked()
+    default_printer = acct_store.get('defaultPrinter') or DEFAULT_PRINTER_SETTINGS
+    printer_ip = str(default_printer.get('lanIp') or '192.168.1.111').strip()
+    printer_port = int(default_printer.get('lanPort') or 9100)
+    payload = {
+        'httpsBridgeUrl': '',
+        'lanUrl': f'http://{lan_ip}:{port}',
+        'lanIp': lan_ip,
+        'lanPort': port,
+        'printerIp': printer_ip,
+        'printerPort': printer_port,
+        'mode': 'wifi_lan_direct',
+        'updatedAt': datetime.now().astimezone().isoformat(timespec='seconds'),
+    }
+    tmp_path = BRIDGE_CONFIG_PATH + '.tmp'
+    with open(tmp_path, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, BRIDGE_CONFIG_PATH)
+    return payload
+
+
+def _run_git_hidden(repo_dir, args, env=None, timeout=25):
+    return subprocess.run(
+        ['git', '-C', repo_dir, *args],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        env=env,
+        timeout=timeout,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
+
+
+def _publish_bridge_config_to_gh_pages():
+    """Update bridge_config.json on origin/gh-pages via an isolated temp git index."""
+    repo_dir = os.path.dirname(WEB_DIR)
+    if not os.path.isdir(os.path.join(repo_dir, '.git')) or not os.path.exists(BRIDGE_CONFIG_PATH):
+        return
+    with BRIDGE_PUBLISH_LOCK:
+        try:
+            fetch_res = _run_git_hidden(repo_dir, ['fetch', 'origin', 'gh-pages'], timeout=20)
+            if fetch_res.returncode != 0:
+                print(f'[bridge-publish] git fetch failed: {fetch_res.stderr.strip()}', flush=True)
+                return
+            blob_res = _run_git_hidden(repo_dir, ['hash-object', '-w', BRIDGE_CONFIG_PATH])
+            if blob_res.returncode != 0:
+                print(f'[bridge-publish] git hash-object failed: {blob_res.stderr.strip()}', flush=True)
+                return
+            blob_sha = blob_res.stdout.strip()
+            with tempfile.TemporaryDirectory(prefix='pos_gh_idx_') as tmp_dir:
+                env = os.environ.copy()
+                env['GIT_INDEX_FILE'] = os.path.join(tmp_dir, 'index')
+                if _run_git_hidden(repo_dir, ['read-tree', 'origin/gh-pages'], env=env).returncode != 0:
+                    return
+                upd = _run_git_hidden(
+                    repo_dir,
+                    ['update-index', '--add', '--cacheinfo', f'100644,{blob_sha},bridge_config.json'],
+                    env=env,
+                )
+                if upd.returncode != 0:
+                    return
+                tree_res = _run_git_hidden(repo_dir, ['write-tree'], env=env)
+                if tree_res.returncode != 0:
+                    return
+                new_tree = tree_res.stdout.strip()
+            old_tree_res = _run_git_hidden(repo_dir, ['rev-parse', 'origin/gh-pages^{tree}'])
+            if old_tree_res.returncode == 0 and old_tree_res.stdout.strip() == new_tree:
+                print('[bridge-publish] origin/gh-pages bridge_config.json already up to date.', flush=True)
+                return
+            commit_res = _run_git_hidden(
+                repo_dir,
+                ['commit-tree', new_tree, '-p', 'origin/gh-pages', '-m', 'Auto-update Wi-Fi LAN bridge config'],
+            )
+            if commit_res.returncode != 0:
+                print(f'[bridge-publish] git commit-tree failed: {commit_res.stderr.strip()}', flush=True)
+                return
+            commit_sha = commit_res.stdout.strip()
+            push_res = _run_git_hidden(
+                repo_dir,
+                ['push', 'origin', f'{commit_sha}:refs/heads/gh-pages'],
+                timeout=30,
+            )
+            if push_res.returncode == 0:
+                print(f'[bridge-publish] Updated origin/gh-pages bridge_config.json ({commit_sha[:7]})', flush=True)
+            else:
+                print(f'[bridge-publish] git push failed: {push_res.stderr.strip()}', flush=True)
+        except Exception as exc:
+            print(f'[bridge-publish] unexpected error: {exc}', flush=True)
+
+
+def _update_wifi_lan_bridge_config(port=PORT):
+    """Save active Wi-Fi LAN URL and publish to origin/gh-pages when LAN IP changes."""
     try:
-        with open(BRIDGE_CONFIG_PATH, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+        prev = {}
+        if os.path.exists(BRIDGE_CONFIG_PATH):
+            try:
+                with open(BRIDGE_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                    prev = json.load(f) or {}
+            except Exception:
+                prev = {}
+        cfg = _save_wifi_bridge_config(port=port)
+        print(f'[wifi-lan] Local Wi-Fi POS URL: {cfg["lanUrl"]} -> Printer {cfg["printerIp"]}:{cfg["printerPort"]}', flush=True)
+        changed = (
+            prev.get('lanUrl') != cfg.get('lanUrl')
+            or prev.get('httpsBridgeUrl', '') != ''
+            or prev.get('mode') != 'wifi_lan_direct'
+        )
+        if changed:
+            _publish_bridge_config_to_gh_pages()
+    except Exception as exc:
+        print(f'[wifi-lan] Failed to update bridge_config.json: {exc}', flush=True)
+
+
+def scan_lan_printers(port=9100, timeout=0.35):
+    """Scan active /24 Wi-Fi subnet TCP port 9100 for network thermal printers."""
+    lan_ips = get_local_lan_ips()
+    if not lan_ips:
+        return '', []
+    base_ip = lan_ips[0]
+    parts = base_ip.split('.')
+    if len(parts) != 4:
+        return '', []
+    prefix = '.'.join(parts[:3])
+    hosts = [f'{prefix}.{i}' for i in range(1, 255) if f'{prefix}.{i}' != base_ip]
+
+    def _probe(ip):
+        ok, _ = test_tcp_printer(ip, port, timeout=timeout)
+        return {'ip': ip, 'port': port} if ok else None
+
+    found = []
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        for res in pool.map(_probe, hosts):
+            if res is not None:
+                found.append(res)
+    found.sort(key=lambda item: int(item['ip'].split('.')[-1]))
+    return f'{prefix}.*', found
 
 
 def _save_shared_db_locked(db):
@@ -1159,6 +1314,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             with SETTINGS_LOCK:
                 acct_store = _load_account_settings_store_locked()
             bridge_cfg = get_bridge_config()
+            lan_ips = get_local_lan_ips()
+            lan_url = str(bridge_cfg.get('lanUrl') or (f'http://{lan_ips[0]}:{PORT}' if lan_ips else f'http://localhost:{PORT}'))
             self._send_json(200, {
                 'ok': True,
                 'revision': db.get('revision', 0),
@@ -1172,6 +1329,24 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'accounts': acct_store.get('accounts', {}),
                 'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
                 'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
+                'lanUrl': lan_url,
+            })
+            return
+
+        if clean_path == '/api/printer/scan':
+            qs = parse_qs(parsed.query)
+            port_raw = str((qs.get('port') or ['9100'])[0]).strip()
+            try:
+                scan_port = int(port_raw) if port_raw else 9100
+            except ValueError:
+                scan_port = 9100
+            subnet, printers = scan_lan_printers(port=scan_port)
+            self._send_json(200, {
+                'ok': True,
+                'subnet': subnet,
+                'port': scan_port,
+                'printers': printers,
+                'localLanIps': get_local_lan_ips(),
             })
             return
 
@@ -1194,6 +1369,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
 
             connected = tcp_connected if mode == 'LAN_DIRECT' else usb_connected
             bridge_cfg = get_bridge_config()
+            lan_ips = get_local_lan_ips()
+            lan_url = str(bridge_cfg.get('lanUrl') or (f'http://{lan_ips[0]}:{PORT}' if lan_ips else f'http://localhost:{PORT}'))
             self._send_json(200, {
                 'ok': True,
                 'connected': connected,
@@ -1203,7 +1380,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'connectionMode': mode,
                 'printerModel': 'ANTECH AP3120USE',
                 'devicePath': dev_path or '',
-                'localLanIps': get_local_lan_ips(),
+                'localLanIps': lan_ips,
+                'lanUrl': lan_url,
                 'bridgePort': PORT,
                 'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
                 'hardwareSpecs': HARDWARE_SPECS,
@@ -1250,6 +1428,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                             _save_account_settings_store_locked(acct_store)
 
             bridge_cfg = get_bridge_config()
+            lan_ips = get_local_lan_ips()
+            lan_url = str(bridge_cfg.get('lanUrl') or (f'http://{lan_ips[0]}:{PORT}' if lan_ips else f'http://localhost:{PORT}'))
             self._send_json(200, {
                 'ok': True,
                 'revision': db.get('revision', 0),
@@ -1263,6 +1443,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'accounts': acct_store.get('accounts', {}),
                 'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
                 'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
+                'lanUrl': lan_url,
             })
             return
 
@@ -1470,6 +1651,7 @@ def main():
             sys.stderr = log_f
     handler = functools.partial(PosPrintRequestHandler, directory=WEB_DIR)
     server = ReusableThreadingHTTPServer(('0.0.0.0', PORT), handler)
+    threading.Thread(target=_update_wifi_lan_bridge_config, args=(PORT,), daemon=True).start()
     print(f'POS USB Print Server running on http://0.0.0.0:{PORT} (dir={WEB_DIR})', flush=True)
     server.serve_forever()
 

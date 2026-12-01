@@ -1,5 +1,10 @@
 {
-  "httpsBridgeUrl": "https://hope-discover-cartoons-august.trycloudflare.com",
-  "mode": "cloudflare_quick_tunnel",
-  "updatedAt": "2026-12-01T19:32:00+07:00"
+  "httpsBridgeUrl": "",
+  "lanUrl": "http://192.168.1.86:8090",
+  "lanIp": "192.168.1.86",
+  "lanPort": 8090,
+  "printerIp": "192.168.1.111",
+  "printerPort": 9100,
+  "mode": "wifi_lan_direct",
+  "updatedAt": "2026-12-01T19:59:41+07:00"
 }
