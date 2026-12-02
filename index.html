@@ -920,7 +920,26 @@
       box-shadow: var(--shadow-md); z-index: 60; display: none;
     }
     .snackbar.show { display: block; }
+    #browserPrintArea { display: none; }
+    @media print {
+      body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+      .phone-frame { display: none !important; }
+      #browserPrintArea { display: block !important; width: 100%; }
+      .print-ticket-page {
+        page-break-after: always;
+        break-after: page;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        margin: 0;
+        padding: 0;
+      }
+      .print-ticket-page:last-child { page-break-after: auto; break-after: auto; }
+      .print-ticket-page img { display: block; image-rendering: pixelated; }
+    }
   </style>
+  <style id="dynamicPrintPageStyle"></style>
 </head>
 <body>
   <div class="phone-frame" role="application" aria-label="Ứng dụng POS Bán Nước">
@@ -990,6 +1009,8 @@
     </div>
   </div>
 
+    <div id="browserPrintArea" aria-hidden="true"></div>
+
   <script>
     const STORAGE_KEYS = {
       users: 'web_pos_users_v1',
@@ -998,6 +1019,7 @@
       sales: 'web_pos_sales_v3',
       auditLogs: 'web_pos_audit_logs_v1',
       printerCfg: 'web_pos_printer_cfg_v3',
+      devicePrinterCfg: 'web_pos_device_printer_cfg_v2',
       accountSettings: 'web_pos_account_settings_v1',
       currentUser: 'web_pos_current_user_v1',
       syncServerUrl: 'web_pos_sync_server_url_v1',
@@ -1010,6 +1032,9 @@
     };
     const DEFAULT_GDRIVE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec';
     const SPEC_SCHEMA_VERSION = 23;
+    const IS_NATIVE_APK = window.location.protocol === 'file:';
+    const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
+    const IS_IOS_DEVICE = /iPad|iPhone|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
 
     const MENU_CATEGORIES = [
       'Cà Phê',
@@ -1195,16 +1220,21 @@
       _syncPromise: null,
       _pendingSyncOpts: null,
       _localMutationSeq: 0,
+      devicePrinterSeeded: false,
       printer: {
         connected: false,
         usbConnected: false,
         tcpConnected: false,
-        connectionMode: 'LAN_DIRECT', // USB | LAN_BRIDGE | LAN_DIRECT
-        expandedMode: null, // null | USB | LAN_BRIDGE | LAN_DIRECT
+        connectionMode: IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE', // NONE | LAN_DIRECT | USB
+        expandedMode: null, // null | LAN_DIRECT | USB
         isEditingSpecs: false,
         lanIp: '192.168.1.111',
         lanPort: 9100,
-        localLanIps: ['192.168.1.86'],
+        iosPrintMethod: 'SHORTCUT', // SHORTCUT | AIRPRINT
+        iosShortcutName: 'POSPrint',
+        webUsbName: '',
+        _webUsbDevice: null,
+        localLanIps: [],
         discoveredPrinters: [],
         scanningPrinters: false,
         previewDataUrl: '',
@@ -1332,13 +1362,19 @@
       return String(raw).trim().toLowerCase() || 'admin';
     }
 
+    function normalizeDeviceConnectionMode(mode) {
+      if (mode === 'LAN_DIRECT' || mode === 'USB' || mode === 'NONE') return mode;
+      return IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE';
+    }
+
     function serializePrinterConfig() {
+      const mode = normalizeDeviceConnectionMode(state.printer.connectionMode);
       return {
-        connectionMode: ['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(state.printer.connectionMode)
-          ? state.printer.connectionMode
-          : 'LAN_DIRECT',
+        connectionMode: mode,
         lanIp: String(state.printer.lanIp || '').trim() || '192.168.1.111',
-        lanPort: parseInt(state.printer.lanPort, 10) || (state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090),
+        lanPort: parseInt(state.printer.lanPort, 10) || 9100,
+        iosPrintMethod: state.printer.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT',
+        iosShortcutName: String(state.printer.iosShortcutName || 'POSPrint').trim() || 'POSPrint',
         autoPrint: state.printer.autoPrint !== false,
         command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
         paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
@@ -1354,19 +1390,21 @@
       state.printer.autoPrint = parsedP.autoPrint !== false;
       state.printer.command = parsedP.command === 'TSPL' ? 'TSPL' : 'ESCPOS';
       state.printer.paperSize = PAPER_PRESETS[parsedP.paperSize] ? parsedP.paperSize : '50x30';
-      if (['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(parsedP.connectionMode)) {
-        state.printer.connectionMode = parsedP.connectionMode;
-      }
+      state.printer.connectionMode = normalizeDeviceConnectionMode(parsedP.connectionMode);
       if (typeof parsedP.lanIp === 'string' && parsedP.lanIp.trim()) {
         state.printer.lanIp = parsedP.lanIp.trim();
       } else {
-        state.printer.lanIp = state.printer.connectionMode === 'LAN_DIRECT' ? '192.168.1.111' : '192.168.1.86';
+        state.printer.lanIp = '192.168.1.111';
       }
       const parsedPort = parseInt(parsedP.lanPort, 10);
-      if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+      if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535 && parsedPort !== 8090) {
         state.printer.lanPort = parsedPort;
       } else {
-        state.printer.lanPort = state.printer.connectionMode === 'LAN_DIRECT' ? 9100 : 8090;
+        state.printer.lanPort = 9100;
+      }
+      state.printer.iosPrintMethod = parsedP.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT';
+      if (typeof parsedP.iosShortcutName === 'string' && parsedP.iosShortcutName.trim()) {
+        state.printer.iosShortcutName = parsedP.iosShortcutName.trim();
       }
       if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION) {
         state.printer.customSpecs = parsedP.customSpecs;
@@ -1374,9 +1412,16 @@
         state.printer.customSpecs = null;
       }
       if (persistLocal) {
-        localStorage.setItem(STORAGE_KEYS.printerCfg, JSON.stringify(serializePrinterConfig()));
+        persistDevicePrinterConfig();
       }
       updatePrinterPillDom();
+    }
+
+    // Cấu hình máy in lưu RIÊNG trên từng thiết bị (không đồng bộ theo tài khoản / Drive / PC)
+    function persistDevicePrinterConfig() {
+      const cfgJson = JSON.stringify(serializePrinterConfig());
+      localStorage.setItem(STORAGE_KEYS.devicePrinterCfg, cfgJson);
+      state.devicePrinterSeeded = true;
     }
 
     function _applyBridgeConfigMetadata(cfg) {
@@ -1438,6 +1483,7 @@
     }
 
     function getPrintBridgeCandidates() {
+      // Chỉ giữ loopback trên CHÍNH thiết bị này (cho đồng bộ DB cục bộ / dịch vụ cục bộ nếu có), không dò IP LAN của máy khác
       const urls = [];
       const addUrl = (u) => {
         if (!u || typeof u !== 'string') return;
@@ -1446,51 +1492,16 @@
         if (!urls.includes(clean)) urls.push(clean);
       };
 
-      const savedCloud = state.cloudBridgeUrl || '';
-      const savedLan = state.lanBridgeUrl || localStorage.getItem(STORAGE_KEYS.lanBridgeUrl) || 'http://192.168.1.86:8090';
-      const isHttpsWeb = !IS_NATIVE_APK && window.location.protocol === 'https:';
-
       if (
         !IS_NATIVE_APK &&
         (window.location.hostname === 'localhost' ||
           window.location.hostname === '127.0.0.1' ||
-          window.location.port === '8090' ||
-          /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname))
+          window.location.port === '8090')
       ) {
         addUrl(window.location.origin);
       }
-
-      if (state.activeBridgeBase && !state.activeBridgeBase.includes('trycloudflare.com')) {
-        addUrl(state.activeBridgeBase);
-      }
-
-      if (isHttpsWeb) {
-        // Trên HTTPS (github.io): ưu tiên trực tiếp máy chủ Wi-Fi LAN (localhost trên PC hoặc IP LAN 192.168.1.x trong cùng Wi-Fi)
-        addUrl('http://localhost:8090');
-        addUrl('http://127.0.0.1:8090');
-        if (savedLan) addUrl(savedLan);
-        for (const ip of (state.printer.localLanIps || [])) {
-          if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
-        }
-        addUrl('http://192.168.1.86:8090');
-        if (savedCloud.startsWith('https://')) addUrl(savedCloud);
-        return urls;
-      }
-
-      if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
-        addUrl(`http://${state.printer.lanIp.trim()}:${parseInt(state.printer.lanPort, 10) || 8090}`);
-      }
-      if (state.syncServerUrl && !state.syncServerUrl.includes('trycloudflare.com')) addUrl(state.syncServerUrl);
-      if (savedLan) addUrl(savedLan);
-      const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
-      if (savedSync && !savedSync.includes('trycloudflare.com')) addUrl(savedSync);
-      for (const ip of (state.printer.localLanIps || [])) {
-        if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
-      }
-      addUrl('http://192.168.1.86:8090');
       addUrl('http://localhost:8090');
       addUrl('http://127.0.0.1:8090');
-      if (savedCloud.startsWith('https://')) addUrl(savedCloud);
       return urls;
     }
 
@@ -1500,18 +1511,7 @@
 
     function absorbRemoteAccountPayload(data, { allowUserMerge = true } = {}) {
       if (!data || !data.ok) return;
-      if (data.accounts && typeof data.accounts === 'object') {
-        for (const [uname, entry] of Object.entries(data.accounts)) {
-          const cleanU = String(uname || '').trim().toLowerCase();
-          if (!cleanU || !entry || typeof entry !== 'object') continue;
-          const pCfg = entry.printer && typeof entry.printer === 'object' ? entry.printer : entry;
-          state.accountSettings[cleanU] = {
-            ...pCfg,
-            updatedAt: entry.updatedAt || pCfg.updatedAt || '',
-          };
-        }
-        localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
-      }
+      // Máy in độc lập trên từng thiết bị: chỉ đồng bộ danh sách tài khoản users, bỏ qua printer/accounts từ server
       if (allowUserMerge && Array.isArray(data.users) && data.users.length > 0 && !isAdmin()) {
         const merged = data.users.slice();
         if (!merged.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
@@ -1526,7 +1526,7 @@
       const cleanU = username ? String(username).trim().toLowerCase() : '';
       const qs = cleanU ? `?username=${encodeURIComponent(cleanU)}` : '';
       try {
-        const { res, base } = await fetchPrintBridge(`/api/account/settings${qs}`, {}, 2500);
+        const { res, base } = await fetchPrintBridge(`/api/account/settings${qs}`, {}, 1500);
         if (res.ok) {
           const data = await res.json();
           if (data && data.ok) {
@@ -1540,33 +1540,23 @@
       const gData = await syncWithGoogleDriveServer({ action: 'sync' });
       if (gData && gData.ok) {
         absorbRemoteAccountPayload(gData);
-        const pCfg = cleanU && gData.accounts && gData.accounts[cleanU]
-          ? (gData.accounts[cleanU].printer || gData.accounts[cleanU])
-          : (gData.defaultPrinter || null);
-        return {
-          ...gData,
-          printer: pCfg,
-          hasSavedAccount: Boolean(cleanU && gData.accounts && gData.accounts[cleanU]),
-        };
+        return gData;
       }
       return null;
     }
 
     async function syncAccountSettingsToServer(includeUsers = false, usernameOverride = null) {
+      // Chỉ đồng bộ danh sách tài khoản; cấu hình máy in giữ riêng trên từng thiết bị
+      if (!(includeUsers || isAdmin())) return null;
       const uname = getActiveAccountKey(usernameOverride);
-      const cfg = serializePrinterConfig();
       const bodyObj = {
         username: uname,
-        printer: cfg,
+        users: state.users,
       };
-      if (includeUsers || isAdmin()) {
-        bodyObj.users = state.users;
-      }
       const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
       if (gUrl.startsWith('https://script.google.com/')) {
         syncWithGoogleDriveServer({
-          accounts: { [uname]: { printer: cfg, updatedAt: new Date().toISOString() } },
-          users: (includeUsers || isAdmin()) ? state.users : undefined,
+          users: state.users,
           replaceUsers: Boolean(includeUsers),
         }).catch(() => {});
       }
@@ -1739,13 +1729,6 @@
       }
 
       absorbRemoteAccountPayload(data, { allowUserMerge: false });
-      if (state.currentUser) {
-        const uname = getActiveAccountKey();
-        const acctEntry = state.accountSettings[uname];
-        if (acctEntry && typeof acctEntry === 'object') {
-          applyPrinterConfigObject(acctEntry);
-        }
-      }
       return true;
     }
 
@@ -1864,33 +1847,8 @@
     }
 
     async function applyAccountSettingsForUser(username, { syncRemote = true } = {}) {
-      const uname = getActiveAccountKey(username);
-      const localEntry = state.accountSettings[uname];
-      if (localEntry && typeof localEntry === 'object') {
-        applyPrinterConfigObject(localEntry);
-      }
-
-      if (!syncRemote) return;
-      const remoteData = await fetchAccountSettingsFromServer(uname);
-      if (remoteData && remoteData.ok && remoteData.printer) {
-        const prevSerialized = JSON.stringify(serializePrinterConfig());
-        state.accountSettings[uname] = {
-          ...remoteData.printer,
-          updatedAt: remoteData.updatedAt || new Date().toISOString(),
-        };
-        localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
-        applyPrinterConfigObject(remoteData.printer);
-
-        if (!remoteData.hasSavedAccount && localEntry) {
-          applyPrinterConfigObject(localEntry);
-          syncAccountSettingsToServer(isAdmin(), uname);
-        } else if (JSON.stringify(serializePrinterConfig()) !== prevSerialized) {
-          if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
-            renderPrinterDialogContent();
-          }
-        }
-      }
-      checkPrinterStatus(true);
+      // Cấu hình máy in lưu cố định trên thiết bị, không thay đổi khi đổi tài khoản
+      checkPrinterStatus(false);
     }
 
     function loadStorage() {
@@ -1908,8 +1866,6 @@
       const t = localStorage.getItem(STORAGE_KEYS.toppings);
       const s = localStorage.getItem(STORAGE_KEYS.sales);
       const a = localStorage.getItem(STORAGE_KEYS.auditLogs);
-      const p = localStorage.getItem(STORAGE_KEYS.printerCfg);
-      const acctRaw = localStorage.getItem(STORAGE_KEYS.accountSettings);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
       const savedCloud = localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl);
       const savedLan = localStorage.getItem(STORAGE_KEYS.lanBridgeUrl);
@@ -1946,23 +1902,12 @@
         } catch (_) {}
       }
 
-      if (acctRaw) {
+      // Chỉ đọc cấu hình máy in riêng của thiết bị (devicePrinterCfg); thiết bị mới mặc định APK=LAN_DIRECT, Web/iOS=NONE
+      const devRaw = localStorage.getItem(STORAGE_KEYS.devicePrinterCfg);
+      if (devRaw) {
         try {
-          const parsedAcct = JSON.parse(acctRaw);
-          if (parsedAcct && typeof parsedAcct === 'object') {
-            for (const [k, v] of Object.entries(parsedAcct)) {
-              if (v && typeof v === 'object' && v.customSpecs && v.customSpecs.schemaVersion !== SPEC_SCHEMA_VERSION) {
-                v.customSpecs = null;
-              }
-            }
-            state.accountSettings = parsedAcct;
-          }
-        } catch (_) {}
-      }
-
-      if (p) {
-        try {
-          applyPrinterConfigObject(JSON.parse(p), { persistLocal: false });
+          applyPrinterConfigObject(JSON.parse(devRaw), { persistLocal: false });
+          state.devicePrinterSeeded = true;
         } catch (_) {}
       }
 
@@ -1978,10 +1923,6 @@
           const matched = state.users.find((x) => x.username.toLowerCase() === uname && x.isActive);
           if (matched) {
             state.currentUser = matched;
-            const userAcctCfg = state.accountSettings[uname];
-            if (userAcctCfg && typeof userAcctCfg === 'object') {
-              applyPrinterConfigObject(userAcctCfg, { persistLocal: true });
-            }
           } else {
             localStorage.removeItem(STORAGE_KEYS.currentUser);
           }
@@ -2114,12 +2055,12 @@
       state.cart = [];
       localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: found.username }));
       await syncFullDatabaseWithServer({ initial: false });
-      await applyAccountSettingsForUser(found.username, { syncRemote: true });
+      checkPrinterStatus(false);
       if (found.role === 'admin') {
         syncAccountSettingsToServer(true, found.username);
       }
       render();
-      showSnackbar(`Xin chào ${found.displayName} • Đã đồng bộ DB & máy in @${found.username}`);
+      showSnackbar(`Xin chào ${found.displayName} • Đã đồng bộ DB (máy in riêng trên thiết bị này)`);
     }
 
     function logoutUser() {
@@ -2336,15 +2277,17 @@
           Cài ĐT
         </button>`;
 
-      const isWifiMode = state.printer.connectionMode !== 'USB';
+      const pMode = normalizeDeviceConnectionMode(state.printer.connectionMode);
+      const isNoneMode = pMode === 'NONE';
+      const isWifiMode = pMode === 'LAN_DIRECT';
       const wifiSvgSmall = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>';
-      const printSvgSmall = '<span class="material-symbols-rounded" style="font-size:14px">print</span>';
+      const printSvgSmall = `<span class="material-symbols-rounded" style="font-size:14px">${isNoneMode ? 'print_disabled' : 'usb'}</span>`;
       const printerBtnHtml = `
-        <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình máy in USB &amp; IP Wi-Fi LAN" style="padding:4px 8px;gap:4px">
-          <span id="printerDot" style="width:7px;height:7px;border-radius:50%;background:${state.printer.connected ? '#2e7d32' : '#9e9e9e'};display:inline-block"></span>
+        <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình máy in riêng cho thiết bị này" style="padding:4px 8px;gap:4px">
+          <span id="printerDot" style="width:7px;height:7px;border-radius:50%;background:${!isNoneMode && state.printer.connected ? '#2e7d32' : '#9e9e9e'};display:inline-block"></span>
           <span id="printerModeIcon" style="display:inline-flex;align-items:center">${isWifiMode ? wifiSvgSmall : printSvgSmall}</span>
-          <span id="printerModeBadge" style="font-weight:700">${isWifiMode ? 'Wi-Fi' : 'USB'}</span>
-          <span id="printerPaperTag">${escapeHtml(state.printer.paperSize)}</span>
+          <span id="printerModeBadge" style="font-weight:700">${isNoneMode ? 'Không in' : (isWifiMode ? 'Wi-Fi' : 'USB')}</span>
+          <span id="printerPaperTag" style="${isNoneMode ? 'display:none' : ''}">${isNoneMode ? '' : escapeHtml(state.printer.paperSize)}</span>
         </button>`;
 
       const userChipHtml = `
@@ -3996,7 +3939,7 @@
       closeCustomizeSheet();
       render();
       showSnackbar(`Đã lưu 1 món (${formatVnd(rec.totalAmount)}) vào Database!`);
-      if (state.printer.autoPrint) {
+      if (state.printer.autoPrint && state.printer.connectionMode !== 'NONE') {
         printOrderRecords([rec], true);
       }
     }
@@ -4022,7 +3965,7 @@
       saveStorage({ pushDb: true });
       render();
       showSnackbar(`Đã lưu ${count} món (${formatVnd(total)}) vào Database!`);
-      if (state.printer.autoPrint) {
+      if (state.printer.autoPrint && state.printer.connectionMode !== 'NONE') {
         printOrderRecords(items, true);
       }
     }
@@ -4543,8 +4486,6 @@
     // ==========================================
     // PWA INSTALL & OFFLINE QR CODE GENERATOR
     // ==========================================
-    const IS_NATIVE_APK = window.location.protocol === 'file:';
-    const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
     let deferredInstallPrompt = null;
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -4724,43 +4665,36 @@
     }
 
     function openInstallDialog() {
-      const lanBase = (state.lanBridgeUrl || `http://${(state.printer.localLanIps && state.printer.localLanIps[0]) || '192.168.1.86'}:8090`).replace(/\/+$/, '');
-      const lanUrl = `${lanBase}/`;
       const shareUrl = `${getMobileUrl()}/`;
-      const qrSvg = buildQrSvg(lanUrl, 124);
+      const qrSvg = buildQrSvg(shareUrl, 124);
       const canOneTap = Boolean(deferredInstallPrompt);
 
       document.getElementById('installDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-          <h3 style="font-size:15px;font-weight:800">Kết Nối Điện Thoại Cùng Wi-Fi &amp; Cài Đặt</h3>
+          <h3 style="font-size:15px;font-weight:800">Cài Đặt App &amp; Đồng Bộ Cloud 24/7</h3>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeInstallDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
         <p style="font-size:11.5px;color:var(--text-muted);line-height:1.35">
-          <strong>Cùng Wi-Fi quán (Không cần Cloudflare):</strong> Quét mã QR hoặc mở link Wi-Fi LAN bên dưới trên mọi điện thoại / iPad để đồng bộ &amp; in trực tiếp:
+          Quét mã QR hoặc mở link bên dưới trên mọi điện thoại, iPad hay máy tính. Dữ liệu đồng bộ tự động qua Google Drive; mỗi máy tự chọn cài đặt máy in riêng.
         </p>
         <div class="qr-box">
           ${qrSvg}
-          <span style="font-size:10.5px;color:var(--primary-dark);font-weight:700;margin-top:4px">QR Wi-Fi nội bộ: ${escapeHtml(lanUrl)}</span>
+          <span style="font-size:10.5px;color:var(--primary-dark);font-weight:700;margin-top:4px">QR Mở App POS (Hoạt động mọi mạng Wi-Fi / 4G)</span>
         </div>
         <div class="url-copy-row">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="var(--primary)"/></svg>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700">${escapeHtml(lanUrl)}</span>
-          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${escapeHtml(lanUrl)}')">Sao chép</button>
-        </div>
-        <div class="url-copy-row" style="margin-top:5px">
-          <span class="material-symbols-rounded" style="font-size:17px;color:var(--text-muted)">link</span>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(shareUrl)}</span>
+          <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">link</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700">${escapeHtml(shareUrl)}</span>
           <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${escapeHtml(shareUrl)}')">Sao chép</button>
         </div>
         ${canOneTap ? `<button class="btn-primary" style="width:100%;margin-bottom:6px;padding:9px 14px" onclick="triggerPwaInstall()"><span class="material-symbols-rounded" style="font-size:18px">install_mobile</span>Cài Đặt PWA Ngay</button>` : ''}
         <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-primary" style="width:100%;margin-bottom:8px;padding:9px 14px;text-decoration:none">
           <span class="material-symbols-rounded" style="font-size:18px">download</span>
-          Tải App Android (POS_Ban_Nuoc.apk • In Wi-Fi không cần Laptop)
+          Tải App Android (POS_Ban_Nuoc.apk • In Wi-Fi &amp; USB OTG)
         </a>
-        <div class="guide-step"><strong>App Android (APK):</strong> Tải file APK ở trên — tự đồng bộ Google Drive 24/7 và in thẳng tới máy in Wi-Fi <code>192.168.1.111:9100</code> không cần bật Laptop.</div>
-        <div class="guide-step"><strong>iPhone / iPad (Safari):</strong> Mở <code>${escapeHtml(shareUrl)}</code> (đồng bộ Google Drive mọi nơi) hoặc <code>${escapeHtml(lanUrl)}</code> khi dùng cùng Wi-Fi &amp; Laptop → bấm <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>.</div>`;
+        <div class="guide-step"><strong>Android (APK):</strong> Tải file APK ở trên — đồng bộ Google Drive 24/7 và kết nối trực tiếp máy in Wi-Fi (<code>:9100</code>) hoặc cáp USB OTG độc lập trên máy đó.</div>
+        <div class="guide-step"><strong>iPhone / iPad (Safari):</strong> Mở <code>${escapeHtml(shareUrl)}</code> → bấm <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>. Có thể bật <strong>Shortcut TCP :9100</strong> hoặc <strong>AirPrint</strong> riêng trên iPhone nếu cần in.</div>`;
       document.getElementById('installDialogOverlay').classList.add('open');
     }
 
@@ -4778,41 +4712,14 @@
     }
 
     // ==========================================
-    // DIRECT USB & WI-FI / LAN THERMAL PRINTER
+    // INDEPENDENT DEVICE THERMAL PRINTER
     // ==========================================
     function getPrintBridgeBase() {
-      if (state.activeBridgeBase) {
-        return state.activeBridgeBase;
-      }
-      const candidates = getPrintBridgeCandidates();
-      return candidates[0] || 'http://localhost:8090';
+      return state.activeBridgeBase || 'http://127.0.0.1:8090';
     }
 
     function maybeRedirectToWifiLanBridge() {
-      if (IS_NATIVE_APK || window.location.protocol !== 'https:') return;
-      if (window.location.search.includes('stay=1')) return;
-      try {
-        if (sessionStorage.getItem('pos_wifi_redirect_tried') === '1') return;
-      } catch (_) {}
-      const targetBase = (state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, '');
-      if (!targetBase.startsWith('http://')) return;
-      try {
-        sessionStorage.setItem('pos_wifi_redirect_tried', '1');
-      } catch (_) {}
-      const probe = new Image();
-      let done = false;
-      const timer = setTimeout(() => { done = true; }, 1400);
-      probe.onload = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        window.location.replace(`${targetBase}/?v=23`);
-      };
-      probe.onerror = () => {
-        done = true;
-        clearTimeout(timer);
-      };
-      probe.src = `${targetBase}/last_printed_50x30.png?t=${Date.now()}`;
+      // Đã tách độc lập hoàn toàn: không tự chuyển hướng sang máy tính khác (:8090)
     }
 
     async function fetchPrintBridge(pathAndQuery, options = {}, timeoutMs = 4500) {
@@ -4820,10 +4727,7 @@
       const isBackgroundSync = pathAndQuery.startsWith('/api/db/sync') || pathAndQuery.startsWith('/api/account/settings');
       let lastErr = null;
       for (const base of candidates) {
-        const isLoopback = base.includes('localhost') || base.includes('127.0.0.1');
-        const effTimeout = isBackgroundSync
-          ? (isLoopback ? Math.min(timeoutMs, 700) : Math.min(timeoutMs, 1200))
-          : (isLoopback ? Math.min(timeoutMs, 1000) : Math.max(timeoutMs, 4500));
+        const effTimeout = isBackgroundSync ? Math.min(timeoutMs, 700) : Math.min(timeoutMs, 1200);
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), effTimeout) : null;
         try {
@@ -4832,14 +4736,10 @@
             ...(ctrl ? { signal: ctrl.signal } : {}),
           });
           if (timer) clearTimeout(timer);
-          if (!res.ok && (res.status >= 500 || base.includes('trycloudflare.com'))) {
-            throw new Error(`Bridge HTTP ${res.status}`);
+          if (!res.ok && res.status >= 500) {
+            throw new Error(`HTTP ${res.status}`);
           }
           state.activeBridgeBase = base;
-          if (!state.syncServerUrl && !base.includes('trycloudflare.com')) {
-            state.syncServerUrl = base;
-            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
-          }
           return { res, base };
         } catch (err) {
           if (timer) clearTimeout(timer);
@@ -4849,35 +4749,308 @@
           lastErr = err;
         }
       }
-      if (!isBackgroundSync) {
-        maybeRedirectToWifiLanBridge();
-      }
-      throw lastErr || new Error('Không kết nối được Print Server (port 8090)');
+      throw lastErr || new Error('Chưa bật dịch vụ cục bộ trên thiết bị này');
     }
 
     function savePrinterConfig() {
-      const cfg = serializePrinterConfig();
-      localStorage.setItem(STORAGE_KEYS.printerCfg, JSON.stringify(cfg));
-      const uname = getActiveAccountKey();
-      state.accountSettings[uname] = cfg;
-      localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
-      syncAccountSettingsToServer(isAdmin(), uname);
+      // Lưu riêng trên thiết bị này, không đồng bộ lên Google Drive / PC / tài khoản
+      persistDevicePrinterConfig();
+    }
+
+    function concatUint8Arrays(arrays) {
+      let total = 0;
+      for (const a of arrays) total += a.length;
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const a of arrays) {
+        out.set(a, off);
+        off += a.length;
+      }
+      return out;
+    }
+
+    function getLocalLoopbackCandidates() {
+      if (IS_NATIVE_APK || IS_IOS_DEVICE) return [];
+      const urls = [];
+      const addUrl = (u) => {
+        const clean = String(u || '').trim().replace(/\/+$/, '');
+        if ((clean.startsWith('http://') || clean.startsWith('https://')) && !urls.includes(clean)) {
+          urls.push(clean);
+        }
+      };
+      if (
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1' ||
+        window.location.port === '8090'
+      ) {
+        addUrl(window.location.origin);
+      }
+      addUrl('http://localhost:8090');
+      addUrl('http://127.0.0.1:8090');
+      return urls;
+    }
+
+    async function fetchLocalLoopbackHelper(pathAndQuery, options = {}, timeoutMs = 1000) {
+      const candidates = getLocalLoopbackCandidates();
+      if (!candidates.length) {
+        throw new Error('Thiết bị này không chạy helper loopback');
+      }
+      let lastErr = null;
+      for (const base of candidates) {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        try {
+          const res = await fetch(`${base}${pathAndQuery}`, {
+            ...options,
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          });
+          if (timer) clearTimeout(timer);
+          if (!res.ok && res.status >= 500) throw new Error(`HTTP ${res.status}`);
+          return { res, base };
+        } catch (err) {
+          if (timer) clearTimeout(timer);
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error('Chưa bật driver/dịch vụ in cục bộ trên thiết bị này');
+    }
+
+    function hasNativeAndroidUsb() {
+      return Boolean(
+        window.AndroidPosNative &&
+        typeof window.AndroidPosNative.checkUsbPrinter === 'function' &&
+        typeof window.AndroidPosNative.sendRawUsbBase64 === 'function'
+      );
+    }
+
+    function hasWebUsbSupport() {
+      return Boolean(
+        typeof navigator !== 'undefined' &&
+        navigator.usb &&
+        typeof navigator.usb.getDevices === 'function' &&
+        typeof navigator.usb.requestDevice === 'function'
+      );
+    }
+
+    function _findWebUsbPrinterEndpoint(dev) {
+      if (!dev) return null;
+      const cfg = dev.configuration || (dev.configurations && dev.configurations[0]);
+      if (!cfg || !cfg.interfaces) return null;
+      for (const intf of cfg.interfaces) {
+        const alt = intf.alternate || (intf.alternates && intf.alternates[0]);
+        if (!alt || !alt.endpoints) continue;
+        const ep = alt.endpoints.find((e) => e.direction === 'out' && e.type === 'bulk');
+        if (ep && (alt.interfaceClass === 7 || dev.vendorId === 0x0FE6)) {
+          return { interfaceNumber: intf.interfaceNumber, alternateSetting: alt.alternateSetting || 0, endpointNumber: ep.endpointNumber };
+        }
+      }
+      for (const intf of cfg.interfaces) {
+        const alt = intf.alternate || (intf.alternates && intf.alternates[0]);
+        if (!alt || !alt.endpoints) continue;
+        const ep = alt.endpoints.find((e) => e.direction === 'out' && e.type === 'bulk');
+        if (ep) {
+          return { interfaceNumber: intf.interfaceNumber, alternateSetting: alt.alternateSetting || 0, endpointNumber: ep.endpointNumber };
+        }
+      }
+      return null;
+    }
+
+    async function getAuthorizedWebUsbDevice() {
+      if (!hasWebUsbSupport()) return null;
+      if (state.printer._webUsbDevice) return state.printer._webUsbDevice;
+      try {
+        const devs = await navigator.usb.getDevices();
+        if (!Array.isArray(devs) || !devs.length) return null;
+        const matched =
+          devs.find((d) => d.vendorId === 0x0FE6) ||
+          devs.find((d) => Boolean(_findWebUsbPrinterEndpoint(d))) ||
+          devs[0];
+        if (matched) {
+          state.printer._webUsbDevice = matched;
+          state.printer.webUsbName = matched.productName || `USB VID_${matched.vendorId.toString(16).padStart(4, '0').toUpperCase()}`;
+        }
+        return matched || null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    async function pairWebUsbPrinter(allowAllVendors = false) {
+      if (!hasWebUsbSupport()) {
+        showSnackbar('Trình duyệt hiện tại không hỗ trợ WebUSB (nên dùng Chrome/Edge trên máy tính hoặc APK Android)');
+        return false;
+      }
+      try {
+        const filters = allowAllVendors
+          ? []
+          : [{ classCode: 7 }, { vendorId: 0x0FE6 }, { vendorId: 0x04B8 }, { vendorId: 0x0519 }, { vendorId: 0x1504 }, { vendorId: 0x1FC9 }];
+        const dev = await navigator.usb.requestDevice({ filters });
+        state.printer._webUsbDevice = dev;
+        state.printer.webUsbName = dev.productName || `USB VID_${dev.vendorId.toString(16).padStart(4, '0').toUpperCase()}`;
+        state.printer.connectionMode = 'USB';
+        state.printer.expandedMode = 'USB';
+        savePrinterConfig();
+        await checkPrinterStatus(true);
+        showSnackbar(`Đã cấp quyền máy in USB: ${state.printer.webUsbName}`);
+        return true;
+      } catch (err) {
+        if (err && err.name === 'NotFoundError') {
+          showSnackbar('Chưa chọn máy in USB nào');
+        } else {
+          showSnackbar(`Lỗi kết nối WebUSB: ${(err && err.message) || err}`);
+        }
+        return false;
+      }
+    }
+
+    async function sendWebUsbBytes(bytes) {
+      const dev = await getAuthorizedWebUsbDevice();
+      if (!dev) throw new Error('Chưa cấp quyền máy in USB trên trình duyệt');
+      await dev.open();
+      try {
+        if (dev.configuration === null) {
+          await dev.selectConfiguration(1);
+        }
+        const epInfo = _findWebUsbPrinterEndpoint(dev);
+        if (!epInfo) throw new Error('Không tìm thấy endpoint OUT trên thiết bị USB');
+        await dev.claimInterface(epInfo.interfaceNumber);
+        try {
+          if (epInfo.alternateSetting) {
+            try { await dev.selectAlternateInterface(epInfo.interfaceNumber, epInfo.alternateSetting); } catch (_) {}
+          }
+          const chunkSize = 16384;
+          for (let off = 0; off < bytes.length; off += chunkSize) {
+            const slice = bytes.subarray(off, Math.min(bytes.length, off + chunkSize));
+            const res = await dev.transferOut(epInfo.endpointNumber, slice);
+            if (res && res.status && res.status !== 'ok') {
+              throw new Error(`WebUSB transfer status: ${res.status}`);
+            }
+          }
+        } finally {
+          try { await dev.releaseInterface(epInfo.interfaceNumber); } catch (_) {}
+        }
+      } finally {
+        try { await dev.close(); } catch (_) {}
+      }
+      return bytes.length;
+    }
+
+    function isValidIpv4(ip) {
+      const parts = String(ip || '').trim().split('.');
+      if (parts.length !== 4) return false;
+      return parts.every((part) => /^\d+$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+    }
+
+    function setIosPrintMethod(method) {
+      state.printer.iosPrintMethod = method === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT';
+      savePrinterConfig();
+      renderPrinterDialogContent();
+      checkPrinterStatus(true);
+    }
+
+    function setIosShortcutName(val) {
+      const clean = String(val || '').trim();
+      if (!clean) return;
+      state.printer.iosShortcutName = clean;
+      savePrinterConfig();
+    }
+
+    function triggerIosShortcutPrint(ip, port, packetBytes, shortcutName = 'POSPrint') {
+      const cleanIp = String(ip || '').trim();
+      const effPort = parseInt(port, 10) || 9100;
+      const name = String(shortcutName || 'POSPrint').trim() || 'POSPrint';
+      const b64 = uint8ArrayToBase64(packetBytes);
+      const payloadText = `${cleanIp}|${effPort}|${b64}`;
+      const backUrl = window.location.href.split('#')[0];
+      const url = `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(payloadText)}&x-success=${encodeURIComponent(backUrl)}`;
+      window.location.href = url;
+      return packetBytes.length;
+    }
+
+    const IOS_SHORTCUT_PYTHON_CODE = `import sys, socket, base64\np = sys.stdin.read().strip().split('|')\ns = socket.create_connection((p[0], int(p[1])), timeout=5)\ns.sendall(base64.b64decode(p[2]))\ns.close()`;
+
+    async function copyIosShortcutScript() {
+      try {
+        await navigator.clipboard.writeText(IOS_SHORTCUT_PYTHON_CODE);
+        showSnackbar('Đã sao chép script Python cho a-Shell mini!');
+      } catch (err) {
+        showSnackbar('Hãy copy đoạn code thủ công trong hướng dẫn');
+      }
+    }
+
+    function openIosShortcutGuideDialog() {
+      document.getElementById('editDialogContent').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <h3 style="font-size:15px;font-weight:800">In Thẳng Wi-Fi :9100 Trên iPhone (30 giây)</h3>
+          <button class="icon-btn" style="width:30px;height:30px" onclick="renderPrinterDialogContent()">
+            <span class="material-symbols-rounded" style="font-size:20px">close</span>
+          </button>
+        </div>
+        <div class="guide-step"><strong>Bước 1:</strong> Tải app miễn phí <strong>a-Shell mini</strong> trên App Store về iPhone/iPad (chỉ cần cài 1 lần, không cần máy tính).</div>
+        <div class="guide-step"><strong>Bước 2:</strong> Mở a-Shell mini, tạo file <code>pos_print.py</code> (lệnh <code>cat &gt; pos_print.py</code> rồi dán code bên dưới và bấm Enter + Ctrl-D):
+          <pre style="margin-top:5px;padding:6px;background:#eef5f3;border-radius:6px;font-size:10px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)}</pre>
+          <button type="button" class="btn-primary" style="width:100%;margin-top:6px;padding:7px 10px;font-size:11.5px" onclick="copyIosShortcutScript()">Sao chép code pos_print.py</button>
+        </div>
+        <div class="guide-step"><strong>Bước 3:</strong> Mở app <strong>Phím tắt (Shortcuts)</strong> có sẵn trên iPhone → bấm <strong>+</strong> tạo phím tắt tên đúng <code>${escapeHtml(state.printer.iosShortcutName || 'POSPrint')}</code>:
+          <br/>• Bấm nút <strong>(i)</strong> → bật Nhận từ Bảng chia sẻ nếu cần; Input lấy từ <strong>Shortcut Input</strong>.
+          <br/>• Thêm tác vụ <strong>Execute Command</strong> (của a-Shell mini): lệnh <code>python3 pos_print.py</code>, truyền dữ liệu đầu vào là <strong>Shortcut Input</strong> (khuyên tắt Show When Run nếu iOS cho phép).
+        </div>
+        <div class="guide-step"><strong>Bước 4:</strong> Quay lại POS và bấm <strong>In Test ESC/POS</strong> hoặc <strong>Lưu đơn</strong> — iPhone sẽ bắn thẳng byte TCP :9100 tới máy in cùng Wi-Fi!</div>
+        <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
+          Quay lại Cài Đặt Máy In
+        </button>`;
+    }
+
+    function printTicketsViaSystemDialog(records, geom, command = 'ESCPOS') {
+      const area = document.getElementById('browserPrintArea');
+      const styleTag = document.getElementById('dynamicPrintPageStyle');
+      if (!area || !styleTag) return false;
+      const pagesHtml = [];
+      let totalCups = 0;
+      for (const rec of records) totalCups += Math.max(1, Number(rec.quantity || 1));
+      let cupIdx = 0;
+      for (const rec of records) {
+        const qty = Math.max(1, Number(rec.quantity || 1));
+        for (let q = 0; q < qty; q++) {
+          cupIdx++;
+          const rendered = renderClientTicketAndPacket({ ...rec, quantity: 1 }, geom, command, cupIdx, totalCups);
+          pagesHtml.push(
+            `<div class="print-ticket-page" style="width:${geom.widthMm}mm;height:${geom.heightMm}mm">` +
+            `<img src="${rendered.previewDataUrl}" style="width:${geom.contentWMm}mm;height:${geom.contentHMm}mm;margin-left:${geom.leftOffsetMm}mm" alt="Tem in"/>` +
+            `</div>`
+          );
+        }
+      }
+      styleTag.textContent = `@page { size: ${geom.widthMm}mm ${geom.heightMm}mm; margin: 0; }`;
+      area.innerHTML = pagesHtml.join('');
+      const cleanup = () => { area.innerHTML = ''; };
+      if ('onafterprint' in window) {
+        window.addEventListener('afterprint', cleanup, { once: true });
+      }
+      setTimeout(cleanup, 15000);
+      window.print();
+      return true;
     }
 
     function updatePrinterPillDom() {
+      const pMode = normalizeDeviceConnectionMode(state.printer.connectionMode);
+      const isNoneMode = pMode === 'NONE';
+      const isWifi = pMode === 'LAN_DIRECT';
       const dot = document.getElementById('printerDot');
-      if (dot) dot.style.background = state.printer.connected ? '#2e7d32' : '#9e9e9e';
-      const isWifi = state.printer.connectionMode !== 'USB';
+      if (dot) dot.style.background = (!isNoneMode && state.printer.connected) ? '#2e7d32' : '#9e9e9e';
       const icon = document.getElementById('printerModeIcon');
       if (icon) {
         icon.innerHTML = isWifi
           ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>'
-          : '<span class="material-symbols-rounded" style="font-size:14px">print</span>';
+          : `<span class="material-symbols-rounded" style="font-size:14px">${isNoneMode ? 'print_disabled' : 'usb'}</span>`;
       }
       const modeBadge = document.getElementById('printerModeBadge');
-      if (modeBadge) modeBadge.textContent = isWifi ? 'Wi-Fi' : 'USB';
+      if (modeBadge) modeBadge.textContent = isNoneMode ? 'Không in' : (isWifi ? 'Wi-Fi' : 'USB');
       const tag = document.getElementById('printerPaperTag');
-      if (tag) tag.textContent = state.printer.paperSize;
+      if (tag) {
+        tag.textContent = isNoneMode ? '' : state.printer.paperSize;
+        tag.style.display = isNoneMode ? 'none' : '';
+      }
     }
 
     function hasNativeAndroidPrinter() {
@@ -5095,10 +5268,102 @@
     async function checkPrinterStatus(refreshDialog = false) {
       const seq = ++_printerStatusSeq;
       const p = state.printer;
-      const reqMode = p.connectionMode || 'USB';
+      const reqMode = normalizeDeviceConnectionMode(p.connectionMode);
+      p.connectionMode = reqMode;
       const t0 = performance.now();
 
-      if (reqMode === 'LAN_DIRECT' && hasNativeAndroidPrinter() && (p.lanIp || '').trim()) {
+      if (reqMode === 'NONE') {
+        p.connected = false;
+        p.usbConnected = false;
+        p.tcpConnected = false;
+        p.devicePath = '';
+        p.lastStatus = 'Thiết bị đang ở chế độ Không in (chỉ gọi món & lưu đơn đồng bộ Cloud).';
+        updatePrinterPillDom();
+        if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+        return false;
+      }
+
+      if (reqMode === 'USB') {
+        if (hasNativeAndroidUsb()) {
+          try {
+            const data = JSON.parse(window.AndroidPosNative.checkUsbPrinter() || '{}');
+            if (seq !== _printerStatusSeq) return p.connected;
+            p.connected = Boolean(data.connected);
+            p.usbConnected = p.connected;
+            p.tcpConnected = false;
+            p.devicePath = data.devicePath || '';
+            p.lastStatus = p.connected
+              ? `Đã kết nối USB OTG trực tiếp (${p.devicePath})`
+              : (data.error || 'Chưa cắm máy in USB OTG trên thiết bị này');
+            updatePrinterPillDom();
+            if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+              renderPrinterDialogContent();
+            }
+            return p.connected;
+          } catch (_) {}
+        }
+
+        if (IS_IOS_DEVICE) {
+          p.connected = false;
+          p.usbConnected = false;
+          p.tcpConnected = false;
+          p.lastStatus = 'iPhone/iPad không hỗ trợ USB OTG. Hãy chọn "Wi-Fi / LAN (:9100)".';
+          updatePrinterPillDom();
+          if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+            renderPrinterDialogContent();
+          }
+          return false;
+        }
+
+        const usbDev = await getAuthorizedWebUsbDevice();
+        if (seq !== _printerStatusSeq) return p.connected;
+        if (usbDev) {
+          p.connected = true;
+          p.usbConnected = true;
+          p.tcpConnected = false;
+          p.devicePath = state.printer.webUsbName || 'WebUSB';
+          p.lastStatus = `Đã cấp quyền WebUSB trực tiếp: ${p.devicePath}`;
+          updatePrinterPillDom();
+          if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+            renderPrinterDialogContent();
+          }
+          return true;
+        }
+
+        try {
+          const { res } = await fetchLocalLoopbackHelper('/api/printer/status?mode=USB', {}, 900);
+          const data = await res.json();
+          if (seq !== _printerStatusSeq) return p.connected;
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          p.connected = Boolean(data.connected);
+          p.usbConnected = Boolean(data.usbConnected);
+          p.tcpConnected = false;
+          p.devicePath = data.devicePath || '';
+          p.printerModel = data.printerModel || 'ANTECH AP3120USE';
+          if (data.hardwareSpecs) p.hardwareSpecs = { ...p.hardwareSpecs, ...data.hardwareSpecs };
+          p.lastStatus = p.connected
+            ? `Đã kết nối USB trực tiếp trên máy này (${ms} ms)`
+            : 'Chưa thấy máy in USB đang cắm hoặc driver chưa sẵn sàng';
+        } catch (_) {
+          if (seq !== _printerStatusSeq) return p.connected;
+          p.connected = false;
+          p.usbConnected = false;
+          p.tcpConnected = false;
+          p.lastStatus = hasWebUsbSupport()
+            ? 'Bấm "Chọn / Cấp quyền máy in USB" bên dưới hoặc cắm cáp & bật driver trên thiết bị này.'
+            : 'Cần dùng Chrome/Edge hỗ trợ WebUSB hoặc bật driver cục bộ trên thiết bị này.';
+        }
+        updatePrinterPillDom();
+        if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+        return p.connected;
+      }
+
+      // reqMode === 'LAN_DIRECT'
+      if (hasNativeAndroidPrinter() && (p.lanIp || '').trim()) {
         try {
           const rawJson = window.AndroidPosNative.checkTcpPrinter(
             p.lanIp.trim(),
@@ -5115,7 +5380,7 @@
             p.localLanIps = data.localLanIps;
           }
           p.lastStatus = p.connected
-            ? `Đã kết nối TCP/IP trực tiếp từ thiết bị tới ${p.lanIp}:${p.lanPort || 9100} (${ms} ms • Không cần Laptop)`
+            ? `Đã kết nối TCP/IP thẳng tới ${p.lanIp}:${p.lanPort || 9100} (${ms} ms)`
             : `Không kết nối được TCP ${p.lanIp}:${p.lanPort || 9100}${data.tcpError ? ' (' + data.tcpError + ')' : ''}`;
           updatePrinterPillDom();
           if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
@@ -5125,13 +5390,31 @@
         } catch (_) {}
       }
 
+      if (IS_IOS_DEVICE) {
+        const cleanIp = String(p.lanIp || '').trim();
+        const validIp = isValidIpv4(cleanIp);
+        p.connected = validIp;
+        p.tcpConnected = validIp;
+        p.usbConnected = false;
+        p.lastStatus = validIp
+          ? (p.iosPrintMethod === 'AIRPRINT'
+            ? `Sẵn sàng in qua AirPrint iOS (${cleanIp})`
+            : `Sẵn sàng in thẳng TCP :9100 qua Shortcut "${p.iosShortcutName || 'POSPrint'}" -> ${cleanIp}:${p.lanPort || 9100}`)
+          : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in trực tiếp từ iPhone';
+        updatePrinterPillDom();
+        if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+        return p.connected;
+      }
+
       const qs = new URLSearchParams({
-        mode: reqMode,
+        mode: 'LAN_DIRECT',
         lanIp: p.lanIp || '',
-        lanPort: String(p.lanPort || (reqMode === 'LAN_DIRECT' ? 9100 : 8090)),
+        lanPort: String(p.lanPort || 9100),
       });
       try {
-        const { res, base } = await fetchPrintBridge(`/api/printer/status?${qs.toString()}`, {}, 4500);
+        const { res } = await fetchLocalLoopbackHelper(`/api/printer/status?${qs.toString()}`, {}, 900);
         const data = await res.json();
         if (seq !== _printerStatusSeq) return p.connected;
         const ms = Math.max(1, Math.round(performance.now() - t0));
@@ -5140,44 +5423,22 @@
         p.tcpConnected = Boolean(data.tcpConnected);
         p.devicePath = data.devicePath || '';
         p.printerModel = data.printerModel || 'ANTECH AP3120USE';
-        _applyBridgeConfigMetadata(data);
-        if ('httpsBridgeUrl' in data && !data.httpsBridgeUrl) {
-          state.cloudBridgeUrl = '';
-          localStorage.removeItem(STORAGE_KEYS.cloudBridgeUrl);
-        }
         if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
           p.localLanIps = data.localLanIps;
-          if (!p.lanIp) p.lanIp = data.localLanIps[0];
         }
         if (data.hardwareSpecs) {
           p.hardwareSpecs = { ...p.hardwareSpecs, ...data.hardwareSpecs };
         }
-        const viaNote = base.startsWith('https://') ? ' • Cloud HTTPS' : '';
-        if (reqMode === 'LAN_BRIDGE') {
-          p.lastStatus = p.connected
-            ? `Đã kết nối Wi-Fi LAN (${p.lanIp}:${p.lanPort})${viaNote} • USB sẵn sàng (${ms} ms)`
-            : `Đã tới server ${base} nhưng máy in USB đang tắt (${ms} ms)`;
-        } else if (reqMode === 'LAN_DIRECT') {
-          p.lastStatus = p.connected
-            ? `Đã kết nối TCP/IP thẳng tới máy in ${p.lanIp}:${p.lanPort}${viaNote} (${ms} ms)`
-            : `Không kết nối được TCP ${p.lanIp}:${p.lanPort}${data.tcpError ? ' (' + data.tcpError + ')' : ''}`;
-        } else {
-          p.lastStatus = p.connected
-            ? `Đã kết nối USB trực tiếp${viaNote} (${ms} ms)`
-            : 'Không tìm thấy máy in USB trên máy chủ';
-        }
-      } catch (err) {
+        p.lastStatus = p.connected
+          ? `Đã kết nối TCP/IP tới máy in ${p.lanIp}:${p.lanPort || 9100} (${ms} ms)`
+          : `Không kết nối được TCP ${p.lanIp}:${p.lanPort || 9100}${data.tcpError ? ' (' + data.tcpError + ')' : ''}`;
+      } catch (_) {
         if (seq !== _printerStatusSeq) return p.connected;
         p.connected = false;
         p.usbConnected = false;
         p.tcpConnected = false;
         p.devicePath = '';
-        const lanHint = state.lanBridgeUrl || 'http://192.168.1.86:8090';
-        p.lastStatus = IS_NATIVE_APK
-          ? `Không thấy máy in ${p.lanIp}:${p.lanPort || 9100} trên Wi-Fi. Kiểm tra máy in & cùng mạng Wi-Fi.`
-          : (reqMode === 'LAN_BRIDGE'
-            ? `Không tới được Print Server (${getPrintBridgeBase()}). Kiểm tra cùng Wi-Fi & cổng 8090.`
-            : `Chưa kết nối được cầu nối in trên PC (${lanHint}/). Trên Android APK có thể in thẳng Wi-Fi không cần PC.`);
+        p.lastStatus = `Trình duyệt web không mở thẳng TCP :9100 được. Dùng Android APK / iPhone Shortcut để in thẳng Wi-Fi, hoặc bấm In để dùng hộp thoại In của thiết bị này.`;
       }
       updatePrinterPillDom();
       if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
@@ -5189,10 +5450,104 @@
     async function printOrderRecords(records, silent = false, forceCommand = null) {
       if (!records || !records.length) return false;
       const p = state.printer;
+      const mode = normalizeDeviceConnectionMode(p.connectionMode);
+      if (mode === 'NONE') {
+        if (!silent) {
+          showSnackbar('Thiết bị đang ở chế độ Không in. Hãy mở Cài đặt máy in để chọn Wi-Fi / LAN hoặc Cáp USB.');
+        }
+        return false;
+      }
+
       const command = forceCommand || p.command || 'ESCPOS';
       const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
 
-      if (p.connectionMode === 'LAN_DIRECT' && hasNativeAndroidPrinter()) {
+      if (mode === 'USB') {
+        const packets = [];
+        let lastPreview = '';
+        for (let idx = 0; idx < records.length; idx++) {
+          const rendered = renderClientTicketAndPacket(records[idx], geom, command, idx + 1, records.length);
+          lastPreview = rendered.previewDataUrl;
+          const enc = atob(rendered.base64);
+          const arr = new Uint8Array(enc.length);
+          for (let i = 0; i < enc.length; i++) arr[i] = enc.charCodeAt(i);
+          packets.push(arr);
+        }
+        const combined = concatUint8Arrays(packets);
+
+        if (hasNativeAndroidUsb()) {
+          try {
+            const rawRes = window.AndroidPosNative.sendRawUsbBase64(uint8ArrayToBase64(combined), 4000);
+            const resObj = JSON.parse(rawRes || '{}');
+            if (!resObj.ok) throw new Error(resObj.error || 'Lỗi ghi USB OTG');
+            p.connected = true;
+            p.usbConnected = true;
+            p.devicePath = resObj.devicePath || p.devicePath;
+            p.lastBytes = Number(resObj.bytesWritten || combined.length);
+            p.previewTs = Date.now();
+            if (lastPreview) p.previewDataUrl = lastPreview;
+            p.lastStatus = `Đã in ${records.length} tem ${p.paperSize} qua USB OTG (${command}, ${p.lastBytes} bytes)`;
+            updatePrinterPillDom();
+            showSnackbar(`Đã in ${records.length} tem ${p.paperSize} (${command}) qua USB OTG!`);
+            return true;
+          } catch (err) {
+            if (!silent) showSnackbar(`Lỗi in USB OTG: ${err.message || err}`);
+            p.lastStatus = `Lỗi in USB OTG: ${err.message || err}`;
+            return false;
+          }
+        }
+
+        const usbDev = await getAuthorizedWebUsbDevice();
+        if (usbDev) {
+          try {
+            const written = await sendWebUsbBytes(combined);
+            p.connected = true;
+            p.usbConnected = true;
+            p.lastBytes = written;
+            p.previewTs = Date.now();
+            if (lastPreview) p.previewDataUrl = lastPreview;
+            p.lastStatus = `Đã in ${records.length} tem ${p.paperSize} qua WebUSB (${command}, ${written} bytes)`;
+            updatePrinterPillDom();
+            showSnackbar(`Đã in ${records.length} tem ${p.paperSize} (${command}) qua WebUSB!`);
+            return true;
+          } catch (err) {
+            if (!silent) showSnackbar(`Lỗi in WebUSB: ${err.message || err}`);
+            p.lastStatus = `Lỗi in WebUSB: ${err.message || err}`;
+            return false;
+          }
+        }
+
+        try {
+          const { res } = await fetchLocalLoopbackHelper('/api/printer/print', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              connectionMode: 'USB',
+              command,
+              paperSize: p.paperSize,
+              customSpecs: p.customSpecs,
+              orders: records,
+              isTest: false,
+            }),
+          }, 5000);
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          p.connected = true;
+          p.lastBytes = data.bytesWritten || 0;
+          p.previewTs = Date.now();
+          if (lastPreview) p.previewDataUrl = lastPreview;
+          p.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} qua USB cục bộ (${data.command}, ${data.bytesWritten} bytes)`;
+          updatePrinterPillDom();
+          showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) qua USB!`);
+          return true;
+        } catch (err) {
+          if (!silent) showSnackbar(`Chưa kết nối máy in USB trên thiết bị này: ${(err && err.message) || err}`);
+          p.lastStatus = `Lỗi in USB: ${(err && err.message) || err}`;
+          return false;
+        }
+      }
+
+      // mode === 'LAN_DIRECT'
+      if (hasNativeAndroidPrinter()) {
         try {
           let totalBytes = 0;
           let lastPreview = '';
@@ -5214,7 +5569,7 @@
           p.lastBytes = totalBytes;
           p.previewTs = Date.now();
           if (lastPreview) p.previewDataUrl = lastPreview;
-          const viaLabel = `Wi-Fi ${p.lanIp}:${p.lanPort || 9100} (Trực tiếp)`;
+          const viaLabel = `Wi-Fi ${p.lanIp}:${p.lanPort || 9100}`;
           p.lastStatus = `Đã in ${records.length} tem ${p.paperSize} qua ${viaLabel} (${command}, ${totalBytes} bytes)`;
           updatePrinterPillDom();
           showSnackbar(`Đã in ${records.length} tem ${p.paperSize} (${command}) qua ${viaLabel}!`);
@@ -5226,12 +5581,41 @@
         }
       }
 
+      if (IS_IOS_DEVICE) {
+        if (p.iosPrintMethod === 'AIRPRINT') {
+          printTicketsViaSystemDialog(records, geom, command);
+          p.lastStatus = `Đã mở hộp thoại AirPrint iOS cho ${records.length} tem (${p.paperSize})`;
+          updatePrinterPillDom();
+          return true;
+        }
+        const cleanIp = String(p.lanIp || '').trim();
+        if (!isValidIpv4(cleanIp)) {
+          if (!silent) showSnackbar('Hãy nhập IP máy in Wi-Fi (VD: 192.168.1.111) trước khi in');
+          return false;
+        }
+        const packets = [];
+        for (let idx = 0; idx < records.length; idx++) {
+          const rendered = renderClientTicketAndPacket(records[idx], geom, command, idx + 1, records.length);
+          const enc = atob(rendered.base64);
+          const arr = new Uint8Array(enc.length);
+          for (let i = 0; i < enc.length; i++) arr[i] = enc.charCodeAt(i);
+          packets.push(arr);
+        }
+        const combined = concatUint8Arrays(packets);
+        triggerIosShortcutPrint(cleanIp, parseInt(p.lanPort, 10) || 9100, combined, p.iosShortcutName);
+        p.lastBytes = combined.length;
+        p.lastStatus = `Đã gửi ${combined.length} bytes tới Shortcut "${p.iosShortcutName || 'POSPrint'}" -> ${cleanIp}:${p.lanPort || 9100}`;
+        updatePrinterPillDom();
+        showSnackbar(`Đã chuyển ${records.length} tem sang Shortcut iPhone -> ${cleanIp}`);
+        return true;
+      }
+
       try {
-        const { res } = await fetchPrintBridge('/api/printer/print', {
+        const { res } = await fetchLocalLoopbackHelper('/api/printer/print', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            connectionMode: p.connectionMode,
+            connectionMode: 'LAN_DIRECT',
             lanIp: p.lanIp,
             lanPort: p.lanPort,
             command,
@@ -5246,22 +5630,21 @@
           throw new Error(data.error || `HTTP ${res.status}`);
         }
         p.connected = true;
-        p.devicePath = data.devicePath || p.devicePath;
         p.lastBytes = data.bytesWritten || 0;
         p.previewTs = Date.now();
         p.previewDataUrl = '';
-        const viaLabel = p.connectionMode === 'USB' ? 'USB' : `Wi-Fi ${p.lanIp}:${p.lanPort}`;
-        const wMm = data.contentWMm || geom.contentWMm;
-        const hMm = data.contentHMm || geom.contentHMm;
-        p.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} qua ${viaLabel} (${data.command}, ${wMm}×${hMm} mm, lề ${data.leftOffsetMm} mm, khe ${data.gapMm} mm, ${data.bytesWritten} bytes)`;
+        p.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} qua Wi-Fi ${p.lanIp}:${p.lanPort || 9100} (${data.command}, ${data.bytesWritten} bytes)`;
         updatePrinterPillDom();
-        showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) qua ${viaLabel}!`);
+        showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) qua Wi-Fi ${p.lanIp}!`);
         return true;
       } catch (err) {
         if (!silent) {
-          showSnackbar(`Lỗi in: ${err.message || err}`);
+          printTicketsViaSystemDialog(records, geom, command);
+          p.lastStatus = `Đã mở hộp thoại In hệ thống (${p.paperSize}) do trình duyệt không tự mở cổng :9100.`;
+          showSnackbar('Đã mở hộp thoại In của thiết bị này');
+          return true;
         }
-        p.lastStatus = `Lỗi in: ${err.message || err}`;
+        p.lastStatus = `Chưa in được: trình duyệt cần helper cục bộ hoặc dùng APK Android / Shortcut iPhone.`;
         return false;
       }
     }
@@ -5274,10 +5657,45 @@
 
     async function feedOneLabel() {
       const p = state.printer;
-      if (p.connectionMode === 'LAN_DIRECT' && hasNativeAndroidPrinter()) {
+      const mode = normalizeDeviceConnectionMode(p.connectionMode);
+      if (mode === 'NONE') {
+        showSnackbar('Thiết bị đang ở chế độ Không in.');
+        return;
+      }
+      const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
+      const pkt = buildClientFeedPacket(geom, p.command);
+
+      if (mode === 'USB') {
+        if (hasNativeAndroidUsb()) {
+          try {
+            const resObj = JSON.parse(window.AndroidPosNative.sendRawUsbBase64(uint8ArrayToBase64(pkt), 3000) || '{}');
+            if (!resObj.ok) throw new Error(resObj.error || 'Lỗi đẩy giấy USB OTG');
+            p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} qua USB OTG`;
+            if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
+            showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
+            return;
+          } catch (err) {
+            showSnackbar(`Lỗi đẩy giấy USB: ${err.message || err}`);
+            return;
+          }
+        }
+        const usbDev = await getAuthorizedWebUsbDevice();
+        if (usbDev) {
+          try {
+            await sendWebUsbBytes(pkt);
+            p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} qua WebUSB`;
+            if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
+            showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
+            return;
+          } catch (err) {
+            showSnackbar(`Lỗi đẩy giấy WebUSB: ${err.message || err}`);
+            return;
+          }
+        }
+      }
+
+      if (mode === 'LAN_DIRECT' && hasNativeAndroidPrinter()) {
         try {
-          const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
-          const pkt = buildClientFeedPacket(geom, p.command);
           const b64 = uint8ArrayToBase64(pkt);
           const resObj = JSON.parse(
             window.AndroidPosNative.sendRawTcpBase64((p.lanIp || '').trim(), parseInt(p.lanPort, 10) || 9100, b64, 3000) || '{}'
@@ -5292,12 +5710,23 @@
           return;
         }
       }
+
+      if (mode === 'LAN_DIRECT' && IS_IOS_DEVICE && p.iosPrintMethod !== 'AIRPRINT') {
+        const cleanIp = String(p.lanIp || '').trim();
+        if (!isValidIpv4(cleanIp)) {
+          showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
+          return;
+        }
+        triggerIosShortcutPrint(cleanIp, parseInt(p.lanPort, 10) || 9100, pkt, p.iosShortcutName);
+        return;
+      }
+
       try {
-        const { res } = await fetchPrintBridge('/api/printer/feed', {
+        const { res } = await fetchLocalLoopbackHelper('/api/printer/feed', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            connectionMode: p.connectionMode,
+            connectionMode: mode,
             lanIp: p.lanIp,
             lanPort: p.lanPort,
             command: p.command,
@@ -5313,7 +5742,7 @@
         }
         showSnackbar(`Đã đẩy 1 tem ${data.paperSize} để căn mép`);
       } catch (err) {
-        showSnackbar(`Lỗi đẩy giấy: ${err.message || err}`);
+        showSnackbar(`Chưa đẩy giấy được trực tiếp trên trình duyệt: ${(err && err.message) || err}`);
       }
     }
 
@@ -5337,20 +5766,16 @@
     }
 
     function selectPrinterConnectionMode(mode) {
-      const valid = ['USB', 'LAN_BRIDGE', 'LAN_DIRECT'].includes(mode) ? mode : 'USB';
+      const valid = ['NONE', 'LAN_DIRECT', 'USB'].includes(mode) ? mode : 'NONE';
       const isSameAndOpen = state.printer.connectionMode === valid && state.printer.expandedMode === valid;
       state.printer.connectionMode = valid;
-      state.printer.expandedMode = isSameAndOpen ? null : valid;
+      state.printer.expandedMode = valid === 'NONE' ? null : (isSameAndOpen ? null : valid);
       if (valid === 'LAN_DIRECT') {
         if (!state.printer.lanPort || state.printer.lanPort === 8090) {
           state.printer.lanPort = 9100;
         }
-      } else if (valid === 'LAN_BRIDGE') {
-        if (!state.printer.lanPort || state.printer.lanPort === 9100) {
-          state.printer.lanPort = 8090;
-        }
-        if (!state.printer.lanIp && state.printer.localLanIps.length > 0) {
-          state.printer.lanIp = state.printer.localLanIps[0];
+        if (!String(state.printer.lanIp || '').trim()) {
+          state.printer.lanIp = '192.168.1.111';
         }
       }
       savePrinterConfig();
@@ -5366,11 +5791,11 @@
 
     function applyQuickLanIp(ip) {
       state.printer.lanIp = String(ip || '').trim();
-      if (state.printer.connectionMode === 'USB') {
-        state.printer.connectionMode = 'LAN_BRIDGE';
-        state.printer.lanPort = 8090;
+      state.printer.connectionMode = 'LAN_DIRECT';
+      if (!state.printer.lanPort || state.printer.lanPort === 8090) {
+        state.printer.lanPort = 9100;
       }
-      state.printer.expandedMode = state.printer.connectionMode;
+      state.printer.expandedMode = 'LAN_DIRECT';
       savePrinterConfig();
       updatePrinterPillDom();
       renderPrinterDialogContent();
@@ -5387,7 +5812,7 @@
           await new Promise((r) => setTimeout(r, 30));
           data = JSON.parse(window.AndroidPosNative.scanSubnetPrinters(9100, 350) || '{}');
         } else {
-          const { res } = await fetchPrintBridge('/api/printer/scan?port=9100', {}, 6000);
+          const { res } = await fetchLocalLoopbackHelper('/api/printer/scan?port=9100', {}, 6000);
           data = await res.json();
           if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         }
@@ -5407,7 +5832,7 @@
           showSnackbar('Không tìm thấy máy in cổng 9100 trên mạng Wi-Fi');
         }
       } catch (err) {
-        showSnackbar(`Lỗi quét mạng Wi-Fi: ${err.message || err}`);
+        showSnackbar('Trình duyệt không hỗ trợ quét dải IP Wi-Fi; hãy nhập trực tiếp IP máy in (VD: 192.168.1.111)');
       } finally {
         p.scanningPrinters = false;
         await checkPrinterStatus(true);
@@ -5587,44 +6012,62 @@
     }
 
     function renderModeConfigPanelHtml(p, specs) {
-      if (!p.expandedMode) return '';
-      const isDirect = p.expandedMode === 'LAN_DIRECT';
-      const defaultCandidates = isDirect
-        ? ['192.168.1.111', ...(p.localLanIps || []), '192.168.1.86']
-        : [...(p.localLanIps || []), '192.168.1.86', 'localhost'];
-      const ipCandidates = Array.from(new Set(defaultCandidates)).filter(Boolean);
+      if (!p.expandedMode || p.expandedMode === 'NONE') return '';
       if (p.expandedMode === 'USB') {
         return `
           <div id="modeConfigPanel" style="padding:9px 10px;border-radius:12px;border:1px solid var(--primary);background:#f2fbf9;margin-bottom:9px">
             <div style="font-size:11.5px;font-weight:800;color:var(--primary-dark);margin-bottom:5px;display:flex;align-items:center;gap:6px">
-              <span class="material-symbols-rounded" style="font-size:15px">print</span>
-              Cấu hình chế độ Cáp USB
+              <span class="material-symbols-rounded" style="font-size:15px">usb</span>
+              Cấu hình chế độ Cáp USB (Trực tiếp trên thiết bị này)
             </div>
-            <div style="font-size:11px;color:var(--text-main);line-height:1.45;margin-bottom:7px">
-              Cổng phần cứng: <code>USB\\${escapeHtml(specs.usbVidPid || 'VID_0FE6&PID_811E')}</code><br/>
-              Driver: <strong>${escapeHtml(specs.driverName || 'Anviet RP3xx Series')}</strong> • Endpoint: <code>http://localhost:8090</code>
-            </div>
-            <button type="button" id="btnTestUsbConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-              Kiểm tra &amp; Lưu kết nối USB
-            </button>
+            ${IS_IOS_DEVICE ? `
+              <div style="font-size:11px;color:#b71c1c;line-height:1.45;margin-bottom:7px">
+                iPhone / iPad không hỗ trợ kết nối máy in qua cổng USB/Lightning. Hãy chọn chế độ <strong>Wi-Fi / LAN (:9100)</strong> ở trên.
+              </div>
+            ` : `
+              <div style="font-size:11px;color:var(--text-main);line-height:1.45;margin-bottom:7px">
+                Phần cứng: <code>USB\\${escapeHtml(specs.usbVidPid || 'VID_0FE6&PID_811E')}</code> • ${escapeHtml(specs.driverName || 'Anviet RP3xx Series')}<br/>
+                ${IS_NATIVE_APK
+                  ? 'Kết nối thẳng qua cổng USB OTG của điện thoại Android (không cần máy tính).'
+                  : (state.printer.webUsbName
+                    ? `Đã ghép WebUSB: <strong>${escapeHtml(state.printer.webUsbName)}</strong>`
+                    : 'Cắm cáp USB trực tiếp vào thiết bị này rồi bấm chọn máy in hoặc kiểm tra driver cục bộ.')}
+              </div>
+              ${(!IS_NATIVE_APK && hasWebUsbSupport()) ? `
+                <div style="display:grid;grid-template-columns:1fr auto;gap:6px;margin-bottom:6px">
+                  <button type="button" id="btnPairWebUsb" class="btn-primary" style="justify-content:center;gap:6px;padding:7px 10px;font-size:11.5px" onclick="pairWebUsbPrinter(false)">
+                    <span class="material-symbols-rounded" style="font-size:15px">usb</span>
+                    Chọn / Cấp quyền máy in USB
+                  </button>
+                  <button type="button" class="btn-outlined" style="padding:7px 9px;font-size:11px" onclick="pairWebUsbPrinter(true)" title="Hiện tất cả thiết bị USB nếu máy không theo chuẩn Printer">
+                    Tất cả USB
+                  </button>
+                </div>
+              ` : ''}
+              <button type="button" id="btnTestUsbConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                ${IS_NATIVE_APK ? 'Kiểm tra &amp; Cấp quyền USB OTG' : 'Kiểm tra &amp; Lưu kết nối USB'}
+              </button>
+            `}
           </div>`;
       }
 
+      const defaultCandidates = ['192.168.1.111', ...(p.localLanIps || [])];
+      const ipCandidates = Array.from(new Set(defaultCandidates)).filter((ip) => ip && ip !== '192.168.1.86');
       return `
         <div id="modeConfigPanel" style="padding:9px 10px;border-radius:12px;border:1px solid var(--primary);background:#f2fbf9;margin-bottom:9px">
           <div style="font-size:11.5px;font-weight:800;color:var(--primary-dark);margin-bottom:6px;display:flex;align-items:center;gap:6px">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
-            ${isDirect ? 'Cấu hình chế độ IP LAN (:9100)' : 'Cấu hình chế độ IP Wi-Fi (:8090)'}
+            Cấu hình chế độ Wi-Fi / LAN (:9100)
           </div>
           <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:6px">
             <div>
-              <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Địa chỉ IP (Wi-Fi / LAN)</div>
-              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanIp" value="${escapeHtml(p.lanIp || '')}" placeholder="VD: 192.168.1.86" onchange="setPrinterLanIp(this.value)" />
+              <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Địa chỉ IP máy in</div>
+              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanIp" value="${escapeHtml(p.lanIp || '')}" placeholder="VD: 192.168.1.111" onchange="setPrinterLanIp(this.value)" />
             </div>
             <div>
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Cổng (Port)</div>
-              <input type="number" min="1" max="65535" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanPort" value="${p.lanPort || (isDirect ? 9100 : 8090)}" onchange="setPrinterLanPort(this.value)" />
+              <input type="number" min="1" max="65535" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanPort" value="${p.lanPort || 9100}" onchange="setPrinterLanPort(this.value)" />
             </div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:7px">
@@ -5633,7 +6076,26 @@
               <button type="button" class="chip ${p.lanIp === ip ? 'selected' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="applyQuickLanIp('${escapeHtml(ip)}')">${escapeHtml(ip)}</button>
             `).join('')}
           </div>
-          ${isDirect ? `
+          ${IS_IOS_DEVICE ? `
+            <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
+              <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:4px">Phương thức in trên iPhone / iPad:</div>
+              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
+                <button type="button" class="chip ${p.iosPrintMethod !== 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('SHORTCUT')">Shortcut TCP :9100</button>
+                <button type="button" class="chip ${p.iosPrintMethod === 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('AIRPRINT')">AirPrint iOS</button>
+              </div>
+              ${p.iosPrintMethod !== 'AIRPRINT' ? `
+                <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px">
+                  <span style="font-size:10.5px;color:var(--text-muted);white-space:nowrap">Tên Shortcut:</span>
+                  <input type="text" class="input-field" style="padding:4px 7px;font-size:11.5px" value="${escapeHtml(p.iosShortcutName || 'POSPrint')}" onchange="setIosShortcutName(this.value)" />
+                </div>
+                <button type="button" class="btn-outlined" style="width:100%;justify-content:center;padding:5px 8px;font-size:11px" onclick="openIosShortcutGuideDialog()">
+                  Hướng dẫn cài Shortcut iPhone in :9100 (30 giây)
+                </button>
+              ` : `
+                <div style="font-size:10.5px;color:var(--text-muted)">Dùng hộp thoại In hệ thống của iOS (AirPrint) căn đúng kích thước tem.</div>
+              `}
+            </div>
+          ` : `
             <div style="margin-bottom:7px">
               <button type="button" id="btnScanWifiPrinters" class="btn-outlined" style="width:100%;justify-content:center;gap:6px;padding:6px 10px;font-size:11.5px;margin-bottom:${(p.discoveredPrinters && p.discoveredPrinters.length) ? '6px' : '0'}" ${p.scanningPrinters ? 'disabled' : ''} onclick="scanWifiPrinters()">
                 <span class="material-symbols-rounded" style="font-size:15px">search</span>
@@ -5648,42 +6110,54 @@
                 </div>
               ` : ''}
             </div>
-          ` : ''}
+          `}
           <button type="button" id="btnTestLanConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-            ${isDirect ? 'Kiểm tra &amp; Lưu kết nối LAN 9100' : 'Kiểm tra &amp; Lưu kết nối IP'}
+            Kiểm tra &amp; Lưu kết nối Wi-Fi :9100
           </button>
           <div style="font-size:10.5px;color:var(--text-muted);margin-top:5px;line-height:1.35">
-            ${isDirect
-              ? 'Kết nối thẳng tới máy in cắm cổng mạng LAN / Wi-Fi hỗ trợ cổng RAW 9100.'
-              : 'Điện thoại / máy POS khác cùng Wi-Fi truy cập <code>http://' + escapeHtml(p.lanIp || '192.168.1.86') + ':' + (p.lanPort || 8090) + '/</code> để in qua máy in USB trên PC.'}
+            Kết nối trực tiếp từ thiết bị này tới máy in cùng Wi-Fi qua cổng RAW <code>9100</code>.
           </div>
         </div>`;
     }
 
     function renderPrinterDialogContent() {
       const p = state.printer;
+      const mode = normalizeDeviceConnectionMode(p.connectionMode);
+      p.connectionMode = mode;
       const specs = p.hardwareSpecs || {};
       const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
-      const previewUrl = p.previewDataUrl
-        ? p.previewDataUrl
-        : (p.previewTs
-          ? `${getPrintBridgeBase()}/last_printed_50x30.png?t=${p.previewTs}`
-          : `${getPrintBridgeBase()}/last_printed_50x30.png`);
 
-      const modeBadgeText = !p.connected
-        ? 'CHƯA KẾT NỐI'
-        : p.connectionMode === 'LAN_BRIDGE'
-          ? 'ĐÃ KẾT NỐI WIFI LAN'
-          : p.connectionMode === 'LAN_DIRECT'
-            ? 'ĐÃ KẾT NỐI TCP 9100'
-            : 'ĐÃ KẾT NỐI USB';
+      let previewUrl = p.previewDataUrl || '';
+      if (!previewUrl) {
+        try {
+          const sampleOrder = {
+            drinkName: 'Cà phê kem buôn mê',
+            size: 'M',
+            sugarLevel: '70%',
+            iceLevel: 'Ít đá',
+            toppings: ['Kem Muối'],
+            quantity: 1,
+            totalAmount: 34000,
+            customerName: state.currentCustomerName.trim() || 'Anh Minh',
+            paymentMethod: state.currentPaymentMethod || 'CASH',
+            createdAt: new Date().toISOString(),
+          };
+          previewUrl = renderClientTicketAndPacket(sampleOrder, geom, p.command || 'ESCPOS').previewDataUrl;
+        } catch (_) {}
+      }
 
-      const endpointDisplay = p.connectionMode === 'USB'
-        ? (p.devicePath ? `USB\\${specs.usbVidPid || 'VID_0FE6&PID_811E'}` : 'Cắm trực tiếp cổng USB máy tính')
-        : p.connectionMode === 'LAN_BRIDGE'
-          ? `http://${p.lanIp || '192.168.1.86'}:${p.lanPort || 8090}`
-          : `tcp://${p.lanIp || '192.168.1.100'}:${p.lanPort || 9100}`;
+      const modeBadgeText = mode === 'NONE'
+        ? 'KHÔNG IN'
+        : (!p.connected
+          ? 'CHƯA KẾT NỐI'
+          : (mode === 'LAN_DIRECT' ? 'ĐÃ KẾT NỐI WIFI :9100' : 'ĐÃ KẾT NỐI USB'));
+
+      const endpointDisplay = mode === 'NONE'
+        ? 'Tắt in trên thiết bị này (chỉ lưu đơn & đồng bộ Cloud)'
+        : (mode === 'USB'
+          ? (p.devicePath || state.printer.webUsbName || 'Cắm cáp USB trực tiếp trên thiết bị này')
+          : `tcp://${p.lanIp || '192.168.1.111'}:${p.lanPort || 9100}`);
 
       if (p.isEditingSpecs) {
         document.getElementById('editDialogContent').innerHTML = `
@@ -5758,17 +6232,20 @@
 
       document.getElementById('editDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <h3 style="font-size:15.5px;font-weight:800">Cấu Hình Máy In &amp; Mạng LAN / Wi-Fi</h3>
+          <div>
+            <h3 style="font-size:15.5px;font-weight:800">Cài Đặt Máy In (Riêng Thiết Bị Này)</h3>
+            <div style="font-size:10.5px;color:var(--text-muted)">Lưu độc lập trên máy này • Không đồng bộ sang máy hay tài khoản khác</div>
+          </div>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeEditDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
 
-        <div style="padding:9px 11px;border-radius:12px;margin-bottom:10px;border:1px solid ${p.connected ? '#a5d6a7' : '#ffcc80'};background:${p.connected ? '#e8f5e9' : '#fff3e0'};font-size:12px;line-height:1.4">
+        <div style="padding:9px 11px;border-radius:12px;margin-bottom:10px;border:1px solid ${mode === 'NONE' ? '#cfd8dc' : (p.connected ? '#a5d6a7' : '#ffcc80')};background:${mode === 'NONE' ? '#f5f7f8' : (p.connected ? '#e8f5e9' : '#fff3e0')};font-size:12px;line-height:1.4">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
             <strong>${escapeHtml(p.printerModel)}</strong>
             <div style="display:flex;align-items:center;gap:5px">
-              <span class="status-badge ${p.connected ? 'badge-active' : 'badge-adjusted'}">${modeBadgeText}</span>
+              <span class="status-badge ${mode === 'NONE' ? '' : (p.connected ? 'badge-active' : 'badge-adjusted')}" style="${mode === 'NONE' ? 'background:#eceff1;color:#455a64' : ''}">${modeBadgeText}</span>
               <button type="button" id="btnEditSpecs" class="btn-outlined" style="padding:2px 8px;font-size:10.5px;border-radius:999px;background:#fff" onclick="startEditPrinterSpecs()">
                 Điều chỉnh
               </button>
@@ -5777,7 +6254,7 @@
           <div style="font-size:11px;color:var(--text-muted);margin-top:3px;word-break:break-all">
             Kết nối: <code>${escapeHtml(endpointDisplay)}</code> • Khổ: <strong>${escapeHtml(geom.preset.label)}</strong>
           </div>
-          <div id="printerSpecsBox" style="margin-top:6px;padding-top:6px;border-top:1px dashed ${p.connected ? '#81c784' : '#ffb74d'};display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:10.8px;color:var(--text-main)">
+          <div id="printerSpecsBox" style="margin-top:6px;padding-top:6px;border-top:1px dashed ${mode === 'NONE' ? '#cfd8dc' : (p.connected ? '#81c784' : '#ffb74d')};display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:10.8px;color:var(--text-main)">
             <div>Độ phân giải: <strong>${geom.dpi} × ${geom.dpi} DPI</strong></div>
             <div>Khổ đầu in: <strong>${geom.headWidthMm} mm</strong> (${escapeHtml(specs.supportedWidthsMm || '20 - 82 mm')})</div>
             <div>Vùng in: <strong>${geom.contentWMm} × ${geom.contentHMm} mm</strong></div>
@@ -5789,24 +6266,19 @@
             Bước đẩy (${geom.feedMm} mm${geom.preset.isLabel ? ` = lề dưới ${geom.bottomMarginMm} mm + Gap ${geom.gapMm} mm • GS FF` : ''}): Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
           </div>
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
-          ${(!p.connected && !IS_NATIVE_APK && window.location.protocol === 'https:') ? `
-            <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=23" class="btn-primary" style="display:flex;width:100%;margin-top:7px;padding:7px 10px;font-size:11.5px;justify-content:center;text-decoration:none">
-              Mở POS qua Wi-Fi nội bộ (${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')})
-            </a>
-          ` : ''}
         </div>
 
         <div id="connectionModesSection" class="input-group" style="margin-bottom:8px">
-          <label>Chế độ kết nối (Bấm vào để cấu hình)</label>
+          <label>Chế độ kết nối trên thiết bị này (Chọn thủ công)</label>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;margin-top:4px">
-            <button type="button" id="connModeUsbBtn" class="chip ${p.connectionMode === 'USB' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="selectPrinterConnectionMode('USB')">
+            <button type="button" id="connModeNoneBtn" class="chip ${mode === 'NONE' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="selectPrinterConnectionMode('NONE')">
+              Không in
+            </button>
+            <button type="button" id="connModeLanDirectBtn" class="chip ${mode === 'LAN_DIRECT' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="selectPrinterConnectionMode('LAN_DIRECT')">
+              Wi-Fi / LAN (:9100)
+            </button>
+            <button type="button" id="connModeUsbBtn" class="chip ${mode === 'USB' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="selectPrinterConnectionMode('USB')">
               Cáp USB
-            </button>
-            <button type="button" id="connModeLanBridgeBtn" class="chip ${p.connectionMode === 'LAN_BRIDGE' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="selectPrinterConnectionMode('LAN_BRIDGE')">
-              IP Wi-Fi (:8090)
-            </button>
-            <button type="button" id="connModeLanDirectBtn" class="chip ${p.connectionMode === 'LAN_DIRECT' ? 'selected' : ''}" style="font-size:11px;padding:7px 4px;justify-content:center" onclick="selectPrinterConnectionMode('LAN_DIRECT')">
-              IP LAN (:9100)
             </button>
           </div>
         </div>
@@ -5856,12 +6328,9 @@
               </span>
               <span class="status-badge badge-active" id="autoSyncBadge">Tự động 24/7</span>
             </div>
-            <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
-              Wi-Fi LAN (Khi bật PC): <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=23" style="color:var(--primary-dark);font-weight:700"><code>${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')}/</code></a>
-            </div>
             ${hasNativeAndroidPrinter() ? `
               <div style="font-size:10px;color:#1b5e20;font-weight:700;margin-top:2px">
-                Chế độ Android Native Wi-Fi: In trực tiếp TCP 9100 không cần Laptop
+                Android Native: In thẳng Wi-Fi TCP :9100 &amp; USB OTG độc lập
               </div>
             ` : ''}
           </div>
@@ -5897,7 +6366,7 @@
 
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
           <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap (${escapeHtml(p.paperSize)})</div>
-          <img src="${previewUrl}" alt="Mẫu tem in" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" onerror="this.style.display='none'" />
+          ${previewUrl ? `<img src="${previewUrl}" alt="Mẫu tem in" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" />` : '<div style="font-size:11px;color:var(--text-muted)">Không tạo được ảnh xem trước</div>'}
         </div>`;
     }
 
@@ -6110,12 +6579,10 @@
     (async function bootSync() {
       await discoverRemoteBridgeUrl();
       await syncFullDatabaseWithServer({ initial: true });
-      if (state.currentUser) {
-        await applyAccountSettingsForUser(state.currentUser.username, { syncRemote: true });
-      } else {
+      if (!state.currentUser) {
         await fetchAccountSettingsFromServer('');
-        checkPrinterStatus(false);
       }
+      checkPrinterStatus(false);
       window.addEventListener('focus', _triggerAutoSyncEvent);
       window.addEventListener('online', _triggerAutoSyncEvent);
       document.addEventListener('visibilitychange', _triggerAutoSyncEvent);
