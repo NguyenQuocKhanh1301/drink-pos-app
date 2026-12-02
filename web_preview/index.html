@@ -1566,6 +1566,7 @@
         syncWithGoogleDriveServer({
           accounts: { [uname]: { printer: cfg, updatedAt: new Date().toISOString() } },
           users: (includeUsers || isAdmin()) ? state.users : undefined,
+          replaceUsers: Boolean(includeUsers),
         }).catch(() => {});
       }
       try {
@@ -2317,11 +2318,11 @@
         actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         renderReportsScreen(bodyEl);
       } else if (state.currentTab === 4 && isAdmin()) {
-        titleEl.textContent = 'Quản Lý Nhân Viên';
+        titleEl.textContent = 'Quản Lý Tài Khoản & Phân Quyền';
         actionEl.innerHTML = `<div style="display:flex;align-items:center;gap:4px">${printerBtnHtml}${installBtnHtml}${logoutBtnHtml}</div>`;
         fabEl.style.display = 'flex';
         document.getElementById('mainFabIcon').textContent = 'person_add';
-        document.getElementById('mainFabLabel').textContent = 'Tạo nhân viên';
+        document.getElementById('mainFabLabel').textContent = 'Tạo tài khoản';
         renderStaffAccountsScreen(bodyEl);
       }
     }
@@ -2336,13 +2337,13 @@
               </div>
               <h2 style="font-size:20px;font-weight:800">POS Bán Nước</h2>
               <p style="font-size:12.5px;color:var(--text-muted);margin-top:4px">
-                Đăng nhập theo phân quyền Admin / Nhân viên
+                Đăng nhập bằng tài khoản được cấp quyền
               </p>
             </div>
             <form onsubmit="handleLoginSubmit(event)">
               <div class="input-group">
                 <label>Tên đăng nhập</label>
-                <input class="input-field" id="loginUsername" placeholder="VD: admin hoặc nv01" autocomplete="username" />
+                <input class="input-field" id="loginUsername" placeholder="Nhập tên đăng nhập" autocomplete="username" />
               </div>
               <div class="input-group">
                 <label>Mật khẩu</label>
@@ -2354,12 +2355,8 @@
                 Đăng nhập
               </button>
             </form>
-            <div style="margin-top:14px;padding:10px 12px;border-radius:12px;background:var(--primary-light);font-size:11.5px;color:var(--primary-dark);line-height:1.45;text-align:center">
-              <strong>Admin mặc định:</strong> <code>admin</code> / <code>admin123</code><br/>
-              Nhân viên đăng nhập bằng tài khoản do Admin tạo.
-            </div>
             ${IS_NATIVE_APK ? '' : `
-              <div style="text-align:center;margin-top:12px">
+              <div style="text-align:center;margin-top:14px">
                 <button type="button" class="btn-text" onclick="openInstallDialog()">
                   <span class="material-symbols-rounded" style="font-size:16px">install_mobile</span>
                   Cài lên điện thoại / Tải APK
@@ -3451,35 +3448,44 @@
     }
 
     function renderStaffAccountsScreen(bodyEl) {
+      const curId = state.currentUser ? state.currentUser.id : '';
       bodyEl.innerHTML = `
         <div style="margin:14px 14px 4px;padding:10px 12px;border-radius:12px;background:var(--primary-light);border:1px solid var(--primary-container);font-size:12px;line-height:1.45;color:var(--primary-dark)">
-          <strong>Phân quyền:</strong> Tài khoản <strong>Nhân viên</strong> chỉ dùng màn hình Chọn món &amp; Sửa/Huỷ đơn vừa tạo trong phiên (kèm lý do), <strong>không có quyền xem Lịch sử DB, Báo cáo hay Thiết lập giá</strong>.
+          <strong>Phân quyền:</strong> Admin có thể tạo tài khoản và phân quyền <strong>Admin</strong> (toàn quyền quản trị) hoặc <strong>Nhân viên</strong> (gọi món, sửa/huỷ đơn trong phiên &amp; xem/in Lịch sử DB).
         </div>
         <div class="list-container" style="padding-bottom:80px">
           ${state.users.map((u) => {
             const isAdm = u.role === 'admin';
+            const isRoot = String(u.username || '').toLowerCase() === 'admin';
+            const isSelf = Boolean(curId && u.id === curId);
             return `
-              <div class="list-card">
-                <div class="list-card-left">
+              <div class="list-card" style="gap:8px;flex-wrap:wrap">
+                <div class="list-card-left" style="flex:1;min-width:140px">
                   <div class="drink-avatar" style="margin:0;flex-shrink:0;${isAdm ? '' : 'background:var(--orange-bg);color:var(--orange)'}">
                     <span class="material-symbols-rounded">${isAdm ? 'admin_panel_settings' : 'person'}</span>
                   </div>
                   <div style="min-width:0">
                     <div style="font-weight:700;font-size:14px;${u.isActive ? '' : 'text-decoration:line-through;color:#888'}">${escapeHtml(u.displayName)}</div>
                     <div style="font-size:12px;color:var(--text-muted)">
-                      ${isAdm ? 'Admin (Toàn quyền)' : 'Nhân viên (Ẩn DB)'} • @${escapeHtml(u.username)}
+                      ${isAdm ? 'Admin (Toàn quyền)' : 'Nhân viên (Xem & In DB)'} • @${escapeHtml(u.username)}
                     </div>
                   </div>
                 </div>
-                ${isAdm
-                  ? `<span class="status-badge badge-active">Admin</span>`
-                  : `<div style="display:flex;align-items:center;gap:4px">
-                      <button class="chip ${u.isActive ? 'selected' : ''}" style="padding:4px 8px;font-size:11px" onclick="toggleStaffActive('${u.id}')">
-                        ${u.isActive ? 'Đang mở' : 'Đã khoá'}
-                      </button>
-                      <button class="icon-btn" onclick="deleteStaffUser('${u.id}')" title="Xoá tài khoản">
-                        <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
-                      </button>
+                ${isRoot
+                  ? `<span class="status-badge badge-active">Admin gốc</span>`
+                  : `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                      <select class="select-box" style="width:auto;padding:4px 8px;font-size:11.5px;height:auto" ${isSelf ? 'disabled title="Không thể tự hạ quyền tài khoản đang đăng nhập"' : ''} onchange="changeUserRole('${u.id}', this.value)">
+                        <option value="staff" ${!isAdm ? 'selected' : ''}>Nhân viên</option>
+                        <option value="admin" ${isAdm ? 'selected' : ''}>Admin</option>
+                      </select>
+                      ${isSelf ? `<span class="status-badge badge-active">Đang dùng</span>` : `
+                        <button class="chip ${u.isActive ? 'selected' : ''}" style="padding:4px 8px;font-size:11px" onclick="toggleStaffActive('${u.id}')">
+                          ${u.isActive ? 'Đang mở' : 'Đã khoá'}
+                        </button>
+                        <button class="icon-btn" onclick="deleteStaffUser('${u.id}')" title="Xoá tài khoản">
+                          <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span>
+                        </button>
+                      `}
                     </div>`}
               </div>`;
           }).join('')}
@@ -4260,9 +4266,9 @@
 
     function openCreateStaffDialog() {
       document.getElementById('editDialogContent').innerHTML = `
-        <h3 style="margin-bottom:14px;font-size:17px">Tạo Tài Khoản Nhân Viên</h3>
+        <h3 style="margin-bottom:14px;font-size:17px">Tạo Tài Khoản Mới</h3>
         <div class="input-group">
-          <label>Tên nhân viên</label>
+          <label>Tên hiển thị</label>
           <input class="input-field" id="dlgStaffDisplay" placeholder="VD: Nhân viên A" />
         </div>
         <div class="input-group">
@@ -4271,7 +4277,14 @@
         </div>
         <div class="input-group">
           <label>Mật khẩu</label>
-          <input class="input-field" id="dlgStaffPass" placeholder="VD: 123456" />
+          <input class="input-field" id="dlgStaffPass" placeholder="Nhập mật khẩu" />
+        </div>
+        <div class="input-group">
+          <label>Phân quyền tài khoản</label>
+          <select class="select-box" id="dlgStaffRole">
+            <option value="staff" selected>Nhân viên (Chọn món &amp; Xem/In Lịch sử DB)</option>
+            <option value="admin">Admin (Toàn quyền quản trị)</option>
+          </select>
         </div>
         <div id="dlgStaffErr" style="display:none;color:var(--danger);font-size:12px;font-weight:700;margin-bottom:8px"></div>
         <div style="display:flex;justify-content:flex-end;gap:8px">
@@ -4285,6 +4298,8 @@
       const displayName = document.getElementById('dlgStaffDisplay').value.trim();
       const username = document.getElementById('dlgStaffUser').value.trim().toLowerCase();
       const password = document.getElementById('dlgStaffPass').value.trim();
+      const roleEl = document.getElementById('dlgStaffRole');
+      const role = roleEl && roleEl.value === 'admin' ? 'admin' : 'staff';
       const errEl = document.getElementById('dlgStaffErr');
 
       if (!displayName || !username || !password) {
@@ -4303,7 +4318,7 @@
         username,
         password,
         displayName,
-        role: 'staff',
+        role,
         isActive: true,
         createdAt: new Date().toISOString(),
       });
@@ -4311,13 +4326,26 @@
       syncAccountSettingsToServer(true);
       closeEditDialog();
       render();
-      showSnackbar(`Đã tạo tài khoản nhân viên @${username}`);
+      showSnackbar(`Đã tạo tài khoản ${role === 'admin' ? 'Admin' : 'Nhân viên'} @${username}`);
+    }
+
+    function changeUserRole(userId, newRole) {
+      if (!isAdmin()) return;
+      const u = state.users.find((x) => x.id === userId);
+      if (!u || String(u.username || '').toLowerCase() === 'admin') return;
+      if (state.currentUser && u.id === state.currentUser.id) return;
+      u.role = newRole === 'admin' ? 'admin' : 'staff';
+      saveStorage({ replaceUsers: true });
+      syncAccountSettingsToServer(true);
+      render();
+      showSnackbar(`Đã đổi quyền @${u.username} thành ${u.role === 'admin' ? 'Admin' : 'Nhân viên'}`);
     }
 
     function toggleStaffActive(userId) {
       if (!isAdmin()) return;
       const u = state.users.find((x) => x.id === userId);
-      if (!u || u.role === 'admin') return;
+      if (!u || String(u.username || '').toLowerCase() === 'admin') return;
+      if (state.currentUser && u.id === state.currentUser.id) return;
       u.isActive = !u.isActive;
       saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
@@ -4326,7 +4354,10 @@
 
     function deleteStaffUser(userId) {
       if (!isAdmin()) return;
-      state.users = state.users.filter((x) => x.id !== userId || x.role === 'admin');
+      const curId = state.currentUser ? state.currentUser.id : '';
+      state.users = state.users.filter(
+        (x) => x.id !== userId || String(x.username || '').toLowerCase() === 'admin' || (curId && x.id === curId)
+      );
       saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
       render();

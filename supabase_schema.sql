@@ -15,7 +15,7 @@ create table if not exists public.app_users (
     created_at timestamptz not null default now()
 );
 
--- Tài khoản Admin mặc định (admin / admin123)
+-- Tài khoản quản trị khởi tạo ban đầu
 insert into public.app_users (username, password_text, display_name, role)
 values ('admin', 'admin123', 'Quản trị viên', 'admin')
 on conflict (username) do nothing;

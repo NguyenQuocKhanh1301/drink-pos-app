@@ -16,6 +16,7 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
     final displayNameCtrl = TextEditingController();
     final usernameCtrl = TextEditingController();
     final passwordCtrl = TextEditingController();
+    String selectedRole = 'staff';
     String? errorMsg;
 
     await showDialog<void>(
@@ -24,7 +25,7 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             return AlertDialog(
-              title: const Text('Tạo Tài Khoản Nhân Viên'),
+              title: const Text('Tạo Tài Khoản Mới'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -32,7 +33,7 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
                     TextField(
                       controller: displayNameCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'Tên nhân viên',
+                        labelText: 'Tên hiển thị',
                         hintText: 'VD: Nguyễn Văn A',
                         border: OutlineInputBorder(),
                       ),
@@ -51,9 +52,32 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
                       controller: passwordCtrl,
                       decoration: const InputDecoration(
                         labelText: 'Mật khẩu',
-                        hintText: 'VD: 123456',
+                        hintText: 'Nhập mật khẩu',
                         border: OutlineInputBorder(),
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: selectedRole,
+                      decoration: const InputDecoration(
+                        labelText: 'Phân quyền tài khoản',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'staff',
+                          child: Text('Nhân viên (Chọn món & Xem/In DB)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'admin',
+                          child: Text('Admin (Toàn quyền quản trị)'),
+                        ),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() => selectedRole = val);
+                        }
+                      },
                     ),
                     if (errorMsg != null) ...[
                       const SizedBox(height: 10),
@@ -79,6 +103,7 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
                       username: usernameCtrl.text,
                       password: passwordCtrl.text,
                       displayName: displayNameCtrl.text,
+                      role: selectedRole,
                     );
                     if (err != null) {
                       setDialogState(() => errorMsg = err);
@@ -88,8 +113,10 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
                     Navigator.of(ctx).pop();
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Đã tạo tài khoản nhân viên thành công'),
+                      SnackBar(
+                        content: Text(
+                          'Đã tạo tài khoản ${selectedRole == 'admin' ? 'Admin' : 'Nhân viên'} thành công',
+                        ),
                       ),
                     );
                   },
@@ -106,10 +133,11 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
   @override
   Widget build(BuildContext context) {
     final users = widget.db.users;
+    final currentUserId = widget.db.currentUser?.id;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Quản Lý Tài Khoản Nhân Viên'),
+        title: const Text('Quản Lý Tài Khoản & Phân Quyền'),
         actions: [
           IconButton(
             tooltip: 'Đăng xuất',
@@ -130,7 +158,7 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
               border: Border.all(color: Colors.teal.shade200),
             ),
             child: const Text(
-              'Phân quyền: Tài khoản Nhân viên chỉ dùng được màn hình Chọn món & Sửa/Huỷ đơn vừa tạo (có lý do), hoàn toàn không xem được Lịch sử DB, Báo cáo hay Giá.',
+              'Phân quyền: Admin có thể tạo tài khoản và phân quyền Admin (toàn quyền quản trị) hoặc Nhân viên (gọi món, sửa/huỷ đơn trong phiên & xem/in Lịch sử DB).',
               style: TextStyle(fontSize: 12.5),
             ),
           ),
@@ -141,6 +169,8 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
               separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (context, idx) {
                 final user = users[idx];
+                final isRoot = user.username.toLowerCase() == 'admin';
+                final isSelf = currentUserId != null && user.id == currentUserId;
                 return Card(
                   child: ListTile(
                     leading: CircleAvatar(
@@ -163,26 +193,49 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
                       ),
                     ),
                     subtitle: Text(
-                      '${user.isAdmin ? "Admin (Toàn quyền)" : "Nhân viên (Ẩn DB)"}  •  @${user.username}',
+                      '${user.isAdmin ? "Admin (Toàn quyền)" : "Nhân viên (Xem & In DB)"}  •  @${user.username}',
                     ),
-                    trailing: user.isAdmin
-                        ? const Chip(label: Text('Admin'))
+                    trailing: isRoot
+                        ? const Chip(label: Text('Admin gốc'))
                         : Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Switch(
-                                value: user.isActive,
-                                onChanged: (_) =>
-                                    widget.db.toggleUserActive(user.id),
+                              DropdownButton<String>(
+                                value: user.isAdmin ? 'admin' : 'staff',
+                                underline: const SizedBox.shrink(),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'staff',
+                                    child: Text('Nhân viên', style: TextStyle(fontSize: 12.5)),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'admin',
+                                    child: Text('Admin', style: TextStyle(fontSize: 12.5)),
+                                  ),
+                                ],
+                                onChanged: isSelf
+                                    ? null
+                                    : (val) {
+                                        if (val != null) {
+                                          widget.db.updateUserRole(user.id, val);
+                                        }
+                                      },
                               ),
-                              IconButton(
-                                tooltip: 'Xoá tài khoản',
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  color: Colors.redAccent,
+                              if (!isSelf) ...[
+                                Switch(
+                                  value: user.isActive,
+                                  onChanged: (_) =>
+                                      widget.db.toggleUserActive(user.id),
                                 ),
-                                onPressed: () => widget.db.deleteUser(user.id),
-                              ),
+                                IconButton(
+                                  tooltip: 'Xoá tài khoản',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: Colors.redAccent,
+                                  ),
+                                  onPressed: () => widget.db.deleteUser(user.id),
+                                ),
+                              ],
                             ],
                           ),
                   ),
@@ -195,7 +248,7 @@ class _StaffAccountsScreenState extends State<StaffAccountsScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showCreateStaffDialog,
         icon: const Icon(Icons.person_add),
-        label: const Text('Tạo nhân viên'),
+        label: const Text('Tạo tài khoản'),
       ),
     );
   }

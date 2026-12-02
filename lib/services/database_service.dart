@@ -353,10 +353,12 @@ class DatabaseService extends ChangeNotifier {
     required String username,
     required String password,
     required String displayName,
+    String role = 'staff',
   }) async {
-    if (!isAdmin) return 'Chỉ Admin mới có quyền tạo tài khoản nhân viên';
+    if (!isAdmin) return 'Chỉ Admin mới có quyền tạo tài khoản';
     final cleanUsername = username.trim().toLowerCase();
     final cleanName = displayName.trim();
+    final safeRole = role == 'admin' ? 'admin' : 'staff';
     if (cleanUsername.isEmpty || password.trim().isEmpty || cleanName.isEmpty) {
       return 'Vui lòng nhập đầy đủ tên nhân viên, tên đăng nhập và mật khẩu';
     }
@@ -369,7 +371,7 @@ class DatabaseService extends ChangeNotifier {
       username: cleanUsername,
       password: password.trim(),
       displayName: cleanName,
-      role: 'staff',
+      role: safeRole,
       isActive: true,
       createdAt: DateTime.now(),
     );
@@ -384,12 +386,35 @@ class DatabaseService extends ChangeNotifier {
     return null;
   }
 
+  Future<void> updateUserRole(String userId, String newRole) async {
+    if (!isAdmin) return;
+    final idx = _users.indexWhere((u) => u.id == userId);
+    if (idx < 0) return;
+    final target = _users[idx];
+    if (target.username.toLowerCase() == 'admin') return;
+    if (_currentUser != null && target.id == _currentUser!.id) return;
+
+    final safeRole = newRole == 'admin' ? 'admin' : 'staff';
+    final updated = target.copyWith(role: safeRole);
+    if (_isCloudConnected && _supabase != null) {
+      await _supabase!
+          .from('app_users')
+          .update({'role': safeRole}).eq('id', userId);
+    }
+    _users[idx] = updated;
+    await _saveLocalCache();
+    notifyListeners();
+  }
+
   Future<void> toggleUserActive(String userId) async {
     if (!isAdmin) return;
     final idx = _users.indexWhere((u) => u.id == userId);
-    if (idx < 0 || _users[idx].isAdmin) return;
+    if (idx < 0) return;
+    final target = _users[idx];
+    if (target.username.toLowerCase() == 'admin') return;
+    if (_currentUser != null && target.id == _currentUser!.id) return;
 
-    final updated = _users[idx].copyWith(isActive: !_users[idx].isActive);
+    final updated = target.copyWith(isActive: !target.isActive);
     if (_isCloudConnected && _supabase != null) {
       await _supabase!
           .from('app_users')
@@ -403,7 +428,8 @@ class DatabaseService extends ChangeNotifier {
   Future<void> deleteUser(String userId) async {
     if (!isAdmin) return;
     final target = _users.where((u) => u.id == userId).firstOrNull;
-    if (target == null || target.isAdmin) return;
+    if (target == null || target.username.toLowerCase() == 'admin') return;
+    if (_currentUser != null && target.id == _currentUser!.id) return;
 
     if (_isCloudConnected && _supabase != null) {
       await _supabase!.from('app_users').delete().eq('id', userId);

@@ -1652,6 +1652,14 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             with SETTINGS_LOCK:
                 store = _load_account_settings_store_locked()
                 default_printer = store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
+                actor_user = next(
+                    (
+                        u for u in (store.get('users') or [])
+                        if isinstance(u, dict) and str(u.get('username') or '').strip().lower() == username
+                    ),
+                    None,
+                )
+                is_actor_admin = (username == 'admin') or bool(actor_user and actor_user.get('role') == 'admin')
                 if username:
                     raw_printer = payload.get('printer')
                     if isinstance(raw_printer, dict):
@@ -1660,7 +1668,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                             'printer': norm_printer,
                             'updatedAt': now_iso,
                         }
-                        if username == 'admin':
+                        if is_actor_admin:
                             store['defaultPrinter'] = norm_printer
                     elif username not in store['accounts']:
                         store['accounts'][username] = {
@@ -1669,7 +1677,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                         }
 
                 incoming_users = _normalize_users_list(payload.get('users'))
-                if incoming_users is not None and (username == 'admin' or not store.get('users')):
+                if incoming_users is not None and (is_actor_admin or not store.get('users')):
                     store['users'] = incoming_users
 
                 _save_account_settings_store_locked(store)

@@ -22,14 +22,14 @@
 ## 2. Toàn bộ Tính năng & 6 Workflow Chính (End-to-End)
 
 ### Workflow 1: Đăng nhập, Phân quyền (RBAC) & Nạp cấu hình theo tài khoản
-1. **Xác thực (`handleLoginSubmit`):** Nhập `username`/`password` (mặc định Admin: **`admin` / `admin123`**). Nếu chưa có user ở local (nhân viên mới tạo từ máy khác), tự gọi `/api/account/settings` để tải danh sách `users`. Chặn nếu `isActive === false`.
+1. **Xác thực (`handleLoginSubmit`):** Nhập `username`/`password` (đăng nhập trực tiếp, không hiển thị gợi ý tài khoản/mật khẩu mặc định trên giao diện hay hướng dẫn). Nếu chưa có user ở local (tài khoản mới tạo từ máy khác), tự gọi `/api/account/settings` / Google Drive để tải danh sách `users`. Chặn nếu `isActive === false`.
 2. **Phân quyền giao diện (`render()`, `switchTab()`, `isAdmin()`):**
    - **Admin (`role === 'admin'`):** Truy cập đầy đủ **5 tab**:
      - Tab `0`: **Chọn Món (POS)**
      - Tab `1`: **Thiết Lập Giá** (Menu đồ uống + Topping + Nút reset toàn bộ DB)
      - Tab `2`: **Lịch Sử DB & Audit** (Xem, In, Sửa DB, Xóa từng đơn)
      - Tab `3`: **Báo Cáo Doanh Thu** (Biểu đồ, lọc nhân viên, so sánh 2 kỳ, chi tiết/xóa theo kỳ)
-     - Tab `4`: **Quản Lý Nhân Viên** (Tạo/Khóa/Mở/Xóa tài khoản nhân viên)
+     - Tab `4`: **Quản Lý Tài Khoản & Phân Quyền** (Tạo tài khoản `Admin`/`Nhân viên`, chuyển đổi quyền `changeUserRole`, Khóa/Mở/Xóa tài khoản)
    - **Nhân viên (`role !== 'admin'`):** Chỉ thấy **2 tab** (`grid-template-columns: repeat(2, 1fr)`):
      - Tab `0`: **Chọn Món (POS)** (+ nút sửa/hủy đơn vừa tạo trong phiên qua **Kiểm toán Plan 1**)
      - Tab `2`: **Lịch Sử DB (Chỉ xem & In)** — hiển thị banner `#staffHistoryReadonlyBanner`, chỉ có nút **In** trên từng đơn; các hàm `openAdminEditDbDialog` / `openAdminDeleteDbDialog` đều khóa bởi `if (!isAdmin()) return;`.
@@ -74,8 +74,8 @@
 - **Thiết lập giá (`renderMenuPriceScreen`, nút FAB `+ Thêm mới`):**
   - 2 sub-tab: **Món đồ uống** (`openDrinkDialog` / `saveDrinkDialog` / `deleteDrink`) và **Topping** (`openToppingDialog` / `saveToppingDialog` / `deleteTopping`). Khi lưu/xóa sẽ gọi `saveStorage({ replaceMenu: true })` để đồng bộ danh sách menu mới lên toàn hệ thống.
   - Có nút xóa toàn bộ dữ liệu (`resetAllData` với cờ `resetAll: true`).
-- **Quản lý Nhân viên (`renderStaffAccountsScreen`, nút FAB `Tạo nhân viên`):**
-  - `openCreateStaffDialog` / `saveCreateStaffDialog`, khóa/mở khóa (`toggleStaffActive`), xóa tài khoản (`deleteStaffUser`) — đồng bộ ngay lên server với cờ `replaceUsers: true`.
+- **Quản lý Tài khoản & Phân quyền (`renderStaffAccountsScreen`, nút FAB `Tạo tài khoản`):**
+  - `openCreateStaffDialog` / `saveCreateStaffDialog` (chọn vai trò `Admin` hoặc `Nhân viên`), `changeUserRole(userId, newRole)` (đổi qua lại `Admin` / `Nhân viên` cho tài khoản không phải `admin` gốc hoặc chính mình), khóa/mở khóa (`toggleStaffActive`), xóa tài khoản (`deleteStaffUser`) — đồng bộ ngay lên Google Drive & server với cờ `replaceUsers: true`.
 
 ### Workflow 6: Đồng bộ Google Drive 24/7, Đổi/Di chuyển Drive & In Wi-Fi LAN / Native APK
 1. **Khởi động & Đồng bộ 2 chiều (`bootSync` + `syncFullDatabaseWithServer`):**
@@ -150,7 +150,7 @@
    - `L1831–1845`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23-2'`, Network-first, bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23-3'`, Network-first, bypass `/api/` & `bridge_config.json`)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
    - File runtime cục bộ (đã `.gitignore`): `pos_shared_db.json`, `pos_account_settings.json`, `print_server.log`, `last_printed_50x30.png`
