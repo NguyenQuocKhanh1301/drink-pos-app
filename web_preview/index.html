@@ -5773,36 +5773,36 @@
           Đẩy 1 tem / Căn mép (${escapeHtml(p.paperSize)})
         </button>
 
-        <div style="padding:7px 10px;border-radius:10px;margin-bottom:9px;background:#e8f6f4;border:1px solid #b2dfdb;font-size:11px;color:var(--primary-dark);line-height:1.45">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-            <span>
-              <strong>Đồng bộ tài khoản:</strong> <code>@${escapeHtml(getActiveAccountKey())}</code> • ${state.salesRecords.length} đơn DB
-            </span>
-            <span class="status-badge badge-active" id="autoSyncBadge">Tự động 24/7</span>
-          </div>
-          <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
-            Wi-Fi LAN (Khi bật PC): <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=23" style="color:var(--primary-dark);font-weight:700"><code>${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')}/</code></a>
-          </div>
-          ${hasNativeAndroidPrinter() ? `
-            <div style="font-size:10px;color:#1b5e20;font-weight:700;margin-top:2px">
-              Chế độ Android Native Wi-Fi: In trực tiếp TCP 9100 không cần Laptop
+        ${isAdmin() ? `
+          <div style="padding:7px 10px;border-radius:10px;margin-bottom:9px;background:#e8f6f4;border:1px solid #b2dfdb;font-size:11px;color:var(--primary-dark);line-height:1.45">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <span>
+                <strong>Đồng bộ tài khoản:</strong> <code>@${escapeHtml(getActiveAccountKey())}</code> • ${state.salesRecords.length} đơn DB
+              </span>
+              <span class="status-badge badge-active" id="autoSyncBadge">Tự động 24/7</span>
             </div>
-          ` : ''}
-        </div>
+            <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
+              Wi-Fi LAN (Khi bật PC): <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=23" style="color:var(--primary-dark);font-weight:700"><code>${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')}/</code></a>
+            </div>
+            ${hasNativeAndroidPrinter() ? `
+              <div style="font-size:10px;color:#1b5e20;font-weight:700;margin-top:2px">
+                Chế độ Android Native Wi-Fi: In trực tiếp TCP 9100 không cần Laptop
+              </div>
+            ` : ''}
+          </div>
 
-        <div id="gdriveSyncCard" style="padding:9px 10px;border-radius:10px;margin-bottom:9px;background:#f5f8ff;border:1px solid #c5cae9;font-size:11px;line-height:1.45">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px">
-            <strong style="color:#1a237e;font-size:11.5px">Cloud Server &amp; Database Google Drive (24/7)</strong>
-            <span class="status-badge ${state.gdriveServerUrl ? 'badge-active' : 'badge-adjusted'}">${state.gdriveServerUrl ? 'ĐÃ KẾT NỐI DRIVE' : 'CHƯA GẮN LINK'}</span>
-          </div>
-          ${state.gdriveStatusText ? `<div style="font-size:10.5px;color:#283593;margin-bottom:5px">${escapeHtml(state.gdriveStatusText)}</div>` : ''}
-          ${(state.gdriveFolderUrl || state.gdriveSheetUrl) ? `
-            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px">
-              ${state.gdriveFolderUrl ? `<a href="${escapeHtml(state.gdriveFolderUrl)}" target="_blank" class="chip" style="padding:3px 8px;font-size:10.5px;text-decoration:none">Thư mục Google Drive</a>` : ''}
-              ${state.gdriveSheetUrl ? `<a href="${escapeHtml(state.gdriveSheetUrl)}" target="_blank" class="chip" style="padding:3px 8px;font-size:10.5px;text-decoration:none">Mở Google Sheets</a>` : ''}
+          <div id="gdriveSyncCard" style="padding:9px 10px;border-radius:10px;margin-bottom:9px;background:#f5f8ff;border:1px solid #c5cae9;font-size:11px;line-height:1.45">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px">
+              <strong style="color:#1a237e;font-size:11.5px">Cloud Server &amp; Database Google Drive (24/7)</strong>
+              <span class="status-badge ${state.gdriveServerUrl ? 'badge-active' : 'badge-adjusted'}">${state.gdriveServerUrl ? 'ĐÃ KẾT NỐI DRIVE' : 'CHƯA GẮN LINK'}</span>
             </div>
-          ` : ''}
-          ${isAdmin() ? `
+            ${state.gdriveStatusText ? `<div style="font-size:10.5px;color:#283593;margin-bottom:5px">${escapeHtml(state.gdriveStatusText)}</div>` : ''}
+            ${(state.gdriveFolderUrl || state.gdriveSheetUrl) ? `
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px">
+                ${state.gdriveFolderUrl ? `<a href="${escapeHtml(state.gdriveFolderUrl)}" target="_blank" class="chip" style="padding:3px 8px;font-size:10.5px;text-decoration:none">Thư mục Google Drive</a>` : ''}
+                ${state.gdriveSheetUrl ? `<a href="${escapeHtml(state.gdriveSheetUrl)}" target="_blank" class="chip" style="padding:3px 8px;font-size:10.5px;text-decoration:none">Mở Google Sheets</a>` : ''}
+              </div>
+            ` : ''}
             <div style="margin-bottom:6px">
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">URL Google Drive Server (Apps Script Web App <code>/exec</code>)</div>
               <input type="text" id="dlgGdriveUrlInput" class="input-field" style="padding:6px 8px;font-size:11px" value="${escapeHtml(state.gdriveServerUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" />
@@ -5817,12 +5817,8 @@
             <button type="button" class="btn-text" style="width:100%;justify-content:center;font-size:10.5px;padding:3px;color:#1a237e" onclick="openGoogleDriveSetupGuide()">
               Hướng dẫn tạo / đổi Google Drive Server (1 phút) &amp; Lấy mã .gs
             </button>
-          ` : `
-            <div style="font-size:10.5px;color:var(--text-muted)">
-              ${state.gdriveServerUrl ? `Server đang dùng: <code>${escapeHtml(state.gdriveServerUrl)}</code>` : 'Admin chưa gắn URL Google Drive Server.'}
-            </div>
-          `}
-        </div>
+          </div>
+        ` : ''}
 
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
           <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap (${escapeHtml(p.paperSize)})</div>
@@ -5968,6 +5964,7 @@
     }
 
     function openGoogleDriveSetupGuide() {
+      if (!isAdmin()) return;
       document.getElementById('editDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
           <h3 style="font-size:15px;font-weight:800">Thiết Lập Google Drive Server (1 phút)</h3>
@@ -5988,6 +5985,7 @@
     }
 
     async function copyGoogleDriveScriptCode() {
+      if (!isAdmin()) return;
       try {
         const res = await fetch(`./google_drive_server.gs?t=${Date.now()}`, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
