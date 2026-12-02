@@ -157,7 +157,7 @@ void main() {
       expect(db.isLoggedIn, false);
       expect(db.salesRecords, isEmpty);
 
-      // Đăng nhập Admin mặc định
+      // Đăng nhập tài khoản quản trị
       expect(db.login('admin', 'admin123'), isNull);
       expect(db.isAdmin, true);
 
