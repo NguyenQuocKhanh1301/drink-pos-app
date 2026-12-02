@@ -1192,6 +1192,7 @@
       dbRevision: 0,
       lastDbSyncAt: '',
       _syncInFlight: false,
+      _syncPromise: null,
       _pendingSyncOpts: null,
       printer: {
         connected: false,
@@ -1589,7 +1590,7 @@
       const targetUrl = String(targetUrlOverride || state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
       if (!targetUrl.startsWith('https://script.google.com/') || depth > 2) return null;
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 16000) : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
       try {
         const reqBody = {
           action: payload.action || 'sync',
@@ -1692,7 +1693,7 @@
     }
 
     async function syncFullDatabaseWithServer(opts = {}) {
-      if (state._syncInFlight) {
+      if (state._syncInFlight && state._syncPromise) {
         const prev = state._pendingSyncOpts || {};
         state._pendingSyncOpts = {
           replaceMenu: Boolean(prev.replaceMenu || opts.replaceMenu),
@@ -1700,98 +1701,104 @@
           resetAll: Boolean(prev.resetAll || opts.resetAll),
           initial: Boolean(opts.initial),
         };
-        return null;
+        return await state._syncPromise;
       }
       state._syncInFlight = true;
-      try {
-        if (!IS_NATIVE_APK && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
-          await discoverRemoteBridgeUrl();
-        }
-        const prevSig = JSON.stringify({
-          salesLen: state.salesRecords.length,
-          salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '',
-          auditLen: state.auditLogs.length,
-          usersLen: state.users.length,
-          drinksLen: state.drinks.length,
-          topLen: state.toppings.length,
-        });
+      state._syncPromise = (async () => {
+        try {
+          if (!IS_NATIVE_APK && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
+            await discoverRemoteBridgeUrl();
+          }
+          const prevSig = JSON.stringify({
+            salesLen: state.salesRecords.length,
+            salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '',
+            auditLen: state.auditLogs.length,
+            usersLen: state.users.length,
+            drinksLen: state.drinks.length,
+            topLen: state.toppings.length,
+          });
 
-        const payload = {
-          salesRecords: state.salesRecords,
-          auditLogs: state.auditLogs,
-          deletedSaleIds: state.deletedSaleIds,
-          drinks: state.drinks,
-          toppings: state.toppings,
-          users: state.users,
-          accounts: state.accountSettings,
-          defaultPrinter: serializePrinterConfig(),
-          replaceMenu: Boolean(opts.replaceMenu),
-          replaceUsers: Boolean(opts.replaceUsers),
-          resetAll: Boolean(opts.resetAll),
-        };
+          const payload = {
+            salesRecords: state.salesRecords,
+            auditLogs: state.auditLogs,
+            deletedSaleIds: state.deletedSaleIds,
+            drinks: state.drinks,
+            toppings: state.toppings,
+            users: state.users,
+            replaceMenu: Boolean(opts.replaceMenu),
+            replaceUsers: Boolean(opts.replaceUsers),
+            resetAll: Boolean(opts.resetAll),
+          };
+          if (opts.fullMigration || opts.pushAccounts) {
+            payload.accounts = state.accountSettings;
+            payload.defaultPrinter = serializePrinterConfig();
+          }
 
-        const syncLanPromise = (async () => {
-          try {
-            const { res, base } = await fetchPrintBridge('/api/db/sync', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-            }, 3500);
-            if (!res.ok) return null;
-            const d = await res.json();
-            if (d && d.ok) {
-              state.syncServerUrl = base;
-              localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
-              return d;
-            }
-          } catch (_) {}
+          const syncLanPromise = (async () => {
+            try {
+              const { res, base } = await fetchPrintBridge('/api/db/sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              }, 3500);
+              if (!res.ok) return null;
+              const d = await res.json();
+              if (d && d.ok) {
+                state.syncServerUrl = base;
+                localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+                return d;
+              }
+            } catch (_) {}
+            return null;
+          })();
+
+          const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
+          const syncGdrivePromise = gUrl.startsWith('https://script.google.com/')
+            ? syncWithGoogleDriveServer(payload)
+            : Promise.resolve(null);
+
+          const [lanData, gdriveData] = await Promise.all([syncLanPromise, syncGdrivePromise]);
+          const primaryData = gdriveData || lanData;
+          if (!primaryData) return null;
+
+          if (lanData) applySyncedDatabasePayload(lanData, opts);
+          if (gdriveData) applySyncedDatabasePayload(gdriveData, opts);
+
+          saveStorage(null);
+
+          const nextSig = JSON.stringify({
+            salesLen: state.salesRecords.length,
+            salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '',
+            auditLen: state.auditLogs.length,
+            usersLen: state.users.length,
+            drinksLen: state.drinks.length,
+            topLen: state.toppings.length,
+          });
+
+          const activeTag = document.activeElement ? document.activeElement.tagName : '';
+          const userTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag);
+          const modalOpen = Boolean(
+            state.sheetState ||
+            state.modifyState ||
+            document.getElementById('editDialogOverlay')?.classList.contains('open')
+          );
+          if (nextSig !== prevSig && !userTyping && !modalOpen) {
+            render();
+          }
+          return primaryData;
+        } catch (_) {
           return null;
-        })();
-
-        const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
-        const syncGdrivePromise = gUrl.startsWith('https://script.google.com/')
-          ? syncWithGoogleDriveServer(payload)
-          : Promise.resolve(null);
-
-        const [lanData, gdriveData] = await Promise.all([syncLanPromise, syncGdrivePromise]);
-        const primaryData = gdriveData || lanData;
-        if (!primaryData) return null;
-
-        if (lanData) applySyncedDatabasePayload(lanData, opts);
-        if (gdriveData) applySyncedDatabasePayload(gdriveData, opts);
-
-        saveStorage(null);
-
-        const nextSig = JSON.stringify({
-          salesLen: state.salesRecords.length,
-          salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '',
-          auditLen: state.auditLogs.length,
-          usersLen: state.users.length,
-          drinksLen: state.drinks.length,
-          topLen: state.toppings.length,
-        });
-
-        const activeTag = document.activeElement ? document.activeElement.tagName : '';
-        const userTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag);
-        const modalOpen = Boolean(
-          state.sheetState ||
-          state.modifyState ||
-          document.getElementById('editDialogOverlay')?.classList.contains('open')
-        );
-        if (nextSig !== prevSig && !userTyping && !modalOpen) {
-          render();
+        } finally {
+          state._syncInFlight = false;
+          state._syncPromise = null;
+          const queued = state._pendingSyncOpts;
+          state._pendingSyncOpts = null;
+          if (queued) {
+            setTimeout(() => syncFullDatabaseWithServer(queued), 80);
+          }
         }
-        return primaryData;
-      } catch (_) {
-        return null;
-      } finally {
-        state._syncInFlight = false;
-        const queued = state._pendingSyncOpts;
-        state._pendingSyncOpts = null;
-        if (queued) {
-          setTimeout(() => syncFullDatabaseWithServer(queued), 80);
-        }
-      }
+      })();
+      return await state._syncPromise;
     }
 
     async function applyAccountSettingsForUser(username, { syncRemote = true } = {}) {
