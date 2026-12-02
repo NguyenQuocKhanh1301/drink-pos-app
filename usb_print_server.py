@@ -1028,9 +1028,10 @@ def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=Fals
                 'drinks': db.get('drinks', []),
                 'toppings': db.get('toppings', []),
                 'users': acct_store.get('users', []),
-                'accounts': acct_store.get('accounts', {}),
-                'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
             }
+            if full_migration:
+                body['accounts'] = acct_store.get('accounts', {})
+                body['defaultPrinter'] = acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
             req = UrlRequest(
                 target_url,
                 data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
@@ -1584,22 +1585,27 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 return
 
             with SHARED_DB_LOCK:
+                prev_db = _load_shared_db_locked()
+                prev_rev = int(prev_db.get('revision') or 0)
                 db = _merge_shared_db_locked(payload)
+                db_changed = int(db.get('revision') or 0) != prev_rev
 
+            changed_users = False
             with SETTINGS_LOCK:
                 acct_store = _load_account_settings_store_locked()
                 incoming_users = _normalize_users_list(payload.get('users'))
                 if incoming_users is not None:
                     if payload.get('replaceUsers') is True or not acct_store.get('users'):
-                        acct_store['users'] = incoming_users
-                        _save_account_settings_store_locked(acct_store)
+                        if incoming_users != acct_store.get('users'):
+                            acct_store['users'] = incoming_users
+                            _save_account_settings_store_locked(acct_store)
+                            changed_users = True
                     else:
                         existing_by_u = {
                             str(u.get('username') or '').lower(): u
                             for u in (acct_store.get('users') or [])
                             if isinstance(u, dict) and u.get('username')
                         }
-                        changed_users = False
                         for u in incoming_users:
                             uname_k = str(u.get('username') or '').lower()
                             if uname_k and uname_k not in existing_by_u:
@@ -1630,7 +1636,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'gdriveFolderUrl': str(bridge_cfg.get('gdriveFolderUrl') or ''),
                 'gdriveSheetUrl': str(bridge_cfg.get('gdriveSheetUrl') or ''),
             })
-            if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror'):
+            if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror') and (db_changed or changed_users):
                 threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
             return
 
