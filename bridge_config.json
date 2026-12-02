@@ -5,6 +5,9 @@
   "lanPort": 8090,
   "printerIp": "192.168.1.111",
   "printerPort": 9100,
-  "mode": "wifi_lan_direct",
-  "updatedAt": "2026-12-02T09:50:44+07:00"
+  "mode": "gdrive_plus_wifi_lan",
+  "gdriveServerUrl": "https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec",
+  "gdriveFolderUrl": "",
+  "gdriveSheetUrl": "",
+  "updatedAt": "2026-12-02T14:29:05+07:00"
 }
