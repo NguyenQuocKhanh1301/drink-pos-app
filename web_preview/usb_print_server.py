@@ -1636,7 +1636,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'gdriveFolderUrl': str(bridge_cfg.get('gdriveFolderUrl') or ''),
                 'gdriveSheetUrl': str(bridge_cfg.get('gdriveSheetUrl') or ''),
             })
-            if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror') and (db_changed or changed_users):
+            if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror') and not payload.get('clientSyncedGdrive') and (db_changed or changed_users):
                 threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
             return
 

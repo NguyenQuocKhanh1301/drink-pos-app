@@ -1194,6 +1194,7 @@
       _syncInFlight: false,
       _syncPromise: null,
       _pendingSyncOpts: null,
+      _localMutationSeq: 0,
       printer: {
         connected: false,
         usbConnected: false,
@@ -1635,6 +1636,20 @@
       }
     }
 
+    function pickNewerSaleRecordClient(existing, incoming) {
+      if (!existing) return incoming;
+      if (!incoming) return existing;
+      const adjEx = String(existing.adjustedAt || '');
+      const adjIn = String(incoming.adjustedAt || '');
+      if (adjIn && adjIn > adjEx) return incoming;
+      if (adjEx && adjEx > adjIn) return existing;
+      const stEx = String(existing.status || 'ACTIVE').toUpperCase();
+      const stIn = String(incoming.status || 'ACTIVE').toUpperCase();
+      if (stEx === 'ACTIVE' && stIn !== 'ACTIVE') return incoming;
+      if (stIn === 'ACTIVE' && stEx !== 'ACTIVE') return existing;
+      return JSON.stringify(incoming).length >= JSON.stringify(existing).length ? incoming : existing;
+    }
+
     function applySyncedDatabasePayload(data, opts = {}) {
       if (!data || !data.ok) return false;
       state.dbRevision = Math.max(Number(state.dbRevision || 0), Number(data.revision || 0));
@@ -1652,21 +1667,62 @@
       }
 
       const deletedSet = new Set(state.deletedSaleIds);
-      if (Array.isArray(data.salesRecords)) {
-        state.salesRecords = data.salesRecords.filter((r) => r && !deletedSet.has(r.id));
-      }
-      if (Array.isArray(data.auditLogs)) {
-        state.auditLogs = data.auditLogs.filter(
-          (l) => l && !deletedSet.has(l.originalRecordId) && !deletedSet.has(l.newRecordId)
+      const pending = state._pendingSyncOpts || {};
+      if (opts.resetAll && Array.isArray(data.salesRecords) && data.salesRecords.length === 0) {
+        state.salesRecords = [];
+      } else {
+        const salesById = new Map();
+        for (const exRec of state.salesRecords) {
+          if (exRec && exRec.id) {
+            const rid = String(exRec.id);
+            if (!deletedSet.has(rid)) salesById.set(rid, exRec);
+          }
+        }
+        if (Array.isArray(data.salesRecords)) {
+          for (const inRec of data.salesRecords) {
+            if (!inRec || !inRec.id) continue;
+            const rid = String(inRec.id);
+            if (deletedSet.has(rid)) continue;
+            const prevRec = salesById.get(rid);
+            salesById.set(rid, prevRec ? pickNewerSaleRecordClient(prevRec, inRec) : inRec);
+          }
+        }
+        state.salesRecords = Array.from(salesById.values()).sort((a, b) =>
+          String((b && b.createdAt) || '').localeCompare(String((a && a.createdAt) || ''))
         );
       }
-      if (Array.isArray(data.drinks) && (data.drinks.length > 0 || opts.resetAll)) {
-        state.drinks = data.drinks.map((item) => ({ ...item, category: item.category || 'Khác' }));
+
+      if (opts.resetAll && Array.isArray(data.auditLogs) && data.auditLogs.length === 0) {
+        state.auditLogs = [];
+      } else {
+        const logsById = new Map();
+        for (const exLog of state.auditLogs) {
+          if (exLog && exLog.id && !deletedSet.has(exLog.originalRecordId) && !deletedSet.has(exLog.newRecordId)) {
+            logsById.set(String(exLog.id), exLog);
+          }
+        }
+        if (Array.isArray(data.auditLogs)) {
+          for (const inLog of data.auditLogs) {
+            if (!inLog || !inLog.id) continue;
+            if (deletedSet.has(inLog.originalRecordId) || deletedSet.has(inLog.newRecordId)) continue;
+            const lid = String(inLog.id);
+            if (!logsById.has(lid)) logsById.set(lid, inLog);
+          }
+        }
+        state.auditLogs = Array.from(logsById.values()).sort((a, b) =>
+          String((b && b.createdAt) || '').localeCompare(String((a && a.createdAt) || ''))
+        );
       }
-      if (Array.isArray(data.toppings) && (data.toppings.length > 0 || opts.resetAll)) {
-        state.toppings = data.toppings;
+
+      if (!pending.replaceMenu) {
+        if (Array.isArray(data.drinks) && (data.drinks.length > 0 || opts.resetAll)) {
+          state.drinks = data.drinks.map((item) => ({ ...item, category: item.category || 'Khác' }));
+        }
+        if (Array.isArray(data.toppings) && (data.toppings.length > 0 || opts.resetAll)) {
+          state.toppings = data.toppings;
+        }
       }
-      if (Array.isArray(data.users) && data.users.length > 0) {
+      if (!pending.replaceUsers && Array.isArray(data.users) && data.users.length > 0) {
         const syncedUsers = data.users.slice();
         if (!syncedUsers.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
           syncedUsers.unshift(structuredClone(DEFAULT_ADMIN));
@@ -1697,14 +1753,16 @@
       if (state._syncInFlight && state._syncPromise) {
         const prev = state._pendingSyncOpts || {};
         state._pendingSyncOpts = {
+          pushDb: Boolean(prev.pushDb || opts.pushDb),
           replaceMenu: Boolean(prev.replaceMenu || opts.replaceMenu),
           replaceUsers: Boolean(prev.replaceUsers || opts.replaceUsers),
           resetAll: Boolean(prev.resetAll || opts.resetAll),
-          initial: Boolean(opts.initial),
+          initial: Boolean(prev.initial && opts.initial),
         };
         return await state._syncPromise;
       }
       state._syncInFlight = true;
+      const startMutationSeq = state._localMutationSeq || 0;
       state._syncPromise = (async () => {
         try {
           if (!IS_NATIVE_APK && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
@@ -1719,6 +1777,8 @@
             topLen: state.toppings.length,
           });
 
+          const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
+          const hasGdrive = gUrl.startsWith('https://script.google.com/');
           const payload = {
             salesRecords: state.salesRecords,
             auditLogs: state.auditLogs,
@@ -1729,6 +1789,7 @@
             replaceMenu: Boolean(opts.replaceMenu),
             replaceUsers: Boolean(opts.replaceUsers),
             resetAll: Boolean(opts.resetAll),
+            clientSyncedGdrive: hasGdrive,
           };
           if (opts.fullMigration || opts.pushAccounts) {
             payload.accounts = state.accountSettings;
@@ -1741,7 +1802,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
-              }, 3500);
+              }, 1500);
               if (!res.ok) return null;
               const d = await res.json();
               if (d && d.ok) {
@@ -1753,8 +1814,7 @@
             return null;
           })();
 
-          const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
-          const syncGdrivePromise = gUrl.startsWith('https://script.google.com/')
+          const syncGdrivePromise = hasGdrive
             ? syncWithGoogleDriveServer(payload)
             : Promise.resolve(null);
 
@@ -1794,8 +1854,9 @@
           state._syncPromise = null;
           const queued = state._pendingSyncOpts;
           state._pendingSyncOpts = null;
-          if (queued) {
-            setTimeout(() => syncFullDatabaseWithServer(queued), 80);
+          const mutatedDuringSync = (state._localMutationSeq || 0) !== startMutationSeq;
+          if (queued || mutatedDuringSync) {
+            setTimeout(() => syncFullDatabaseWithServer(queued || { pushDb: true }), 80);
           }
         }
       })();
@@ -1952,6 +2013,7 @@
       localStorage.setItem(STORAGE_KEYS.deletedSaleIds, JSON.stringify(state.deletedSaleIds));
       updateBadge();
       if (syncOpts && typeof syncOpts === 'object') {
+        state._localMutationSeq = (state._localMutationSeq || 0) + 1;
         syncFullDatabaseWithServer(syncOpts);
       }
     }
@@ -1968,6 +2030,14 @@
 
     function resetAllData() {
       if (!isAdmin()) return;
+      for (const r of state.salesRecords) {
+        if (r && r.id && !state.deletedSaleIds.includes(r.id)) {
+          state.deletedSaleIds.push(r.id);
+        }
+      }
+      if (state.deletedSaleIds.length > 2000) {
+        state.deletedSaleIds = state.deletedSaleIds.slice(-2000);
+      }
       state.drinks = [];
       state.toppings = [];
       state.salesRecords = [];
@@ -4747,10 +4817,13 @@
 
     async function fetchPrintBridge(pathAndQuery, options = {}, timeoutMs = 4500) {
       const candidates = getPrintBridgeCandidates();
+      const isBackgroundSync = pathAndQuery.startsWith('/api/db/sync') || pathAndQuery.startsWith('/api/account/settings');
       let lastErr = null;
       for (const base of candidates) {
         const isLoopback = base.includes('localhost') || base.includes('127.0.0.1');
-        const effTimeout = isLoopback ? Math.min(timeoutMs, 1000) : Math.max(timeoutMs, 4500);
+        const effTimeout = isBackgroundSync
+          ? (isLoopback ? Math.min(timeoutMs, 700) : Math.min(timeoutMs, 1200))
+          : (isLoopback ? Math.min(timeoutMs, 1000) : Math.max(timeoutMs, 4500));
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), effTimeout) : null;
         try {
@@ -4776,7 +4849,9 @@
           lastErr = err;
         }
       }
-      maybeRedirectToWifiLanBridge();
+      if (!isBackgroundSync) {
+        maybeRedirectToWifiLanBridge();
+      }
       throw lastErr || new Error('Không kết nối được Print Server (port 8090)');
     }
 

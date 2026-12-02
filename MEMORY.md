@@ -80,7 +80,7 @@
 ### Workflow 6: Đồng bộ Google Drive 24/7, Đổi/Di chuyển Drive & In Wi-Fi LAN / Native APK
 1. **Khởi động & Đồng bộ 2 chiều (`bootSync` + `syncFullDatabaseWithServer`):**
    - Gọi `discoverRemoteBridgeUrl()` đọc `bridge_config.json` (khi dùng web HTTP/HTTPS) và dùng `DEFAULT_GDRIVE_SERVER_URL` gắn sẵn trong App/APK.
-   - Chạy song song **Google Drive (`syncWithGoogleDriveServer`, POST `Content-Type: text/plain;charset=utf-8`)** và **PC LAN (`/api/db/sync`)**, hợp nhất qua `applySyncedDatabasePayload()`. Nếu Google Drive cũ trả `redirectGdriveUrl`, client tự động cập nhật sang URL Google Drive mới và đồng bộ tiếp.
+   - Chạy song song **Google Drive (`syncWithGoogleDriveServer`, POST `Content-Type: text/plain;charset=utf-8`)** và **PC LAN (`/api/db/sync`, kèm `clientSyncedGdrive` tránh 2 request cùng giữ Lock Google Script)**, hợp nhất qua `applySyncedDatabasePayload()` **bằng phép merge theo `id` (`pickNewerSaleRecordClient` + `_localMutationSeq`)** để đơn vừa lưu không bao giờ bị request đồng bộ cũ ghi đè. Nếu Google Drive cũ trả `redirectGdriveUrl`, client tự động cập nhật sang URL Google Drive mới và đồng bộ tiếp.
    - Tự động đồng bộ hoàn toàn mỗi **4 giây** (`_triggerAutoSyncEvent`) khi app mở, và tự đồng bộ ngay khi quay lại tab (`focus`/`visibilitychange`), có mạng lại (`online`), mở hộp thoại cài đặt, hoặc thao tác đơn/menu/tài khoản (`Tự động 24/7`, không cần bấm đồng bộ thủ công).
 2. **Hiển thị & Thay đổi URL Google Drive / Đồng bộ tài khoản (chỉ Admin):**
    - Trong hộp thoại Cấu hình Máy in (`renderPrinterDialogContent`), cả 2 thẻ **Đồng bộ tài khoản** và **Cloud Server & Database Google Drive (24/7)** (`#gdriveSyncCard`, kèm `openGoogleDriveSetupGuide`/`copyGoogleDriveScriptCode`) chỉ hiển thị với role `Admin` và bị ẩn hoàn toàn ở role `Nhân viên`.
@@ -150,7 +150,7 @@
    - `L1831–1845`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23-4'`, Network-first, bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23-5'`, Network-first, bypass `/api/` & `bridge_config.json`)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
    - File runtime cục bộ (đã `.gitignore`): `pos_shared_db.json`, `pos_account_settings.json`, `print_server.log`, `last_printed_50x30.png`
