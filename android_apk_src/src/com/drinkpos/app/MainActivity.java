@@ -10,6 +10,7 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
@@ -19,6 +20,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -49,6 +51,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        if (handlePrintIntentIfPresent(getIntent())) {
+            finish();
+            return;
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             Window window = getWindow();
             window.setStatusBarColor(0xFF00695C);
@@ -74,6 +81,64 @@ public class MainActivity extends Activity {
         setContentView(webView);
 
         webView.loadUrl("file:///android_asset/index.html");
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (handlePrintIntentIfPresent(intent)) {
+            finish();
+        }
+    }
+
+    private boolean handlePrintIntentIfPresent(Intent intent) {
+        if (intent == null) return false;
+        Uri dataUri = intent.getData();
+        if (dataUri == null) return false;
+        if (!"drinkpos".equalsIgnoreCase(dataUri.getScheme()) || !"print".equalsIgnoreCase(dataUri.getHost())) {
+            return false;
+        }
+        final String mode = dataUri.getQueryParameter("mode") != null ? dataUri.getQueryParameter("mode").trim().toUpperCase(Locale.US) : "LAN_DIRECT";
+        final String ip = dataUri.getQueryParameter("ip") != null ? dataUri.getQueryParameter("ip").trim() : "192.168.1.111";
+        final String portStr = dataUri.getQueryParameter("port");
+        final String b64 = dataUri.getQueryParameter("b64") != null ? dataUri.getQueryParameter("b64") : "";
+        int parsedPort = 9100;
+        try {
+            if (portStr != null && !portStr.trim().isEmpty()) {
+                parsedPort = Integer.parseInt(portStr.trim());
+            }
+        } catch (Exception ignored) {}
+        final int port = (parsedPort > 0 && parsedPort <= 65535) ? parsedPort : 9100;
+        final AndroidPosBridge bridge = new AndroidPosBridge(this);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String rawRes = "USB".equals(mode)
+                            ? bridge.sendRawUsbBase64(b64, 4000)
+                            : bridge.sendRawTcpBase64(ip, port, b64, 3500);
+                    JSONObject obj = new JSONObject(rawRes);
+                    final String msg = obj.optBoolean("ok", false)
+                            ? ("POS Bán Nước: Đã in " + ("USB".equals(mode) ? "USB OTG" : (ip + ":" + port)))
+                            : ("Lỗi in: " + obj.optString("error", "Không rõ"));
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(getApplicationContext(), "Lỗi in: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+        return true;
     }
 
     @Override

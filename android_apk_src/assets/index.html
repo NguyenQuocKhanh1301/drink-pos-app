@@ -1034,7 +1034,8 @@
     const SPEC_SCHEMA_VERSION = 23;
     const IS_NATIVE_APK = window.location.protocol === 'file:';
     const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
-    const IS_IOS_DEVICE = /iPad|iPhone|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+    const IS_IOS_DEVICE = /iPad|iPhone|iPod|CriOS|FxiOS/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+    const IS_ANDROID_WEB = !IS_NATIVE_APK && /Android/i.test(navigator.userAgent || '');
 
     const MENU_CATEGORIES = [
       'Cà Phê',
@@ -1232,6 +1233,7 @@
         lanPort: 9100,
         iosPrintMethod: 'SHORTCUT', // SHORTCUT | AIRPRINT
         iosShortcutName: 'POSPrint',
+        androidWebMethod: 'APK_BRIDGE', // APK_BRIDGE | SYSTEM_PRINT
         webUsbName: '',
         _webUsbDevice: null,
         localLanIps: [],
@@ -1375,6 +1377,7 @@
         lanPort: parseInt(state.printer.lanPort, 10) || 9100,
         iosPrintMethod: state.printer.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT',
         iosShortcutName: String(state.printer.iosShortcutName || 'POSPrint').trim() || 'POSPrint',
+        androidWebMethod: state.printer.androidWebMethod === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE',
         autoPrint: state.printer.autoPrint !== false,
         command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
         paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
@@ -1406,6 +1409,7 @@
       if (typeof parsedP.iosShortcutName === 'string' && parsedP.iosShortcutName.trim()) {
         state.printer.iosShortcutName = parsedP.iosShortcutName.trim();
       }
+      state.printer.androidWebMethod = parsedP.androidWebMethod === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE';
       if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION) {
         state.printer.customSpecs = parsedP.customSpecs;
       } else {
@@ -1500,8 +1504,8 @@
       ) {
         addUrl(window.location.origin);
       }
-      addUrl('http://localhost:8090');
       addUrl('http://127.0.0.1:8090');
+      addUrl('http://localhost:8090');
       return urls;
     }
 
@@ -4769,7 +4773,7 @@
     }
 
     function getLocalLoopbackCandidates() {
-      if (IS_NATIVE_APK || IS_IOS_DEVICE) return [];
+      if (IS_NATIVE_APK || IS_IOS_DEVICE || IS_ANDROID_WEB) return [];
       const urls = [];
       const addUrl = (u) => {
         const clean = String(u || '').trim().replace(/\/+$/, '');
@@ -4778,18 +4782,18 @@
         }
       };
       if (
-        window.location.hostname === 'localhost' ||
         window.location.hostname === '127.0.0.1' ||
+        window.location.hostname === 'localhost' ||
         window.location.port === '8090'
       ) {
         addUrl(window.location.origin);
       }
-      addUrl('http://localhost:8090');
       addUrl('http://127.0.0.1:8090');
+      addUrl('http://localhost:8090');
       return urls;
     }
 
-    async function fetchLocalLoopbackHelper(pathAndQuery, options = {}, timeoutMs = 1000) {
+    async function fetchLocalLoopbackHelper(pathAndQuery, options = {}, timeoutMs = 5000) {
       const candidates = getLocalLoopbackCandidates();
       if (!candidates.length) {
         throw new Error('Thiết bị này không chạy helper loopback');
@@ -4964,6 +4968,47 @@
       const url = `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(payloadText)}&x-success=${encodeURIComponent(backUrl)}`;
       window.location.href = url;
       return packetBytes.length;
+    }
+
+    function setAndroidWebMethod(method) {
+      state.printer.androidWebMethod = method === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE';
+      savePrinterConfig();
+      renderPrinterDialogContent();
+      checkPrinterStatus(true);
+    }
+
+    function triggerAndroidApkSchemePrint(mode, ip, port, packetBytes) {
+      const cleanIp = String(ip || '').trim() || '192.168.1.111';
+      const effPort = parseInt(port, 10) || 9100;
+      const b64 = uint8ArrayToBase64(packetBytes);
+      const url = `drinkpos://print?mode=${encodeURIComponent(mode || 'LAN_DIRECT')}&ip=${encodeURIComponent(cleanIp)}&port=${effPort}&b64=${encodeURIComponent(b64)}`;
+      window.location.href = url;
+      return packetBytes.length;
+    }
+
+    function buildCombinedRawBase64(records, geom, command = 'ESCPOS') {
+      const packets = [];
+      let lastPreview = '';
+      for (let idx = 0; idx < records.length; idx++) {
+        const rendered = renderClientTicketAndPacket(records[idx], geom, command, idx + 1, records.length);
+        if (rendered.previewDataUrl) lastPreview = rendered.previewDataUrl;
+        const enc = atob(rendered.base64);
+        const arr = new Uint8Array(enc.length);
+        for (let i = 0; i < enc.length; i++) arr[i] = enc.charCodeAt(i);
+        packets.push(arr);
+      }
+      const combined = concatUint8Arrays(packets);
+      return { combined, rawBase64: uint8ArrayToBase64(combined), lastPreview };
+    }
+
+    async function requestBrowserLocalAccess() {
+      showSnackbar('Đang xin quyền kết nối mạng cục bộ (15s)... Nếu trình duyệt hỏi, hãy bấm CHO PHÉP!');
+      const ok = await checkPrinterStatus(true, 15000);
+      if (ok) {
+        showSnackbar(state.printer.lastStatus || 'Đã kết nối thành công tới máy in!');
+      } else {
+        showSnackbar('Chưa thấy bộ kích hoạt máy in trên máy này — hãy tải file Kích hoạt Windows (.bat) hoặc bấm Cho phép ở thanh địa chỉ.');
+      }
     }
 
     const IOS_SHORTCUT_PYTHON_CODE = `import sys, socket, base64\np = sys.stdin.read().strip().split('|')\ns = socket.create_connection((p[0], int(p[1])), timeout=5)\ns.sendall(base64.b64decode(p[2]))\ns.close()`;
@@ -5272,7 +5317,7 @@
 
     let _printerStatusSeq = 0;
 
-    async function checkPrinterStatus(refreshDialog = false) {
+    async function checkPrinterStatus(refreshDialog = false, timeoutOverrideMs = 5000) {
       const seq = ++_printerStatusSeq;
       const p = state.printer;
       const reqMode = normalizeDeviceConnectionMode(p.connectionMode);
@@ -5340,7 +5385,7 @@
         }
 
         try {
-          const { res } = await fetchLocalLoopbackHelper('/api/printer/status?mode=USB', {}, 900);
+          const { res } = await fetchLocalLoopbackHelper('/api/printer/status?mode=USB', {}, timeoutOverrideMs);
           const data = await res.json();
           if (seq !== _printerStatusSeq) return p.connected;
           const ms = Math.max(1, Math.round(performance.now() - t0));
@@ -5415,13 +5460,31 @@
         return p.connected;
       }
 
+      if (IS_ANDROID_WEB) {
+        const cleanIp = String(p.lanIp || '').trim();
+        const validIp = isValidIpv4(cleanIp);
+        p.connected = validIp;
+        p.tcpConnected = validIp;
+        p.usbConnected = false;
+        p.lastStatus = validIp
+          ? (p.androidWebMethod === 'SYSTEM_PRINT'
+            ? `Sẵn sàng in qua hộp thoại In Android (${cleanIp})`
+            : `Sẵn sàng in thẳng TCP :9100 từ trình duyệt qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`)
+          : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in từ trình duyệt Android';
+        updatePrinterPillDom();
+        if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+        return p.connected;
+      }
+
       const qs = new URLSearchParams({
         mode: 'LAN_DIRECT',
         lanIp: p.lanIp || '',
         lanPort: String(p.lanPort || 9100),
       });
       try {
-        const { res } = await fetchLocalLoopbackHelper(`/api/printer/status?${qs.toString()}`, {}, 900);
+        const { res } = await fetchLocalLoopbackHelper(`/api/printer/status?${qs.toString()}`, {}, timeoutOverrideMs);
         const data = await res.json();
         if (seq !== _printerStatusSeq) return p.connected;
         const ms = Math.max(1, Math.round(performance.now() - t0));
@@ -5445,7 +5508,7 @@
         p.usbConnected = false;
         p.tcpConnected = false;
         p.devicePath = '';
-        p.lastStatus = `Trình duyệt web không mở thẳng TCP :9100 được. Dùng Android APK / iPhone Shortcut để in thẳng Wi-Fi, hoặc bấm In để dùng hộp thoại In của thiết bị này.`;
+        p.lastStatus = 'Chưa cấp quyền Mạng cục bộ trên trình duyệt hoặc máy tính này chưa bật bộ kích hoạt máy in (:8090).';
       }
       updatePrinterPillDom();
       if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
@@ -5533,6 +5596,7 @@
               paperSize: p.paperSize,
               customSpecs: p.customSpecs,
               orders: records,
+              rawBase64: uint8ArrayToBase64(combined),
               isTest: false,
             }),
           }, 5000);
@@ -5617,6 +5681,28 @@
         return true;
       }
 
+      if (IS_ANDROID_WEB) {
+        if (p.androidWebMethod === 'SYSTEM_PRINT') {
+          printTicketsViaSystemDialog(records, geom, command);
+          p.lastStatus = `Đã mở hộp thoại In Android cho ${records.length} tem (${p.paperSize})`;
+          updatePrinterPillDom();
+          return true;
+        }
+        const cleanIp = String(p.lanIp || '').trim();
+        if (!isValidIpv4(cleanIp)) {
+          if (!silent) showSnackbar('Hãy nhập IP máy in Wi-Fi (VD: 192.168.1.111) trước khi in');
+          return false;
+        }
+        const { combined } = buildCombinedRawBase64(records, geom, command);
+        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, combined);
+        p.lastBytes = combined.length;
+        p.lastStatus = `Đã chuyển ${combined.length} bytes qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`;
+        updatePrinterPillDom();
+        showSnackbar(`Đã gửi lệnh in qua POS_Ban_Nuoc.apk -> ${cleanIp}`);
+        return true;
+      }
+
+      const { rawBase64 } = buildCombinedRawBase64(records, geom, command);
       try {
         const { res } = await fetchLocalLoopbackHelper('/api/printer/print', {
           method: 'POST',
@@ -5629,6 +5715,7 @@
             paperSize: p.paperSize,
             customSpecs: p.customSpecs,
             orders: records,
+            rawBase64,
             isTest: false,
           }),
         }, 6000);
@@ -5728,6 +5815,16 @@
         return;
       }
 
+      if (mode === 'LAN_DIRECT' && IS_ANDROID_WEB && p.androidWebMethod !== 'SYSTEM_PRINT') {
+        const cleanIp = String(p.lanIp || '').trim();
+        if (!isValidIpv4(cleanIp)) {
+          showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
+          return;
+        }
+        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, pkt);
+        return;
+      }
+
       try {
         const { res } = await fetchLocalLoopbackHelper('/api/printer/feed', {
           method: 'POST',
@@ -5739,6 +5836,7 @@
             command: p.command,
             paperSize: p.paperSize,
             customSpecs: p.customSpecs,
+            rawBase64: uint8ArrayToBase64(pkt),
           }),
         }, 4000);
         const data = await res.json();
@@ -5880,7 +5978,7 @@
       state.printer.expandedMode = null;
       savePrinterConfig();
       updatePrinterPillDom();
-      const ok = await checkPrinterStatus(true);
+      const ok = await checkPrinterStatus(true, 15000);
       showSnackbar(state.printer.lastStatus || (ok ? 'Đã lưu & kết nối thành công' : 'Kiểm tra kết nối hoàn tất'));
     }
 
@@ -6102,6 +6200,21 @@
                 <div style="font-size:10.5px;color:var(--text-muted)">Dùng hộp thoại In hệ thống của iOS (AirPrint) căn đúng kích thước tem.</div>
               `}
             </div>
+          ` : (IS_ANDROID_WEB ? `
+            <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
+              <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:4px">Phương thức in từ trình duyệt Android:</div>
+              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
+                <button type="button" class="chip ${p.androidWebMethod !== 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('APK_BRIDGE')">Gọi APK in :9100</button>
+                <button type="button" class="chip ${p.androidWebMethod === 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('SYSTEM_PRINT')">Hộp thoại In Android</button>
+              </div>
+              ${p.androidWebMethod !== 'SYSTEM_PRINT' ? `
+                <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-outlined" style="width:100%;justify-content:center;padding:6px 8px;font-size:11px;text-decoration:none">
+                  Tải POS_Ban_Nuoc.apk (Cài 1 lần để Chrome/Ẩn danh in thẳng :9100)
+                </a>
+              ` : `
+                <div style="font-size:10.5px;color:var(--text-muted)">Dùng trình in của hệ thống Android căn đúng khổ tem.</div>
+              `}
+            </div>
           ` : `
             <div style="margin-bottom:7px">
               <button type="button" id="btnScanWifiPrinters" class="btn-outlined" style="width:100%;justify-content:center;gap:6px;padding:6px 10px;font-size:11.5px;margin-bottom:${(p.discoveredPrinters && p.discoveredPrinters.length) ? '6px' : '0'}" ${p.scanningPrinters ? 'disabled' : ''} onclick="scanWifiPrinters()">
@@ -6117,7 +6230,7 @@
                 </div>
               ` : ''}
             </div>
-          `}
+          `)}
           <button type="button" id="btnTestLanConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             Kiểm tra &amp; Lưu kết nối Wi-Fi :9100
@@ -6273,6 +6386,19 @@
             Bước đẩy (${geom.feedMm} mm${geom.preset.isLabel ? ` = lề dưới ${geom.bottomMarginMm} mm + Gap ${geom.gapMm} mm • GS FF` : ''}): Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
           </div>
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
+          ${(mode !== 'NONE' && !p.connected && !IS_NATIVE_APK && !IS_IOS_DEVICE && !IS_ANDROID_WEB) ? `
+            <div id="browserPermissionGuideBox" style="margin-top:7px;padding:7px 8px;border-radius:9px;background:#fff;border:1px dashed #ffb74d;display:flex;flex-direction:column;gap:5px">
+              <div style="font-size:10.5px;color:var(--text-main);line-height:1.35">
+                Nếu trình duyệt (hoặc Tab ẩn danh) hỏi <strong>"Cho phép truy cập mạng cục bộ"</strong>, hãy bấm <strong>Cho phép (Allow)</strong>. Nếu là máy tính Windows mới mở web lần đầu, tải file kích hoạt 1 chạm bên dưới:
+              </div>
+              <button type="button" id="btnGrantBrowserAccess" class="btn-primary" style="width:100%;justify-content:center;padding:6px 10px;font-size:11px" onclick="requestBrowserLocalAccess()">
+                Cấp quyền trình duyệt &amp; Kết nối lại (15s)
+              </button>
+              <a id="btnDownloadWinHelper" href="Cai_Quyen_May_In_Windows.bat" download="Cai_Quyen_May_In_Windows.bat" class="btn-outlined" style="width:100%;justify-content:center;padding:6px 10px;font-size:11px;text-decoration:none">
+                Máy tính mới: Tải file Kích hoạt Máy in Windows (.bat • 1 chạm)
+              </a>
+            </div>
+          ` : ''}
         </div>
 
         <div id="connectionModesSection" class="input-group" style="margin-bottom:8px">
@@ -6569,7 +6695,7 @@
       renderPrinterDialogContent();
       document.getElementById('editDialogOverlay').classList.add('open');
       discoverRemoteBridgeUrl().then(() => {
-        checkPrinterStatus(true);
+        checkPrinterStatus(true, 5000);
         syncFullDatabaseWithServer({ initial: false });
       });
     }
