@@ -2280,12 +2280,11 @@
       const pMode = normalizeDeviceConnectionMode(state.printer.connectionMode);
       const isNoneMode = pMode === 'NONE';
       const isWifiMode = pMode === 'LAN_DIRECT';
-      const wifiSvgSmall = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>';
-      const printSvgSmall = `<span class="material-symbols-rounded" style="font-size:14px">${isNoneMode ? 'print_disabled' : 'usb'}</span>`;
+      const modeIconHtml = getPrinterModeIconSvg(pMode, 14);
       const printerBtnHtml = `
         <button class="install-pill-btn" id="printerBtn" onclick="openPrinterDialog()" title="Cấu hình máy in riêng cho thiết bị này" style="padding:4px 8px;gap:4px">
           <span id="printerDot" style="width:7px;height:7px;border-radius:50%;background:${!isNoneMode && state.printer.connected ? '#2e7d32' : '#9e9e9e'};display:inline-block"></span>
-          <span id="printerModeIcon" style="display:inline-flex;align-items:center">${isWifiMode ? wifiSvgSmall : printSvgSmall}</span>
+          <span id="printerModeIcon" style="display:inline-flex;align-items:center">${modeIconHtml}</span>
           <span id="printerModeBadge" style="font-weight:700">${isNoneMode ? 'Không in' : (isWifiMode ? 'Wi-Fi' : 'USB')}</span>
           <span id="printerPaperTag" style="${isNoneMode ? 'display:none' : ''}">${isNoneMode ? '' : escapeHtml(state.printer.paperSize)}</span>
         </button>`;
@@ -5032,6 +5031,16 @@
       return true;
     }
 
+    function getPrinterModeIconSvg(mode, size = 14) {
+      if (mode === 'LAN_DIRECT') {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>`;
+      }
+      if (mode === 'USB') {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><circle cx="10" cy="7" r="2"/><circle cx="4" cy="20" r="2"/><path d="M10 9v9"/><path d="M10 14l5-3v-3"/><rect x="13" y="5" width="4" height="4" rx="1"/><path d="M10 18h6a2 2 0 0 0 2-2v-1"/><circle cx="18" cy="14" r="1.5"/></svg>`;
+      }
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`;
+    }
+
     function updatePrinterPillDom() {
       const pMode = normalizeDeviceConnectionMode(state.printer.connectionMode);
       const isNoneMode = pMode === 'NONE';
@@ -5040,9 +5049,7 @@
       if (dot) dot.style.background = (!isNoneMode && state.printer.connected) ? '#2e7d32' : '#9e9e9e';
       const icon = document.getElementById('printerModeIcon');
       if (icon) {
-        icon.innerHTML = isWifi
-          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>'
-          : `<span class="material-symbols-rounded" style="font-size:14px">${isNoneMode ? 'print_disabled' : 'usb'}</span>`;
+        icon.innerHTML = getPrinterModeIconSvg(pMode, 14);
       }
       const modeBadge = document.getElementById('printerModeBadge');
       if (modeBadge) modeBadge.textContent = isNoneMode ? 'Không in' : (isWifi ? 'Wi-Fi' : 'USB');
@@ -6017,7 +6024,7 @@
         return `
           <div id="modeConfigPanel" style="padding:9px 10px;border-radius:12px;border:1px solid var(--primary);background:#f2fbf9;margin-bottom:9px">
             <div style="font-size:11.5px;font-weight:800;color:var(--primary-dark);margin-bottom:5px;display:flex;align-items:center;gap:6px">
-              <span class="material-symbols-rounded" style="font-size:15px">usb</span>
+              ${getPrinterModeIconSvg('USB', 15)}
               Cấu hình chế độ Cáp USB (Trực tiếp trên thiết bị này)
             </div>
             ${IS_IOS_DEVICE ? `
@@ -6036,7 +6043,7 @@
               ${(!IS_NATIVE_APK && hasWebUsbSupport()) ? `
                 <div style="display:grid;grid-template-columns:1fr auto;gap:6px;margin-bottom:6px">
                   <button type="button" id="btnPairWebUsb" class="btn-primary" style="justify-content:center;gap:6px;padding:7px 10px;font-size:11.5px" onclick="pairWebUsbPrinter(false)">
-                    <span class="material-symbols-rounded" style="font-size:15px">usb</span>
+                    ${getPrinterModeIconSvg('USB', 15)}
                     Chọn / Cấp quyền máy in USB
                   </button>
                   <button type="button" class="btn-outlined" style="padding:7px 9px;font-size:11px" onclick="pairWebUsbPrinter(true)" title="Hiện tất cả thiết bị USB nếu máy không theo chuẩn Printer">
