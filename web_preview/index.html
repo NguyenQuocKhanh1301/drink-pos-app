@@ -5747,9 +5747,7 @@
             <span>
               <strong>Đồng bộ tài khoản:</strong> <code>@${escapeHtml(getActiveAccountKey())}</code> • ${state.salesRecords.length} đơn DB
             </span>
-            <button type="button" class="btn-tonal" style="padding:3px 9px;font-size:10.5px" onclick="manualFullSyncNow()">
-              Đồng bộ ngay
-            </button>
+            <span class="status-badge badge-active" id="autoSyncBadge">Tự động 24/7</span>
           </div>
           <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
             Wi-Fi LAN (Khi bật PC): <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=23" style="color:var(--primary-dark);font-weight:700"><code>${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')}/</code></a>
@@ -5782,14 +5780,9 @@
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">URL / ID Thư mục Google Drive mới (Tuỳ chọn)</div>
               <input type="text" id="dlgGdriveFolderInput" class="input-field" style="padding:6px 8px;font-size:11px" value="${escapeHtml(state.gdriveFolderUrl || '')}" placeholder="https://drive.google.com/drive/folders/..." />
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:5px">
-              <button type="button" id="btnSaveGdriveConfig" class="btn-tonal" style="justify-content:center;padding:6px 8px;font-size:11px" ${state.gdriveMigrating ? 'disabled' : ''} onclick="saveAndSyncGoogleDriveConfig()">
-                Lưu &amp; Đồng bộ
-              </button>
-              <button type="button" id="btnMigrateGdrive" class="btn-primary" style="justify-content:center;padding:6px 8px;font-size:11px" ${state.gdriveMigrating ? 'disabled' : ''} onclick="migrateAndSwitchGoogleDrive()">
-                ${state.gdriveMigrating ? 'Đang chuyển...' : 'Chuyển sang Drive mới'}
-              </button>
-            </div>
+            <button type="button" id="btnMigrateGdrive" class="btn-primary" style="width:100%;justify-content:center;padding:7px 10px;font-size:11.5px;margin-bottom:5px" ${state.gdriveMigrating ? 'disabled' : ''} onclick="migrateAndSwitchGoogleDrive()">
+              ${state.gdriveMigrating ? 'Đang chuyển dữ liệu...' : 'Lưu &amp; Tự động chuyển dữ liệu sang Google Drive này'}
+            </button>
             <button type="button" class="btn-text" style="width:100%;justify-content:center;font-size:10.5px;padding:3px;color:#1a237e" onclick="openGoogleDriveSetupGuide()">
               Hướng dẫn tạo / đổi Google Drive Server (1 phút) &amp; Lấy mã .gs
             </button>
@@ -5995,7 +5988,16 @@
       state.printer.expandedMode = null;
       renderPrinterDialogContent();
       document.getElementById('editDialogOverlay').classList.add('open');
-      discoverRemoteBridgeUrl().then(() => checkPrinterStatus(true));
+      discoverRemoteBridgeUrl().then(() => {
+        checkPrinterStatus(true);
+        syncFullDatabaseWithServer({ initial: false });
+      });
+    }
+
+    function _triggerAutoSyncEvent() {
+      if (state.currentUser && !document.hidden) {
+        syncFullDatabaseWithServer({ initial: false });
+      }
     }
 
     // Boot
@@ -6010,11 +6012,10 @@
         await fetchAccountSettingsFromServer('');
         checkPrinterStatus(false);
       }
-      setInterval(() => {
-        if (state.currentUser && !document.hidden) {
-          syncFullDatabaseWithServer({ initial: false });
-        }
-      }, 10000);
+      window.addEventListener('focus', _triggerAutoSyncEvent);
+      window.addEventListener('online', _triggerAutoSyncEvent);
+      document.addEventListener('visibilitychange', _triggerAutoSyncEvent);
+      setInterval(_triggerAutoSyncEvent, 4000);
     })();
   </script>
 </body>

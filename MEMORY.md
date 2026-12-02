@@ -81,7 +81,7 @@
 1. **Khởi động & Đồng bộ 2 chiều (`bootSync` + `syncFullDatabaseWithServer`):**
    - Gọi `discoverRemoteBridgeUrl()` đọc `bridge_config.json` (khi dùng web HTTP/HTTPS) và dùng `DEFAULT_GDRIVE_SERVER_URL` gắn sẵn trong App/APK.
    - Chạy song song **Google Drive (`syncWithGoogleDriveServer`, POST `Content-Type: text/plain;charset=utf-8`)** và **PC LAN (`/api/db/sync`)**, hợp nhất qua `applySyncedDatabasePayload()`. Nếu Google Drive cũ trả `redirectGdriveUrl`, client tự động cập nhật sang URL Google Drive mới và đồng bộ tiếp.
-   - Tự động đồng bộ mỗi **10 giây** (`setInterval`) khi app mở hoặc ngay khi bấm tab / nút **Đồng bộ ngay (`manualFullSyncNow`)**.
+   - Tự động đồng bộ hoàn toàn mỗi **4 giây** (`_triggerAutoSyncEvent`) khi app mở, và tự đồng bộ ngay khi quay lại tab (`focus`/`visibilitychange`), có mạng lại (`online`), mở hộp thoại cài đặt, hoặc thao tác đơn/menu/tài khoản (`Tự động 24/7`, không cần bấm đồng bộ thủ công).
 2. **Thay đổi URL Google Drive & Chuyển toàn bộ dữ liệu sang Google Drive mới (chỉ Admin):**
    - Trong hộp thoại Cấu hình Server & Máy in → thẻ **Cloud Server & Database Google Drive (24/7)**: Admin nhập `URL Google Drive Server` (`/exec`) hoặc `URL / ID Thư mục Google Drive mới`.
    - Bấm **Chuyển sang Drive mới (`migrateAndSwitchGoogleDrive`)**:
@@ -138,7 +138,7 @@
    - `L3650–4450`: Bottom sheet chọn món & **sửa món trong giỏ** (`openEditCartItemSheet`, `saveCartItemEdit`), **Kiểm toán Plan 1** (`openModifyOrderSheet`, `confirmModifyOrder`, `confirmVoidOrder`), CRUD Nhân viên / Menu
    - `L4450–4675`: Bộ sinh QR Code (`buildQrSvg`), `openInstallDialog()` (QR Wi-Fi + Link HTTPS + APK)
    - `L4675–5200`: `fetchPrintBridge()`, `hasNativeAndroidPrinter()`, `renderClientTicketAndPacket()` (Canvas + ESC/POS + TSPL), `checkPrinterStatus()`, `printOrderRecords()`, `feedOneLabel()`, `scanWifiPrinters()`
-   - `L5200–6015`: `renderModeConfigPanelHtml()`, `renderPrinterDialogContent()`, thẻ **Cloud Server & Google Drive** (`saveAndSyncGoogleDriveConfig`, `migrateAndSwitchGoogleDrive`, `openGoogleDriveSetupGuide`), `manualFullSyncNow()`, `bootSync()` (interval `10s`)
+   - `L5200–6029`: `renderModeConfigPanelHtml()`, `renderPrinterDialogContent()`, thẻ **Cloud Server & Google Drive** (`migrateAndSwitchGoogleDrive`, `openGoogleDriveSetupGuide`), `_triggerAutoSyncEvent()`, `bootSync()` (auto-sync `4s` + `focus` + `visibilitychange` + `online`)
 
 3. **[`web_preview/usb_print_server.py`](web_preview/usb_print_server.py)** (~1.845 dòng, Python HTTP + Print + Sync Server):
    - `L35–165`: `PORT = 8090`, `DEFAULT_GDRIVE_SERVER_URL`, `SPEC_SCHEMA_VERSION = 23`, `HARDWARE_SPECS`, `PAPER_PRESETS`
@@ -150,7 +150,7 @@
    - `L1831–1845`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23'`, Network-first, bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23-2'`, Network-first, bypass `/api/` & `bridge_config.json`)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
    - File runtime cục bộ (đã `.gitignore`): `pos_shared_db.json`, `pos_account_settings.json`, `print_server.log`, `last_printed_50x30.png`
