@@ -7,7 +7,7 @@
   "printerPort": 9100,
   "mode": "gdrive_plus_wifi_lan",
   "gdriveServerUrl": "https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec",
-  "gdriveFolderUrl": "",
-  "gdriveSheetUrl": "",
-  "updatedAt": "2026-12-02T14:29:08+07:00"
+  "gdriveFolderUrl": "https://drive.google.com/drive/folders/1SXjIdH7wh4-53CZdn0OXBxWtlHgBR97B",
+  "gdriveSheetUrl": "https://docs.google.com/spreadsheets/d/1kr279JcSAxT4WYHH_bfUecOjvKg37L06TWtCWoVOg_U/edit",
+  "updatedAt": "2026-12-02T14:29:22+07:00"
 }
