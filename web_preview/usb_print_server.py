@@ -27,7 +27,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import parse_qs, urlparse
+from urllib.request import Request as UrlRequest, urlopen
 import winreg
 import zlib
 
@@ -37,10 +39,12 @@ PREVIEW_PNG_PATH = os.path.join(WEB_DIR, 'last_printed_50x30.png')
 ACCOUNT_SETTINGS_PATH = os.path.join(WEB_DIR, 'pos_account_settings.json')
 SHARED_DB_PATH = os.path.join(WEB_DIR, 'pos_shared_db.json')
 BRIDGE_CONFIG_PATH = os.path.join(WEB_DIR, 'bridge_config.json')
-SPEC_SCHEMA_VERSION = 22
+DEFAULT_GDRIVE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec'
+SPEC_SCHEMA_VERSION = 23
 SETTINGS_LOCK = threading.Lock()
 SHARED_DB_LOCK = threading.Lock()
 BRIDGE_PUBLISH_LOCK = threading.Lock()
+GDRIVE_SYNC_LOCK = threading.Lock()
 _SUBPROCESS_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 
 DEFAULT_PRINTER_SETTINGS = {
@@ -923,7 +927,7 @@ def _load_account_settings_store_locked():
 
 
 def get_bridge_config():
-    """Return local bridge_config.json merged with active Wi-Fi LAN IP info."""
+    """Return local bridge_config.json merged with active Wi-Fi LAN IP & Google Drive config."""
     data = {}
     if os.path.exists(BRIDGE_CONFIG_PATH):
         try:
@@ -936,11 +940,33 @@ def get_bridge_config():
     lan_ips = get_local_lan_ips()
     if lan_ips and not data.get('lanUrl'):
         data['lanUrl'] = f'http://{lan_ips[0]}:{PORT}'
+    if not data.get('gdriveServerUrl') and DEFAULT_GDRIVE_SERVER_URL:
+        data['gdriveServerUrl'] = DEFAULT_GDRIVE_SERVER_URL
+    data.setdefault('gdriveServerUrl', '')
+    data.setdefault('gdriveFolderUrl', '')
+    data.setdefault('gdriveSheetUrl', '')
     return data
 
 
-def _save_wifi_bridge_config(port=PORT):
-    """Persist pure Wi-Fi LAN configuration (without Cloudflare) to bridge_config.json."""
+def _write_bridge_config_file(payload):
+    tmp_path = BRIDGE_CONFIG_PATH + '.tmp'
+    with open(tmp_path, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, BRIDGE_CONFIG_PATH)
+
+
+def _save_wifi_bridge_config(port=PORT, gdrive_override=None):
+    """Persist Wi-Fi LAN + Google Drive configuration atomically to bridge_config.json."""
+    existing = {}
+    if os.path.exists(BRIDGE_CONFIG_PATH):
+        try:
+            with open(BRIDGE_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            existing = {}
+
     lan_ips = get_local_lan_ips()
     lan_ip = lan_ips[0] if lan_ips else '127.0.0.1'
     with SETTINGS_LOCK:
@@ -948,6 +974,18 @@ def _save_wifi_bridge_config(port=PORT):
     default_printer = acct_store.get('defaultPrinter') or DEFAULT_PRINTER_SETTINGS
     printer_ip = str(default_printer.get('lanIp') or '192.168.1.111').strip()
     printer_port = int(default_printer.get('lanPort') or 9100)
+
+    g_url = str(existing.get('gdriveServerUrl') or DEFAULT_GDRIVE_SERVER_URL or '').strip()
+    g_folder = str(existing.get('gdriveFolderUrl') or '').strip()
+    g_sheet = str(existing.get('gdriveSheetUrl') or '').strip()
+    if isinstance(gdrive_override, dict):
+        if 'gdriveServerUrl' in gdrive_override:
+            g_url = str(gdrive_override.get('gdriveServerUrl') or '').strip()
+        if 'gdriveFolderUrl' in gdrive_override:
+            g_folder = str(gdrive_override.get('gdriveFolderUrl') or '').strip()
+        if 'gdriveSheetUrl' in gdrive_override:
+            g_sheet = str(gdrive_override.get('gdriveSheetUrl') or '').strip()
+
     payload = {
         'httpsBridgeUrl': '',
         'lanUrl': f'http://{lan_ip}:{port}',
@@ -955,14 +993,108 @@ def _save_wifi_bridge_config(port=PORT):
         'lanPort': port,
         'printerIp': printer_ip,
         'printerPort': printer_port,
-        'mode': 'wifi_lan_direct',
+        'mode': 'gdrive_plus_wifi_lan' if g_url else 'wifi_lan_direct',
+        'gdriveServerUrl': g_url,
+        'gdriveFolderUrl': g_folder,
+        'gdriveSheetUrl': g_sheet,
         'updatedAt': datetime.now().astimezone().isoformat(timespec='seconds'),
     }
-    tmp_path = BRIDGE_CONFIG_PATH + '.tmp'
-    with open(tmp_path, 'w', encoding='utf-8') as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, BRIDGE_CONFIG_PATH)
+    _write_bridge_config_file(payload)
     return payload
+
+
+def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=False):
+    """Mirror local pos_shared_db.json + pos_account_settings.json with Google Drive Apps Script."""
+    cfg = get_bridge_config()
+    target_url = str(gdrive_url or cfg.get('gdriveServerUrl') or '').strip()
+    if not target_url.startswith('https://script.google.com/'):
+        return None
+    target_folder = str(folder_url or cfg.get('gdriveFolderUrl') or '').strip()
+    with GDRIVE_SYNC_LOCK:
+        try:
+            with SHARED_DB_LOCK:
+                db = _load_shared_db_locked()
+            with SETTINGS_LOCK:
+                acct_store = _load_account_settings_store_locked()
+            body = {
+                'action': 'sync',
+                'folderUrl': target_folder,
+                'fullMigration': bool(full_migration),
+                'replaceMenu': bool(full_migration),
+                'replaceUsers': bool(full_migration),
+                'salesRecords': db.get('salesRecords', []),
+                'auditLogs': db.get('auditLogs', []),
+                'deletedSaleIds': db.get('deletedSaleIds', []),
+                'drinks': db.get('drinks', []),
+                'toppings': db.get('toppings', []),
+                'users': acct_store.get('users', []),
+                'accounts': acct_store.get('accounts', {}),
+                'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
+            }
+            req = UrlRequest(
+                target_url,
+                data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
+                headers={'Content-Type': 'text/plain;charset=utf-8'},
+                method='POST',
+            )
+            with urlopen(req, timeout=22) as resp:
+                raw_text = resp.read().decode('utf-8', errors='replace')
+            remote = json.loads(raw_text)
+            if not isinstance(remote, dict) or not remote.get('ok'):
+                return None
+
+            if remote.get('redirectGdriveUrl') and remote['redirectGdriveUrl'] != target_url:
+                new_url = str(remote['redirectGdriveUrl']).strip()
+                if new_url.startswith('https://script.google.com/'):
+                    _save_wifi_bridge_config(
+                        port=PORT,
+                        gdrive_override={'gdriveServerUrl': new_url},
+                    )
+                    _publish_bridge_config_to_gh_pages()
+                    return _sync_local_db_with_gdrive(new_url, target_folder, full_migration=full_migration)
+
+            with SHARED_DB_LOCK:
+                _merge_shared_db_locked(remote)
+            with SETTINGS_LOCK:
+                store = _load_account_settings_store_locked()
+                changed_acct = False
+                if isinstance(remote.get('users'), list) and remote['users']:
+                    ex_users = {str(u.get('username') or '').lower(): u for u in store.get('users', []) if isinstance(u, dict)}
+                    for u in remote['users']:
+                        uk = str((u or {}).get('username') or '').lower()
+                        if uk and uk not in ex_users:
+                            ex_users[uk] = u
+                            changed_acct = True
+                    if changed_acct:
+                        store['users'] = list(ex_users.values())
+                if isinstance(remote.get('accounts'), dict):
+                    accts = store.get('accounts', {})
+                    for uname, entry in remote['accounts'].items():
+                        cu = str(uname or '').strip().lower()
+                        if not cu or not isinstance(entry, dict):
+                            continue
+                        ex_e = accts.get(cu) or {}
+                        if str(entry.get('updatedAt') or '') >= str(ex_e.get('updatedAt') or ''):
+                            p_cfg = normalize_printer_settings(entry.get('printer') or entry, store.get('defaultPrinter'))
+                            accts[cu] = {'printer': p_cfg, 'updatedAt': entry.get('updatedAt') or ''}
+                            changed_acct = True
+                    store['accounts'] = accts
+                if changed_acct:
+                    _save_account_settings_store_locked(store)
+
+            if remote.get('gdriveFolderUrl') or remote.get('sheetUrl'):
+                _save_wifi_bridge_config(
+                    port=PORT,
+                    gdrive_override={
+                        'gdriveServerUrl': target_url,
+                        'gdriveFolderUrl': str(remote.get('gdriveFolderUrl') or target_folder),
+                        'gdriveSheetUrl': str(remote.get('sheetUrl') or ''),
+                    },
+                )
+            return remote
+        except Exception as exc:
+            print(f'[gdrive-sync] sync skipped/error: {exc}', flush=True)
+            return None
 
 
 def _run_git_hidden(repo_dir, args, env=None, timeout=25):
@@ -1050,10 +1182,13 @@ def _update_wifi_lan_bridge_config(port=PORT):
         changed = (
             prev.get('lanUrl') != cfg.get('lanUrl')
             or prev.get('httpsBridgeUrl', '') != ''
-            or prev.get('mode') != 'wifi_lan_direct'
+            or prev.get('gdriveServerUrl', '') != cfg.get('gdriveServerUrl', '')
+            or prev.get('mode') != cfg.get('mode')
         )
         if changed:
             _publish_bridge_config_to_gh_pages()
+        if cfg.get('gdriveServerUrl'):
+            threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
     except Exception as exc:
         print(f'[wifi-lan] Failed to update bridge_config.json: {exc}', flush=True)
 
@@ -1308,6 +1443,17 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             })
             return
 
+        if clean_path == '/api/gdrive/config':
+            bridge_cfg = get_bridge_config()
+            self._send_json(200, {
+                'ok': True,
+                'gdriveServerUrl': str(bridge_cfg.get('gdriveServerUrl') or ''),
+                'gdriveFolderUrl': str(bridge_cfg.get('gdriveFolderUrl') or ''),
+                'gdriveSheetUrl': str(bridge_cfg.get('gdriveSheetUrl') or ''),
+                'lanUrl': str(bridge_cfg.get('lanUrl') or ''),
+            })
+            return
+
         if clean_path == '/api/db/sync':
             with SHARED_DB_LOCK:
                 db = _load_shared_db_locked()
@@ -1330,6 +1476,9 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
                 'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
                 'lanUrl': lan_url,
+                'gdriveServerUrl': str(bridge_cfg.get('gdriveServerUrl') or ''),
+                'gdriveFolderUrl': str(bridge_cfg.get('gdriveFolderUrl') or ''),
+                'gdriveSheetUrl': str(bridge_cfg.get('gdriveSheetUrl') or ''),
             })
             return
 
@@ -1384,6 +1533,9 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'lanUrl': lan_url,
                 'bridgePort': PORT,
                 'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
+                'gdriveServerUrl': str(bridge_cfg.get('gdriveServerUrl') or ''),
+                'gdriveFolderUrl': str(bridge_cfg.get('gdriveFolderUrl') or ''),
+                'gdriveSheetUrl': str(bridge_cfg.get('gdriveSheetUrl') or ''),
                 'hardwareSpecs': HARDWARE_SPECS,
                 'paperPresets': PAPER_PRESETS,
                 'paperSize': '50x30',
@@ -1394,6 +1546,36 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         clean_path = urlparse(self.path).path
+        if clean_path == '/api/gdrive/config':
+            try:
+                payload = self._read_json_body()
+            except Exception as exc:
+                self._send_json(400, {'ok': False, 'error': f'Invalid JSON: {exc}'})
+                return
+            override = {
+                'gdriveServerUrl': str(payload.get('gdriveServerUrl') or '').strip(),
+                'gdriveFolderUrl': str(payload.get('gdriveFolderUrl') or '').strip(),
+                'gdriveSheetUrl': str(payload.get('gdriveSheetUrl') or '').strip(),
+            }
+            saved_cfg = _save_wifi_bridge_config(port=PORT, gdrive_override=override)
+            threading.Thread(target=_publish_bridge_config_to_gh_pages, daemon=True).start()
+            remote_res = None
+            if payload.get('syncNow') is not False and saved_cfg.get('gdriveServerUrl'):
+                remote_res = _sync_local_db_with_gdrive(
+                    saved_cfg['gdriveServerUrl'],
+                    saved_cfg.get('gdriveFolderUrl', ''),
+                    full_migration=bool(payload.get('fullMigration')),
+                )
+                saved_cfg = get_bridge_config()
+            self._send_json(200, {
+                'ok': True,
+                'gdriveServerUrl': str(saved_cfg.get('gdriveServerUrl') or ''),
+                'gdriveFolderUrl': str(saved_cfg.get('gdriveFolderUrl') or ''),
+                'gdriveSheetUrl': str(saved_cfg.get('gdriveSheetUrl') or ''),
+                'synced': bool(remote_res and remote_res.get('ok')),
+            })
+            return
+
         if clean_path == '/api/db/sync':
             try:
                 payload = self._read_json_body()
@@ -1444,7 +1626,12 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'defaultPrinter': acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS),
                 'httpsBridgeUrl': str(bridge_cfg.get('httpsBridgeUrl') or ''),
                 'lanUrl': lan_url,
+                'gdriveServerUrl': str(bridge_cfg.get('gdriveServerUrl') or ''),
+                'gdriveFolderUrl': str(bridge_cfg.get('gdriveFolderUrl') or ''),
+                'gdriveSheetUrl': str(bridge_cfg.get('gdriveSheetUrl') or ''),
             })
+            if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror'):
+                threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
             return
 
         if clean_path == '/api/account/settings':

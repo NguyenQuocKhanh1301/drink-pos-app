@@ -1002,9 +1002,14 @@
       currentUser: 'web_pos_current_user_v1',
       syncServerUrl: 'web_pos_sync_server_url_v1',
       cloudBridgeUrl: 'web_pos_cloud_bridge_url_v1',
+      lanBridgeUrl: 'web_pos_lan_bridge_url_v1',
+      gdriveServerUrl: 'web_pos_gdrive_server_url_v1',
+      gdriveFolderUrl: 'web_pos_gdrive_folder_url_v1',
+      gdriveSheetUrl: 'web_pos_gdrive_sheet_url_v1',
       deletedSaleIds: 'web_pos_deleted_sale_ids_v1',
     };
-    const SPEC_SCHEMA_VERSION = 21;
+    const DEFAULT_GDRIVE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec';
+    const SPEC_SCHEMA_VERSION = 23;
 
     const MENU_CATEGORIES = [
       'Cà Phê',
@@ -1177,6 +1182,12 @@
       deletedSaleIds: [],
       syncServerUrl: '',
       cloudBridgeUrl: '',
+      lanBridgeUrl: 'http://192.168.1.86:8090',
+      gdriveServerUrl: DEFAULT_GDRIVE_SERVER_URL,
+      gdriveFolderUrl: '',
+      gdriveSheetUrl: '',
+      gdriveStatusText: '',
+      gdriveMigrating: false,
       activeBridgeBase: '',
       dbRevision: 0,
       lastDbSyncAt: '',
@@ -1192,6 +1203,9 @@
         lanIp: '192.168.1.111',
         lanPort: 9100,
         localLanIps: ['192.168.1.86'],
+        discoveredPrinters: [],
+        scanningPrinters: false,
+        previewDataUrl: '',
         devicePath: '',
         printerModel: 'ANTECH AP3120USE',
         autoPrint: true,
@@ -1363,27 +1377,62 @@
       updatePrinterPillDom();
     }
 
+    function _applyBridgeConfigMetadata(cfg) {
+      if (!cfg || typeof cfg !== 'object') return;
+      const lanUrl = String(cfg.lanUrl || '').trim().replace(/\/+$/, '');
+      if (lanUrl.startsWith('http://') || lanUrl.startsWith('https://')) {
+        state.lanBridgeUrl = lanUrl;
+        localStorage.setItem(STORAGE_KEYS.lanBridgeUrl, lanUrl);
+      }
+      const gUrl = String(cfg.gdriveServerUrl || '').trim();
+      if (gUrl.startsWith('https://script.google.com/') && !state.gdriveServerUrl) {
+        state.gdriveServerUrl = gUrl;
+        localStorage.setItem(STORAGE_KEYS.gdriveServerUrl, gUrl);
+      }
+      const gFolder = String(cfg.gdriveFolderUrl || '').trim();
+      if (gFolder && !state.gdriveFolderUrl) {
+        state.gdriveFolderUrl = gFolder;
+        localStorage.setItem(STORAGE_KEYS.gdriveFolderUrl, gFolder);
+      }
+      const gSheet = String(cfg.gdriveSheetUrl || cfg.sheetUrl || '').trim();
+      if (gSheet) {
+        state.gdriveSheetUrl = gSheet;
+        localStorage.setItem(STORAGE_KEYS.gdriveSheetUrl, gSheet);
+      }
+    }
+
     async function discoverRemoteBridgeUrl() {
-      if (IS_NATIVE_APK) return state.cloudBridgeUrl || '';
+      if (IS_NATIVE_APK) return state.gdriveServerUrl || state.lanBridgeUrl || '';
       if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') {
-        return state.cloudBridgeUrl || '';
+        return state.gdriveServerUrl || state.lanBridgeUrl || '';
       }
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
       try {
         const res = await fetch(`./bridge_config.json?t=${Date.now()}`, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' });
         if (timer) clearTimeout(timer);
-        if (!res.ok) return state.cloudBridgeUrl || '';
+        if (!res.ok) return state.gdriveServerUrl || state.lanBridgeUrl || '';
         const cfg = await res.json();
+        _applyBridgeConfigMetadata(cfg);
         const url = String((cfg && cfg.httpsBridgeUrl) || '').trim().replace(/\/+$/, '');
         if (url.startsWith('https://')) {
           state.cloudBridgeUrl = url;
           localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, url);
+        } else {
+          state.cloudBridgeUrl = '';
+          localStorage.removeItem(STORAGE_KEYS.cloudBridgeUrl);
+          if (state.activeBridgeBase && state.activeBridgeBase.includes('trycloudflare.com')) {
+            state.activeBridgeBase = '';
+          }
+          if (state.syncServerUrl && state.syncServerUrl.includes('trycloudflare.com')) {
+            state.syncServerUrl = '';
+            localStorage.removeItem(STORAGE_KEYS.syncServerUrl);
+          }
         }
       } catch (_) {
         if (timer) clearTimeout(timer);
       }
-      return state.cloudBridgeUrl || '';
+      return state.gdriveServerUrl || state.lanBridgeUrl || state.cloudBridgeUrl || '';
     }
 
     function getPrintBridgeCandidates() {
@@ -1395,20 +1444,9 @@
         if (!urls.includes(clean)) urls.push(clean);
       };
 
-      const savedCloud = state.cloudBridgeUrl || localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl) || '';
+      const savedCloud = state.cloudBridgeUrl || '';
+      const savedLan = state.lanBridgeUrl || localStorage.getItem(STORAGE_KEYS.lanBridgeUrl) || 'http://192.168.1.86:8090';
       const isHttpsWeb = !IS_NATIVE_APK && window.location.protocol === 'https:';
-      if (isHttpsWeb) {
-        // Trên HTTPS (github.io): trên PC ưu tiên loopback http://localhost:8090,
-        // trên điện thoại (kể cả 4G/Zalo) loopback fail nhanh rồi chuyển sang HTTPS Cloud Bridge (*.trycloudflare.com).
-        if (state.activeBridgeBase && state.activeBridgeBase.startsWith('https://')) {
-          addUrl(state.activeBridgeBase);
-        }
-        addUrl('http://localhost:8090');
-        addUrl('http://127.0.0.1:8090');
-        if (savedCloud.startsWith('https://')) addUrl(savedCloud);
-        if (state.activeBridgeBase) addUrl(state.activeBridgeBase);
-        return urls;
-      }
 
       if (
         !IS_NATIVE_APK &&
@@ -1419,13 +1457,31 @@
       ) {
         addUrl(window.location.origin);
       }
-      if (state.activeBridgeBase) addUrl(state.activeBridgeBase);
+
+      if (state.activeBridgeBase && !state.activeBridgeBase.includes('trycloudflare.com')) {
+        addUrl(state.activeBridgeBase);
+      }
+
+      if (isHttpsWeb) {
+        // Trên HTTPS (github.io): ưu tiên trực tiếp máy chủ Wi-Fi LAN (localhost trên PC hoặc IP LAN 192.168.1.x trong cùng Wi-Fi)
+        addUrl('http://localhost:8090');
+        addUrl('http://127.0.0.1:8090');
+        if (savedLan) addUrl(savedLan);
+        for (const ip of (state.printer.localLanIps || [])) {
+          if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
+        }
+        addUrl('http://192.168.1.86:8090');
+        if (savedCloud.startsWith('https://')) addUrl(savedCloud);
+        return urls;
+      }
+
       if (state.printer.connectionMode === 'LAN_BRIDGE' && (state.printer.lanIp || '').trim()) {
         addUrl(`http://${state.printer.lanIp.trim()}:${parseInt(state.printer.lanPort, 10) || 8090}`);
       }
-      if (state.syncServerUrl) addUrl(state.syncServerUrl);
+      if (state.syncServerUrl && !state.syncServerUrl.includes('trycloudflare.com')) addUrl(state.syncServerUrl);
+      if (savedLan) addUrl(savedLan);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
-      if (savedSync) addUrl(savedSync);
+      if (savedSync && !savedSync.includes('trycloudflare.com')) addUrl(savedSync);
       for (const ip of (state.printer.localLanIps || [])) {
         if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) addUrl(`http://${ip}:8090`);
       }
@@ -1469,15 +1525,28 @@
       const qs = cleanU ? `?username=${encodeURIComponent(cleanU)}` : '';
       try {
         const { res, base } = await fetchPrintBridge(`/api/account/settings${qs}`, {}, 2500);
-        if (!res.ok) return null;
-        const data = await res.json();
-        if (data && data.ok) {
-          state.syncServerUrl = base;
-          localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
-          absorbRemoteAccountPayload(data);
-          return data;
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok) {
+            state.syncServerUrl = base;
+            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+            absorbRemoteAccountPayload(data);
+            return data;
+          }
         }
       } catch (_) {}
+      const gData = await syncWithGoogleDriveServer({ action: 'sync' });
+      if (gData && gData.ok) {
+        absorbRemoteAccountPayload(gData);
+        const pCfg = cleanU && gData.accounts && gData.accounts[cleanU]
+          ? (gData.accounts[cleanU].printer || gData.accounts[cleanU])
+          : (gData.defaultPrinter || null);
+        return {
+          ...gData,
+          printer: pCfg,
+          hasSavedAccount: Boolean(cleanU && gData.accounts && gData.accounts[cleanU]),
+        };
+      }
       return null;
     }
 
@@ -1490,6 +1559,13 @@
       };
       if (includeUsers || isAdmin()) {
         bodyObj.users = state.users;
+      }
+      const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
+      if (gUrl.startsWith('https://script.google.com/')) {
+        syncWithGoogleDriveServer({
+          accounts: { [uname]: { printer: cfg, updatedAt: new Date().toISOString() } },
+          users: (includeUsers || isAdmin()) ? state.users : undefined,
+        }).catch(() => {});
       }
       try {
         const { res, base } = await fetchPrintBridge('/api/account/settings', {
@@ -1509,6 +1585,112 @@
       return null;
     }
 
+    async function syncWithGoogleDriveServer(payload = {}, targetUrlOverride = '', depth = 0) {
+      const targetUrl = String(targetUrlOverride || state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
+      if (!targetUrl.startsWith('https://script.google.com/') || depth > 2) return null;
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 16000) : null;
+      try {
+        const reqBody = {
+          action: payload.action || 'sync',
+          folderUrl: payload.folderUrl !== undefined ? payload.folderUrl : (state.gdriveFolderUrl || ''),
+          ...payload,
+        };
+        const res = await fetch(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(reqBody),
+          redirect: 'follow',
+          ...(ctrl ? { signal: ctrl.signal } : {}),
+        });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!data || !data.ok) return null;
+
+        const redir = String(data.redirectGdriveUrl || '').trim();
+        if (redir.startsWith('https://script.google.com/') && redir !== targetUrl) {
+          state.gdriveServerUrl = redir;
+          localStorage.setItem(STORAGE_KEYS.gdriveServerUrl, redir);
+          if (!targetUrlOverride) {
+            return syncWithGoogleDriveServer(payload, redir, depth + 1);
+          }
+        }
+        if (data.gdriveFolderUrl) {
+          state.gdriveFolderUrl = String(data.gdriveFolderUrl).trim();
+          localStorage.setItem(STORAGE_KEYS.gdriveFolderUrl, state.gdriveFolderUrl);
+        }
+        if (data.sheetUrl) {
+          state.gdriveSheetUrl = String(data.sheetUrl).trim();
+          localStorage.setItem(STORAGE_KEYS.gdriveSheetUrl, state.gdriveSheetUrl);
+        }
+        state.gdriveStatusText = `Google Drive (${(data.salesRecords || []).length} đơn • rev ${data.revision || 0})`;
+        return data;
+      } catch (err) {
+        if (timer) clearTimeout(timer);
+        state.gdriveStatusText = `Chưa đồng bộ Google Drive (${err && err.message ? err.message : 'offline'})`;
+        return null;
+      }
+    }
+
+    function applySyncedDatabasePayload(data, opts = {}) {
+      if (!data || !data.ok) return false;
+      state.dbRevision = Math.max(Number(state.dbRevision || 0), Number(data.revision || 0));
+      state.lastDbSyncAt = data.updatedAt || new Date().toISOString();
+      _applyBridgeConfigMetadata(data);
+
+      if ('httpsBridgeUrl' in data && !data.httpsBridgeUrl) {
+        state.cloudBridgeUrl = '';
+        localStorage.removeItem(STORAGE_KEYS.cloudBridgeUrl);
+      }
+
+      if (Array.isArray(data.deletedSaleIds)) {
+        state.deletedSaleIds = Array.from(new Set([...state.deletedSaleIds, ...data.deletedSaleIds])).slice(-2000);
+        localStorage.setItem(STORAGE_KEYS.deletedSaleIds, JSON.stringify(state.deletedSaleIds));
+      }
+
+      const deletedSet = new Set(state.deletedSaleIds);
+      if (Array.isArray(data.salesRecords)) {
+        state.salesRecords = data.salesRecords.filter((r) => r && !deletedSet.has(r.id));
+      }
+      if (Array.isArray(data.auditLogs)) {
+        state.auditLogs = data.auditLogs.filter(
+          (l) => l && !deletedSet.has(l.originalRecordId) && !deletedSet.has(l.newRecordId)
+        );
+      }
+      if (Array.isArray(data.drinks) && (data.drinks.length > 0 || opts.resetAll)) {
+        state.drinks = data.drinks.map((item) => ({ ...item, category: item.category || 'Khác' }));
+      }
+      if (Array.isArray(data.toppings) && (data.toppings.length > 0 || opts.resetAll)) {
+        state.toppings = data.toppings;
+      }
+      if (Array.isArray(data.users) && data.users.length > 0) {
+        const syncedUsers = data.users.slice();
+        if (!syncedUsers.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
+          syncedUsers.unshift(structuredClone(DEFAULT_ADMIN));
+        }
+        state.users = syncedUsers;
+        if (state.currentUser) {
+          const refreshedMe = state.users.find(
+            (x) => x.username.toLowerCase() === state.currentUser.username.toLowerCase()
+          );
+          if (refreshedMe && refreshedMe.isActive) {
+            state.currentUser = refreshedMe;
+          }
+        }
+      }
+
+      absorbRemoteAccountPayload(data, { allowUserMerge: false });
+      if (state.currentUser) {
+        const uname = getActiveAccountKey();
+        const acctEntry = state.accountSettings[uname];
+        if (acctEntry && typeof acctEntry === 'object') {
+          applyPrinterConfigObject(acctEntry);
+        }
+      }
+      return true;
+    }
+
     async function syncFullDatabaseWithServer(opts = {}) {
       if (state._syncInFlight) {
         const prev = state._pendingSyncOpts || {};
@@ -1522,7 +1704,7 @@
       }
       state._syncInFlight = true;
       try {
-        if (!state.cloudBridgeUrl && !IS_NATIVE_APK && window.location.protocol === 'https:') {
+        if (!IS_NATIVE_APK && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
           await discoverRemoteBridgeUrl();
         }
         const prevSig = JSON.stringify({
@@ -1541,74 +1723,42 @@
           drinks: state.drinks,
           toppings: state.toppings,
           users: state.users,
+          accounts: state.accountSettings,
+          defaultPrinter: serializePrinterConfig(),
           replaceMenu: Boolean(opts.replaceMenu),
           replaceUsers: Boolean(opts.replaceUsers),
           resetAll: Boolean(opts.resetAll),
         };
 
-        const { res, base } = await fetchPrintBridge('/api/db/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }, 5000);
-        if (!res.ok) return null;
-        const data = await res.json();
-        if (!data || !data.ok) return null;
-
-        state.syncServerUrl = base;
-        localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
-        state.dbRevision = Number(data.revision || 0);
-        state.lastDbSyncAt = data.updatedAt || new Date().toISOString();
-
-        if (data.httpsBridgeUrl && String(data.httpsBridgeUrl).startsWith('https://')) {
-          state.cloudBridgeUrl = String(data.httpsBridgeUrl).trim().replace(/\/+$/, '');
-          localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, state.cloudBridgeUrl);
-        }
-
-        if (Array.isArray(data.deletedSaleIds)) {
-          state.deletedSaleIds = Array.from(new Set([...state.deletedSaleIds, ...data.deletedSaleIds])).slice(-2000);
-          localStorage.setItem(STORAGE_KEYS.deletedSaleIds, JSON.stringify(state.deletedSaleIds));
-        }
-
-        const deletedSet = new Set(state.deletedSaleIds);
-        if (Array.isArray(data.salesRecords)) {
-          state.salesRecords = data.salesRecords.filter((r) => r && !deletedSet.has(r.id));
-        }
-        if (Array.isArray(data.auditLogs)) {
-          state.auditLogs = data.auditLogs.filter(
-            (l) => l && !deletedSet.has(l.originalRecordId) && !deletedSet.has(l.newRecordId)
-          );
-        }
-        if (Array.isArray(data.drinks) && (data.drinks.length > 0 || opts.resetAll)) {
-          state.drinks = data.drinks.map((item) => ({ ...item, category: item.category || 'Khác' }));
-        }
-        if (Array.isArray(data.toppings) && (data.toppings.length > 0 || opts.resetAll)) {
-          state.toppings = data.toppings;
-        }
-        if (Array.isArray(data.users) && data.users.length > 0) {
-          const syncedUsers = data.users.slice();
-          if (!syncedUsers.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
-            syncedUsers.unshift(structuredClone(DEFAULT_ADMIN));
-          }
-          state.users = syncedUsers;
-          if (state.currentUser) {
-            const refreshedMe = state.users.find(
-              (x) => x.username.toLowerCase() === state.currentUser.username.toLowerCase()
-            );
-            if (refreshedMe && refreshedMe.isActive) {
-              state.currentUser = refreshedMe;
+        const syncLanPromise = (async () => {
+          try {
+            const { res, base } = await fetchPrintBridge('/api/db/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            }, 3500);
+            if (!res.ok) return null;
+            const d = await res.json();
+            if (d && d.ok) {
+              state.syncServerUrl = base;
+              localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+              return d;
             }
-          }
-        }
+          } catch (_) {}
+          return null;
+        })();
 
-        absorbRemoteAccountPayload(data, { allowUserMerge: false });
-        if (state.currentUser) {
-          const uname = getActiveAccountKey();
-          const acctEntry = state.accountSettings[uname];
-          if (acctEntry && typeof acctEntry === 'object') {
-            applyPrinterConfigObject(acctEntry);
-          }
-        }
+        const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
+        const syncGdrivePromise = gUrl.startsWith('https://script.google.com/')
+          ? syncWithGoogleDriveServer(payload)
+          : Promise.resolve(null);
+
+        const [lanData, gdriveData] = await Promise.all([syncLanPromise, syncGdrivePromise]);
+        const primaryData = gdriveData || lanData;
+        if (!primaryData) return null;
+
+        if (lanData) applySyncedDatabasePayload(lanData, opts);
+        if (gdriveData) applySyncedDatabasePayload(gdriveData, opts);
 
         saveStorage(null);
 
@@ -1631,7 +1781,7 @@
         if (nextSig !== prevSig && !userTyping && !modalOpen) {
           render();
         }
-        return data;
+        return primaryData;
       } catch (_) {
         return null;
       } finally {
@@ -1693,14 +1843,32 @@
       const acctRaw = localStorage.getItem(STORAGE_KEYS.accountSettings);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
       const savedCloud = localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl);
+      const savedLan = localStorage.getItem(STORAGE_KEYS.lanBridgeUrl);
+      const savedGdriveUrl = localStorage.getItem(STORAGE_KEYS.gdriveServerUrl);
+      const savedGdriveFolder = localStorage.getItem(STORAGE_KEYS.gdriveFolderUrl);
+      const savedGdriveSheet = localStorage.getItem(STORAGE_KEYS.gdriveSheetUrl);
       const delRaw = localStorage.getItem(STORAGE_KEYS.deletedSaleIds);
       const curUserRaw = localStorage.getItem(STORAGE_KEYS.currentUser);
 
-      if (savedSync) {
+      if (savedSync && !savedSync.includes('trycloudflare.com')) {
         state.syncServerUrl = savedSync;
       }
       if (savedCloud) {
         state.cloudBridgeUrl = savedCloud;
+      }
+      if (savedLan && savedLan.startsWith('http')) {
+        state.lanBridgeUrl = savedLan;
+      }
+      if (savedGdriveUrl && savedGdriveUrl.startsWith('https://script.google.com/')) {
+        state.gdriveServerUrl = savedGdriveUrl;
+      } else if (DEFAULT_GDRIVE_SERVER_URL) {
+        state.gdriveServerUrl = DEFAULT_GDRIVE_SERVER_URL;
+      }
+      if (savedGdriveFolder) {
+        state.gdriveFolderUrl = savedGdriveFolder;
+      }
+      if (savedGdriveSheet) {
+        state.gdriveSheetUrl = savedGdriveSheet;
       }
       if (delRaw) {
         try {
@@ -4448,36 +4616,43 @@
     }
 
     function openInstallDialog() {
+      const lanBase = (state.lanBridgeUrl || `http://${(state.printer.localLanIps && state.printer.localLanIps[0]) || '192.168.1.86'}:8090`).replace(/\/+$/, '');
+      const lanUrl = `${lanBase}/`;
       const shareUrl = `${getMobileUrl()}/`;
-      const qrSvg = buildQrSvg(shareUrl, 124);
+      const qrSvg = buildQrSvg(lanUrl, 124);
       const canOneTap = Boolean(deferredInstallPrompt);
 
       document.getElementById('installDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-          <h3 style="font-size:15px;font-weight:800">Cài Đặt Lên Điện Thoại (iOS &amp; Android)</h3>
+          <h3 style="font-size:15px;font-weight:800">Kết Nối Điện Thoại Cùng Wi-Fi &amp; Cài Đặt</h3>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeInstallDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
         <p style="font-size:11.5px;color:var(--text-muted);line-height:1.35">
-          Quét mã QR hoặc gửi link HTTPS qua Zalo để dùng mọi nơi:
+          <strong>Cùng Wi-Fi quán (Không cần Cloudflare):</strong> Quét mã QR hoặc mở link Wi-Fi LAN bên dưới trên mọi điện thoại / iPad để đồng bộ &amp; in trực tiếp:
         </p>
         <div class="qr-box">
           ${qrSvg}
-          <span style="font-size:10.5px;color:var(--text-muted);margin-top:4px">Quét bằng Camera hoặc Zalo trên iPhone / Android</span>
+          <span style="font-size:10.5px;color:var(--primary-dark);font-weight:700;margin-top:4px">QR Wi-Fi nội bộ: ${escapeHtml(lanUrl)}</span>
         </div>
         <div class="url-copy-row">
-          <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">link</span>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${shareUrl}</span>
-          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${shareUrl}')">Sao chép</button>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="var(--primary)"/></svg>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700">${escapeHtml(lanUrl)}</span>
+          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${escapeHtml(lanUrl)}')">Sao chép</button>
+        </div>
+        <div class="url-copy-row" style="margin-top:5px">
+          <span class="material-symbols-rounded" style="font-size:17px;color:var(--text-muted)">link</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(shareUrl)}</span>
+          <button class="btn-text" style="padding:2px 6px;font-size:11.5px" onclick="copyMobileUrl('${escapeHtml(shareUrl)}')">Sao chép</button>
         </div>
         ${canOneTap ? `<button class="btn-primary" style="width:100%;margin-bottom:6px;padding:9px 14px" onclick="triggerPwaInstall()"><span class="material-symbols-rounded" style="font-size:18px">install_mobile</span>Cài Đặt PWA Ngay</button>` : ''}
         <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-primary" style="width:100%;margin-bottom:8px;padding:9px 14px;text-decoration:none">
           <span class="material-symbols-rounded" style="font-size:18px">download</span>
-          Tải File APK Android (POS_Ban_Nuoc.apk)
+          Tải App Android (POS_Ban_Nuoc.apk • In Wi-Fi không cần Laptop)
         </a>
-        <div class="guide-step"><strong>iPhone / iPad (Safari):</strong> Mở link bằng Safari → nút <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>.</div>
-        <div class="guide-step"><strong>Android:</strong> Bấm nút <strong>Tải File APK</strong> ở trên (hoặc chọn <em>Cài đặt ứng dụng</em> trong menu Chrome <strong>⋮</strong>).</div>`;
+        <div class="guide-step"><strong>App Android (APK):</strong> Tải file APK ở trên — tự đồng bộ Google Drive 24/7 và in thẳng tới máy in Wi-Fi <code>192.168.1.111:9100</code> không cần bật Laptop.</div>
+        <div class="guide-step"><strong>iPhone / iPad (Safari):</strong> Mở <code>${escapeHtml(shareUrl)}</code> (đồng bộ Google Drive mọi nơi) hoặc <code>${escapeHtml(lanUrl)}</code> khi dùng cùng Wi-Fi &amp; Laptop → bấm <strong>Chia sẻ (⎙)</strong> → <strong>Thêm vào MH chính</strong>.</div>`;
       document.getElementById('installDialogOverlay').classList.add('open');
     }
 
@@ -4505,6 +4680,33 @@
       return candidates[0] || 'http://localhost:8090';
     }
 
+    function maybeRedirectToWifiLanBridge() {
+      if (IS_NATIVE_APK || window.location.protocol !== 'https:') return;
+      if (window.location.search.includes('stay=1')) return;
+      try {
+        if (sessionStorage.getItem('pos_wifi_redirect_tried') === '1') return;
+      } catch (_) {}
+      const targetBase = (state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, '');
+      if (!targetBase.startsWith('http://')) return;
+      try {
+        sessionStorage.setItem('pos_wifi_redirect_tried', '1');
+      } catch (_) {}
+      const probe = new Image();
+      let done = false;
+      const timer = setTimeout(() => { done = true; }, 1400);
+      probe.onload = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        window.location.replace(`${targetBase}/?v=23`);
+      };
+      probe.onerror = () => {
+        done = true;
+        clearTimeout(timer);
+      };
+      probe.src = `${targetBase}/last_printed_50x30.png?t=${Date.now()}`;
+    }
+
     async function fetchPrintBridge(pathAndQuery, options = {}, timeoutMs = 4500) {
       const candidates = getPrintBridgeCandidates();
       let lastErr = null;
@@ -4519,17 +4721,24 @@
             ...(ctrl ? { signal: ctrl.signal } : {}),
           });
           if (timer) clearTimeout(timer);
+          if (!res.ok && (res.status >= 500 || base.includes('trycloudflare.com'))) {
+            throw new Error(`Bridge HTTP ${res.status}`);
+          }
           state.activeBridgeBase = base;
-          if (!state.syncServerUrl) {
+          if (!state.syncServerUrl && !base.includes('trycloudflare.com')) {
             state.syncServerUrl = base;
             localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
           }
           return { res, base };
         } catch (err) {
           if (timer) clearTimeout(timer);
+          if (state.activeBridgeBase === base) {
+            state.activeBridgeBase = '';
+          }
           lastErr = err;
         }
       }
+      maybeRedirectToWifiLanBridge();
       throw lastErr || new Error('Không kết nối được Print Server (port 8090)');
     }
 
@@ -4558,6 +4767,216 @@
       if (tag) tag.textContent = state.printer.paperSize;
     }
 
+    function hasNativeAndroidPrinter() {
+      return Boolean(
+        window.AndroidPosNative &&
+        typeof window.AndroidPosNative.checkTcpPrinter === 'function' &&
+        typeof window.AndroidPosNative.sendRawTcpBase64 === 'function'
+      );
+    }
+
+    function uint8ArrayToBase64(bytes) {
+      let binary = '';
+      const chunkSize = 8192;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        const slice = bytes.subarray(i, i + chunkSize);
+        binary += String.fromCharCode.apply(null, slice);
+      }
+      return btoa(binary);
+    }
+
+    function _wrapCanvasLines(ctx, text, maxWidth, maxLines) {
+      const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+      const lines = [];
+      let cur = '';
+      for (const w of words) {
+        const test = cur ? `${cur} ${w}` : w;
+        if (ctx.measureText(test).width <= maxWidth) {
+          cur = test;
+        } else {
+          if (cur) lines.push(cur);
+          cur = w;
+          if (lines.length >= maxLines) break;
+        }
+      }
+      if (cur && lines.length < maxLines) lines.push(cur);
+      if (lines.length === 0) lines.push('');
+      return lines.slice(0, maxLines);
+    }
+
+    function renderClientTicketAndPacket(order, geom, command = 'ESCPOS', cupIndex = 1, cupTotal = 1) {
+      const dotsPerMm = geom.dotsPerMm || Math.max(4, Math.round((geom.dpi || 203) / 25.4));
+      const width = Math.max(120, Math.round((geom.contentWMm || 44) * dotsPerMm));
+      const height = Math.max(80, Math.round((geom.contentHMm || 14) * dotsPerMm));
+      const offsetDots = Math.max(0, Math.round((geom.leftOffsetMm || 0) * dotsPerMm));
+      const feedDots = Math.max(0, Math.round((geom.feedMm || 18) * dotsPerMm));
+      const defFeedDots = Math.max(0, Math.round((geom.defaultFeedMm || 18) * dotsPerMm));
+      const extraFeedDots = Math.max(0, feedDots - defFeedDots);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = '#000000';
+      ctx.textBaseline = 'top';
+
+      const d = order && order.createdAt ? new Date(order.createdAt) : new Date();
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const timeStr = `${pad2(d.getHours())}:${pad2(d.getMinutes())} ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
+      const cupTag = cupTotal > 1 ? `${cupIndex}/${cupTotal} ` : '';
+      const pmLabel = (order && order.paymentMethod) === 'TRANSFER' ? 'CK' : 'TM';
+      const cust = (order && order.customerName) ? `${order.customerName} • ${pmLabel}` : `Khách lẻ • ${pmLabel}`;
+
+      ctx.font = 'bold 14px sans-serif';
+      const rightText = `${cupTag}${timeStr}`;
+      const rightW = ctx.measureText(rightText).width;
+      ctx.fillText(rightText, Math.max(0, width - rightW - 2), 0);
+      ctx.fillText(cust.slice(0, 22), 2, 0, Math.max(80, width - rightW - 10));
+
+      ctx.fillRect(2, 18, width - 4, 2);
+
+      const drinkTitle = `${(order && order.quantity) || 1}x ${(order && order.drinkName) || 'Món'} (${(order && order.size) || 'M'})`;
+      ctx.font = 'bold 18px sans-serif';
+      const drinkLines = _wrapCanvasLines(ctx, drinkTitle, width - 4, 2);
+      let yPos = 22;
+      for (const ln of drinkLines) {
+        ctx.fillText(ln, 2, yPos);
+        yPos += 20;
+      }
+
+      ctx.font = '13px sans-serif';
+      const tops = Array.isArray(order && order.toppings) && order.toppings.length ? `Top: ${order.toppings.join(', ')}` : 'Không topping';
+      const optText = `Đường ${(order && order.sugarLevel) || '100%'} • ${(order && order.iceLevel) || 'BT'}`;
+      if (yPos + 15 <= height - 16) {
+        ctx.fillText(optText, 2, yPos, width - 4);
+        yPos += 15;
+      }
+      if (yPos + 15 <= height - 16) {
+        ctx.fillText(tops, 2, yPos, Math.max(80, width - 85));
+      }
+
+      ctx.font = 'bold 16px sans-serif';
+      const priceText = formatVnd(Number((order && order.totalAmount) || 0));
+      const priceW = ctx.measureText(priceText).width;
+      ctx.fillText(priceText, Math.max(0, width - priceW - 2), Math.max(22, height - 18));
+
+      const img = ctx.getImageData(0, 0, width, height);
+      const px = img.data;
+      const isBlack = (x, y) => {
+        if (x < 0 || x >= width || y < 0 || y >= height) return false;
+        const idx = (y * width + x) * 4;
+        const lum = 0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2];
+        return px[idx + 3] > 128 && lum < 168;
+      };
+
+      const cmdUpper = String(command || 'ESCPOS').toUpperCase();
+      let packetBytes;
+      if (cmdUpper === 'TSPL') {
+        const byteW = Math.ceil(width / 8);
+        const bitmap = new Uint8Array(byteW * height);
+        for (let y = 0; y < height; y++) {
+          for (let bx = 0; bx < byteW; bx++) {
+            let b = 0;
+            for (let bit = 0; bit < 8; bit++) {
+              const x = bx * 8 + bit;
+              if (x < width && isBlack(x, y)) b |= (1 << (7 - bit));
+            }
+            bitmap[y * byteW + bx] = b ^ 0xff;
+          }
+        }
+        const enc = new TextEncoder();
+        const head = enc.encode(
+          `SIZE ${geom.widthMm} mm,${geom.heightMm} mm\r\n` +
+          `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\n` +
+          `DIRECTION 1\r\nCLS\r\n` +
+          `BITMAP ${offsetDots},0,${byteW},${height},0,`
+        );
+        const tail = enc.encode('\r\nPRINT 1,1\r\n');
+        packetBytes = new Uint8Array(head.length + bitmap.length + tail.length);
+        packetBytes.set(head, 0);
+        packetBytes.set(bitmap, head.length);
+        packetBytes.set(tail, head.length + bitmap.length);
+      } else {
+        const out = [0x1b, 0x40];
+        const totalCols = offsetDots + width;
+        const nL = totalCols & 0xff;
+        const nH = (totalCols >> 8) & 0xff;
+        for (let top = 0; top < height; top += 24) {
+          out.push(0x1b, 0x2a, 33, nL, nH);
+          for (let i = 0; i < offsetDots * 3; i++) out.push(0);
+          for (let x = 0; x < width; x++) {
+            for (let byteIdx = 0; byteIdx < 3; byteIdx++) {
+              let b = 0;
+              for (let bit = 0; bit < 8; bit++) {
+                const y = top + byteIdx * 8 + bit;
+                if (y < height && isBlack(x, y)) b |= (1 << (7 - bit));
+              }
+              out.push(b);
+            }
+          }
+          out.push(0x1b, 0x4a, 24);
+        }
+        if (geom.isLabel) {
+          out.push(0x1d, 0x0c);
+          let rem = !geom.useDefaultFeed ? extraFeedDots : 0;
+          while (rem > 0) {
+            const step = Math.min(255, rem);
+            out.push(0x1b, 0x4a, step);
+            rem -= step;
+          }
+        } else {
+          let rem = feedDots;
+          while (rem > 0) {
+            const step = Math.min(255, rem);
+            out.push(0x1b, 0x4a, step);
+            rem -= step;
+          }
+        }
+        packetBytes = new Uint8Array(out);
+      }
+
+      return {
+        base64: uint8ArrayToBase64(packetBytes),
+        byteCount: packetBytes.length,
+        previewDataUrl: canvas.toDataURL('image/png'),
+      };
+    }
+
+    function buildClientFeedPacket(geom, command = 'ESCPOS') {
+      const cmdUpper = String(command || 'ESCPOS').toUpperCase();
+      if (cmdUpper === 'TSPL') {
+        const enc = new TextEncoder();
+        return enc.encode(
+          `SIZE ${geom.widthMm} mm,${geom.heightMm} mm\r\n` +
+          `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\nFORMFEED\r\n`
+        );
+      }
+      const dotsPerMm = geom.dotsPerMm || 8;
+      const contentH = Math.round((geom.contentHMm || 14) * dotsPerMm);
+      const feedDots = Math.round((geom.feedMm || 18) * dotsPerMm);
+      const defFeedDots = Math.round((geom.defaultFeedMm || 18) * dotsPerMm);
+      const out = [0x1b, 0x40];
+      if (geom.isLabel) {
+        out.push(0x1d, 0x0c);
+        let rem = !geom.useDefaultFeed ? Math.max(0, feedDots - defFeedDots) : 0;
+        while (rem > 0) {
+          const step = Math.min(255, rem);
+          out.push(0x1b, 0x4a, step);
+          rem -= step;
+        }
+      } else {
+        let rem = contentH + feedDots;
+        while (rem > 0) {
+          const step = Math.min(255, rem);
+          out.push(0x1b, 0x4a, step);
+          rem -= step;
+        }
+      }
+      return new Uint8Array(out);
+    }
+
     let _printerStatusSeq = 0;
 
     async function checkPrinterStatus(refreshDialog = false) {
@@ -4565,6 +4984,34 @@
       const p = state.printer;
       const reqMode = p.connectionMode || 'USB';
       const t0 = performance.now();
+
+      if (reqMode === 'LAN_DIRECT' && hasNativeAndroidPrinter() && (p.lanIp || '').trim()) {
+        try {
+          const rawJson = window.AndroidPosNative.checkTcpPrinter(
+            p.lanIp.trim(),
+            parseInt(p.lanPort, 10) || 9100,
+            1500
+          );
+          const data = JSON.parse(rawJson || '{}');
+          if (seq !== _printerStatusSeq) return p.connected;
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          p.connected = Boolean(data.connected);
+          p.tcpConnected = Boolean(data.connected);
+          p.usbConnected = false;
+          if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
+            p.localLanIps = data.localLanIps;
+          }
+          p.lastStatus = p.connected
+            ? `Đã kết nối TCP/IP trực tiếp từ thiết bị tới ${p.lanIp}:${p.lanPort || 9100} (${ms} ms • Không cần Laptop)`
+            : `Không kết nối được TCP ${p.lanIp}:${p.lanPort || 9100}${data.tcpError ? ' (' + data.tcpError + ')' : ''}`;
+          updatePrinterPillDom();
+          if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+            renderPrinterDialogContent();
+          }
+          return p.connected;
+        } catch (_) {}
+      }
+
       const qs = new URLSearchParams({
         mode: reqMode,
         lanIp: p.lanIp || '',
@@ -4580,9 +5027,10 @@
         p.tcpConnected = Boolean(data.tcpConnected);
         p.devicePath = data.devicePath || '';
         p.printerModel = data.printerModel || 'ANTECH AP3120USE';
-        if (data.httpsBridgeUrl && String(data.httpsBridgeUrl).startsWith('https://')) {
-          state.cloudBridgeUrl = String(data.httpsBridgeUrl).trim().replace(/\/+$/, '');
-          localStorage.setItem(STORAGE_KEYS.cloudBridgeUrl, state.cloudBridgeUrl);
+        _applyBridgeConfigMetadata(data);
+        if ('httpsBridgeUrl' in data && !data.httpsBridgeUrl) {
+          state.cloudBridgeUrl = '';
+          localStorage.removeItem(STORAGE_KEYS.cloudBridgeUrl);
         }
         if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
           p.localLanIps = data.localLanIps;
@@ -4611,9 +5059,12 @@
         p.usbConnected = false;
         p.tcpConnected = false;
         p.devicePath = '';
-        p.lastStatus = reqMode === 'LAN_BRIDGE'
-          ? `Không tới được Print Server (${getPrintBridgeBase()}). Kiểm tra cùng Wi-Fi & cổng 8090.`
-          : 'Chưa kết nối được usb_print_server.py trên PC. Mở start_print_server.vbs + Cloud Tunnel trên máy tính.';
+        const lanHint = state.lanBridgeUrl || 'http://192.168.1.86:8090';
+        p.lastStatus = IS_NATIVE_APK
+          ? `Không thấy máy in ${p.lanIp}:${p.lanPort || 9100} trên Wi-Fi. Kiểm tra máy in & cùng mạng Wi-Fi.`
+          : (reqMode === 'LAN_BRIDGE'
+            ? `Không tới được Print Server (${getPrintBridgeBase()}). Kiểm tra cùng Wi-Fi & cổng 8090.`
+            : `Chưa kết nối được cầu nối in trên PC (${lanHint}/). Trên Android APK có thể in thẳng Wi-Fi không cần PC.`);
       }
       updatePrinterPillDom();
       if (refreshDialog && document.getElementById('editDialogOverlay').classList.contains('open')) {
@@ -4626,6 +5077,42 @@
       if (!records || !records.length) return false;
       const p = state.printer;
       const command = forceCommand || p.command || 'ESCPOS';
+      const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
+
+      if (p.connectionMode === 'LAN_DIRECT' && hasNativeAndroidPrinter()) {
+        try {
+          let totalBytes = 0;
+          let lastPreview = '';
+          for (let idx = 0; idx < records.length; idx++) {
+            const rendered = renderClientTicketAndPacket(records[idx], geom, command, idx + 1, records.length);
+            lastPreview = rendered.previewDataUrl;
+            const rawRes = window.AndroidPosNative.sendRawTcpBase64(
+              (p.lanIp || '').trim(),
+              parseInt(p.lanPort, 10) || 9100,
+              rendered.base64,
+              3500
+            );
+            const resObj = JSON.parse(rawRes || '{}');
+            if (!resObj.ok) throw new Error(resObj.error || 'Lỗi gửi TCP 9100');
+            totalBytes += Number(resObj.bytesWritten || rendered.byteCount || 0);
+          }
+          p.connected = true;
+          p.tcpConnected = true;
+          p.lastBytes = totalBytes;
+          p.previewTs = Date.now();
+          if (lastPreview) p.previewDataUrl = lastPreview;
+          const viaLabel = `Wi-Fi ${p.lanIp}:${p.lanPort || 9100} (Trực tiếp)`;
+          p.lastStatus = `Đã in ${records.length} tem ${p.paperSize} qua ${viaLabel} (${command}, ${totalBytes} bytes)`;
+          updatePrinterPillDom();
+          showSnackbar(`Đã in ${records.length} tem ${p.paperSize} (${command}) qua ${viaLabel}!`);
+          return true;
+        } catch (err) {
+          if (!silent) showSnackbar(`Lỗi in trực tiếp Wi-Fi: ${err.message || err}`);
+          p.lastStatus = `Lỗi in trực tiếp Wi-Fi: ${err.message || err}`;
+          return false;
+        }
+      }
+
       try {
         const { res } = await fetchPrintBridge('/api/printer/print', {
           method: 'POST',
@@ -4649,9 +5136,10 @@
         p.devicePath = data.devicePath || p.devicePath;
         p.lastBytes = data.bytesWritten || 0;
         p.previewTs = Date.now();
+        p.previewDataUrl = '';
         const viaLabel = p.connectionMode === 'USB' ? 'USB' : `Wi-Fi ${p.lanIp}:${p.lanPort}`;
-        const wMm = data.contentWMm || computeDefaultGeometry(p.paperSize, p.customSpecs).contentWMm;
-        const hMm = data.contentHMm || computeDefaultGeometry(p.paperSize, p.customSpecs).contentHMm;
+        const wMm = data.contentWMm || geom.contentWMm;
+        const hMm = data.contentHMm || geom.contentHMm;
         p.lastStatus = `Đã in ${data.ticketsPrinted} tem ${data.paperSize} qua ${viaLabel} (${data.command}, ${wMm}×${hMm} mm, lề ${data.leftOffsetMm} mm, khe ${data.gapMm} mm, ${data.bytesWritten} bytes)`;
         updatePrinterPillDom();
         showSnackbar(`Đã in ${data.ticketsPrinted} tem ${data.paperSize} (${data.command}) qua ${viaLabel}!`);
@@ -4673,6 +5161,24 @@
 
     async function feedOneLabel() {
       const p = state.printer;
+      if (p.connectionMode === 'LAN_DIRECT' && hasNativeAndroidPrinter()) {
+        try {
+          const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
+          const pkt = buildClientFeedPacket(geom, p.command);
+          const b64 = uint8ArrayToBase64(pkt);
+          const resObj = JSON.parse(
+            window.AndroidPosNative.sendRawTcpBase64((p.lanIp || '').trim(), parseInt(p.lanPort, 10) || 9100, b64, 3000) || '{}'
+          );
+          if (!resObj.ok) throw new Error(resObj.error || 'Lỗi đẩy giấy TCP');
+          p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} (${resObj.bytesWritten || pkt.length} bytes)`;
+          if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
+          showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
+          return;
+        } catch (err) {
+          showSnackbar(`Lỗi đẩy giấy: ${err.message || err}`);
+          return;
+        }
+      }
       try {
         const { res } = await fetchPrintBridge('/api/printer/feed', {
           method: 'POST',
@@ -4752,6 +5258,57 @@
         state.printer.lanPort = 8090;
       }
       state.printer.expandedMode = state.printer.connectionMode;
+      savePrinterConfig();
+      updatePrinterPillDom();
+      renderPrinterDialogContent();
+      checkPrinterStatus(true);
+    }
+
+    async function scanWifiPrinters() {
+      const p = state.printer;
+      p.scanningPrinters = true;
+      renderPrinterDialogContent();
+      try {
+        let data = null;
+        if (hasNativeAndroidPrinter()) {
+          await new Promise((r) => setTimeout(r, 30));
+          data = JSON.parse(window.AndroidPosNative.scanSubnetPrinters(9100, 350) || '{}');
+        } else {
+          const { res } = await fetchPrintBridge('/api/printer/scan?port=9100', {}, 6000);
+          data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        p.discoveredPrinters = Array.isArray(data.printers) ? data.printers : [];
+        if (Array.isArray(data.localLanIps) && data.localLanIps.length > 0) {
+          p.localLanIps = data.localLanIps;
+        }
+        if (p.discoveredPrinters.length > 0) {
+          const first = p.discoveredPrinters[0];
+          p.connectionMode = 'LAN_DIRECT';
+          p.expandedMode = 'LAN_DIRECT';
+          p.lanIp = first.ip;
+          p.lanPort = first.port || 9100;
+          savePrinterConfig();
+          showSnackbar(`Tìm thấy máy in Wi-Fi: ${first.ip}:${p.lanPort}`);
+        } else {
+          showSnackbar('Không tìm thấy máy in cổng 9100 trên mạng Wi-Fi');
+        }
+      } catch (err) {
+        showSnackbar(`Lỗi quét mạng Wi-Fi: ${err.message || err}`);
+      } finally {
+        p.scanningPrinters = false;
+        await checkPrinterStatus(true);
+        if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+      }
+    }
+
+    function selectScannedPrinter(ip, port = 9100) {
+      state.printer.connectionMode = 'LAN_DIRECT';
+      state.printer.expandedMode = 'LAN_DIRECT';
+      state.printer.lanIp = String(ip || '').trim();
+      state.printer.lanPort = parseInt(port, 10) || 9100;
       savePrinterConfig();
       updatePrinterPillDom();
       renderPrinterDialogContent();
@@ -4963,6 +5520,22 @@
               <button type="button" class="chip ${p.lanIp === ip ? 'selected' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="applyQuickLanIp('${escapeHtml(ip)}')">${escapeHtml(ip)}</button>
             `).join('')}
           </div>
+          ${isDirect ? `
+            <div style="margin-bottom:7px">
+              <button type="button" id="btnScanWifiPrinters" class="btn-outlined" style="width:100%;justify-content:center;gap:6px;padding:6px 10px;font-size:11.5px;margin-bottom:${(p.discoveredPrinters && p.discoveredPrinters.length) ? '6px' : '0'}" ${p.scanningPrinters ? 'disabled' : ''} onclick="scanWifiPrinters()">
+                <span class="material-symbols-rounded" style="font-size:15px">search</span>
+                ${p.scanningPrinters ? 'Đang quét mạng Wi-Fi (:9100)...' : 'Quét mạng Wi-Fi tìm máy in (:9100)'}
+              </button>
+              ${(p.discoveredPrinters && p.discoveredPrinters.length > 0) ? `
+                <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+                  <span style="font-size:10.5px;color:var(--primary-dark);font-weight:700">Tìm thấy:</span>
+                  ${p.discoveredPrinters.map((dp) => `
+                    <button type="button" class="chip ${p.lanIp === dp.ip ? 'selected' : ''}" style="padding:3px 8px;font-size:10.5px" onclick="selectScannedPrinter('${escapeHtml(dp.ip)}', ${dp.port || 9100})">${escapeHtml(dp.ip)}:${dp.port || 9100}</button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
           <button type="button" id="btnTestLanConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             ${isDirect ? 'Kiểm tra &amp; Lưu kết nối LAN 9100' : 'Kiểm tra &amp; Lưu kết nối IP'}
@@ -4979,9 +5552,11 @@
       const p = state.printer;
       const specs = p.hardwareSpecs || {};
       const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
-      const previewUrl = p.previewTs
-        ? `${getPrintBridgeBase()}/last_printed_50x30.png?t=${p.previewTs}`
-        : `${getPrintBridgeBase()}/last_printed_50x30.png`;
+      const previewUrl = p.previewDataUrl
+        ? p.previewDataUrl
+        : (p.previewTs
+          ? `${getPrintBridgeBase()}/last_printed_50x30.png?t=${p.previewTs}`
+          : `${getPrintBridgeBase()}/last_printed_50x30.png`);
 
       const modeBadgeText = !p.connected
         ? 'CHƯA KẾT NỐI'
@@ -5101,6 +5676,11 @@
             Bước đẩy (${geom.feedMm} mm${geom.preset.isLabel ? ` = lề dưới ${geom.bottomMarginMm} mm + Gap ${geom.gapMm} mm • GS FF` : ''}): Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
           </div>
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
+          ${(!p.connected && !IS_NATIVE_APK && window.location.protocol === 'https:') ? `
+            <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=23" class="btn-primary" style="display:flex;width:100%;margin-top:7px;padding:7px 10px;font-size:11.5px;justify-content:center;text-decoration:none">
+              Mở POS qua Wi-Fi nội bộ (${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')})
+            </a>
+          ` : ''}
         </div>
 
         <div id="connectionModesSection" class="input-group" style="margin-bottom:8px">
@@ -5164,11 +5744,53 @@
               Đồng bộ ngay
             </button>
           </div>
-          ${state.cloudBridgeUrl ? `
-            <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
-              Cloud HTTPS Bridge: <code>${escapeHtml(state.cloudBridgeUrl)}</code>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:3px;word-break:break-all">
+            Wi-Fi LAN (Khi bật PC): <a href="${escapeHtml((state.lanBridgeUrl || 'http://192.168.1.86:8090').replace(/\/+$/, ''))}/?v=23" style="color:var(--primary-dark);font-weight:700"><code>${escapeHtml(state.lanBridgeUrl || 'http://192.168.1.86:8090')}/</code></a>
+          </div>
+          ${hasNativeAndroidPrinter() ? `
+            <div style="font-size:10px;color:#1b5e20;font-weight:700;margin-top:2px">
+              Chế độ Android Native Wi-Fi: In trực tiếp TCP 9100 không cần Laptop
             </div>
           ` : ''}
+        </div>
+
+        <div id="gdriveSyncCard" style="padding:9px 10px;border-radius:10px;margin-bottom:9px;background:#f5f8ff;border:1px solid #c5cae9;font-size:11px;line-height:1.45">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px">
+            <strong style="color:#1a237e;font-size:11.5px">Cloud Server &amp; Database Google Drive (24/7)</strong>
+            <span class="status-badge ${state.gdriveServerUrl ? 'badge-active' : 'badge-adjusted'}">${state.gdriveServerUrl ? 'ĐÃ KẾT NỐI DRIVE' : 'CHƯA GẮN LINK'}</span>
+          </div>
+          ${state.gdriveStatusText ? `<div style="font-size:10.5px;color:#283593;margin-bottom:5px">${escapeHtml(state.gdriveStatusText)}</div>` : ''}
+          ${(state.gdriveFolderUrl || state.gdriveSheetUrl) ? `
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px">
+              ${state.gdriveFolderUrl ? `<a href="${escapeHtml(state.gdriveFolderUrl)}" target="_blank" class="chip" style="padding:3px 8px;font-size:10.5px;text-decoration:none">Thư mục Google Drive</a>` : ''}
+              ${state.gdriveSheetUrl ? `<a href="${escapeHtml(state.gdriveSheetUrl)}" target="_blank" class="chip" style="padding:3px 8px;font-size:10.5px;text-decoration:none">Mở Google Sheets</a>` : ''}
+            </div>
+          ` : ''}
+          ${isAdmin() ? `
+            <div style="margin-bottom:6px">
+              <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">URL Google Drive Server (Apps Script Web App <code>/exec</code>)</div>
+              <input type="text" id="dlgGdriveUrlInput" class="input-field" style="padding:6px 8px;font-size:11px" value="${escapeHtml(state.gdriveServerUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" />
+            </div>
+            <div style="margin-bottom:7px">
+              <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">URL / ID Thư mục Google Drive mới (Tuỳ chọn)</div>
+              <input type="text" id="dlgGdriveFolderInput" class="input-field" style="padding:6px 8px;font-size:11px" value="${escapeHtml(state.gdriveFolderUrl || '')}" placeholder="https://drive.google.com/drive/folders/..." />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:5px">
+              <button type="button" id="btnSaveGdriveConfig" class="btn-tonal" style="justify-content:center;padding:6px 8px;font-size:11px" ${state.gdriveMigrating ? 'disabled' : ''} onclick="saveAndSyncGoogleDriveConfig()">
+                Lưu &amp; Đồng bộ
+              </button>
+              <button type="button" id="btnMigrateGdrive" class="btn-primary" style="justify-content:center;padding:6px 8px;font-size:11px" ${state.gdriveMigrating ? 'disabled' : ''} onclick="migrateAndSwitchGoogleDrive()">
+                ${state.gdriveMigrating ? 'Đang chuyển...' : 'Chuyển sang Drive mới'}
+              </button>
+            </div>
+            <button type="button" class="btn-text" style="width:100%;justify-content:center;font-size:10.5px;padding:3px;color:#1a237e" onclick="openGoogleDriveSetupGuide()">
+              Hướng dẫn tạo / đổi Google Drive Server (1 phút) &amp; Lấy mã .gs
+            </button>
+          ` : `
+            <div style="font-size:10.5px;color:var(--text-muted)">
+              ${state.gdriveServerUrl ? `Server đang dùng: <code>${escapeHtml(state.gdriveServerUrl)}</code>` : 'Admin chưa gắn URL Google Drive Server.'}
+            </div>
+          `}
         </div>
 
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
@@ -5177,14 +5799,184 @@
         </div>`;
     }
 
+    async function saveAndSyncGoogleDriveConfig() {
+      if (!isAdmin()) return;
+      const urlEl = document.getElementById('dlgGdriveUrlInput');
+      const folderEl = document.getElementById('dlgGdriveFolderInput');
+      const nextUrl = String(urlEl ? urlEl.value : '').trim();
+      const nextFolder = String(folderEl ? folderEl.value : '').trim();
+      if (nextUrl && !nextUrl.startsWith('https://script.google.com/')) {
+        showSnackbar('URL Google Drive Server phải bắt đầu bằng https://script.google.com/');
+        return;
+      }
+      state.gdriveServerUrl = nextUrl;
+      state.gdriveFolderUrl = nextFolder;
+      localStorage.setItem(STORAGE_KEYS.gdriveServerUrl, nextUrl);
+      localStorage.setItem(STORAGE_KEYS.gdriveFolderUrl, nextFolder);
+
+      try {
+        await fetchPrintBridge('/api/gdrive/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            gdriveServerUrl: nextUrl,
+            gdriveFolderUrl: nextFolder,
+            syncNow: true,
+          }),
+        }, 5000);
+      } catch (_) {}
+
+      const syncRes = await syncFullDatabaseWithServer({ initial: false });
+      if (syncRes && syncRes.ok) {
+        showSnackbar(`Đã lưu & đồng bộ Google Drive (${state.salesRecords.length} đơn DB)`);
+      } else {
+        showSnackbar(nextUrl ? 'Đã lưu URL Google Drive (chưa kết nối tới Google Drive, kiểm tra quyền Anyone)' : 'Đã xoá URL Google Drive');
+      }
+      if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+        renderPrinterDialogContent();
+      }
+    }
+
+    async function migrateAndSwitchGoogleDrive() {
+      if (!isAdmin()) return;
+      const urlEl = document.getElementById('dlgGdriveUrlInput');
+      const folderEl = document.getElementById('dlgGdriveFolderInput');
+      const newUrl = String(urlEl ? urlEl.value : '').trim();
+      const newFolder = String(folderEl ? folderEl.value : '').trim();
+      const oldUrl = String(state.gdriveServerUrl || '').trim();
+
+      if (!newUrl || !newUrl.startsWith('https://script.google.com/')) {
+        showSnackbar('Nhập URL Google Drive Server mới (https://script.google.com/.../exec) trước khi chuyển');
+        return;
+      }
+
+      state.gdriveMigrating = true;
+      renderPrinterDialogContent();
+
+      try {
+        // Bước 1: Đồng bộ dữ liệu đầy đủ nhất từ Google Drive cũ + PC Server
+        await syncFullDatabaseWithServer({ initial: false });
+        const expectedSalesCount = state.salesRecords.length;
+
+        // Bước 2: Đẩy toàn bộ DB + cấu hình sang Google Drive mới (kèm folder mới nếu có)
+        const migratePayload = {
+          action: 'sync',
+          folderUrl: newFolder,
+          fullMigration: true,
+          replaceMenu: true,
+          replaceUsers: true,
+          salesRecords: state.salesRecords,
+          auditLogs: state.auditLogs,
+          deletedSaleIds: state.deletedSaleIds,
+          drinks: state.drinks,
+          toppings: state.toppings,
+          users: state.users,
+          accounts: state.accountSettings,
+          defaultPrinter: serializePrinterConfig(),
+        };
+        const migratedRes = await syncWithGoogleDriveServer(migratePayload, newUrl, 0);
+        if (!migratedRes || !migratedRes.ok) {
+          throw new Error('Không thể ghi dữ liệu sang Google Drive mới. Kiểm tra Deploy Web App quyền "Anyone".');
+        }
+        const remoteSalesLen = Array.isArray(migratedRes.salesRecords) ? migratedRes.salesRecords.length : 0;
+        if (remoteSalesLen < expectedSalesCount) {
+          throw new Error(`Số đơn đồng bộ chưa khớp (${remoteSalesLen}/${expectedSalesCount}).`);
+        }
+
+        // Bước 3: Gắn redirect trên Google Drive cũ nếu khác URL mới để thiết bị khác tự chuyển theo
+        if (oldUrl && oldUrl !== newUrl && oldUrl.startsWith('https://script.google.com/')) {
+          try {
+            await fetch(oldUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                action: 'set_redirect',
+                redirectGdriveUrl: newUrl,
+              }),
+              redirect: 'follow',
+            });
+          } catch (_) {}
+        }
+
+        // Bước 4: Cập nhật state + localStorage + PC server bridge_config.json / gh-pages
+        state.gdriveServerUrl = newUrl;
+        if (migratedRes.gdriveFolderUrl) state.gdriveFolderUrl = String(migratedRes.gdriveFolderUrl);
+        else if (newFolder) state.gdriveFolderUrl = newFolder;
+        if (migratedRes.sheetUrl) state.gdriveSheetUrl = String(migratedRes.sheetUrl);
+
+        localStorage.setItem(STORAGE_KEYS.gdriveServerUrl, state.gdriveServerUrl);
+        localStorage.setItem(STORAGE_KEYS.gdriveFolderUrl, state.gdriveFolderUrl);
+        localStorage.setItem(STORAGE_KEYS.gdriveSheetUrl, state.gdriveSheetUrl);
+
+        applySyncedDatabasePayload(migratedRes, { replaceMenu: true, replaceUsers: true });
+        saveStorage(null);
+
+        try {
+          await fetchPrintBridge('/api/gdrive/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              gdriveServerUrl: state.gdriveServerUrl,
+              gdriveFolderUrl: state.gdriveFolderUrl,
+              gdriveSheetUrl: state.gdriveSheetUrl,
+              fullMigration: false,
+              syncNow: false,
+            }),
+          }, 5000);
+        } catch (_) {}
+
+        showSnackbar(`Đã chuyển toàn bộ ${remoteSalesLen} đơn, ${state.drinks.length} món & ${state.users.length} tài khoản sang Google Drive mới!`);
+      } catch (err) {
+        showSnackbar(`Lỗi chuyển Google Drive: ${err.message || err}`);
+      } finally {
+        state.gdriveMigrating = false;
+        if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
+          renderPrinterDialogContent();
+        }
+      }
+    }
+
+    function openGoogleDriveSetupGuide() {
+      document.getElementById('editDialogContent').innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <h3 style="font-size:15px;font-weight:800">Thiết Lập Google Drive Server (1 phút)</h3>
+          <button class="icon-btn" style="width:30px;height:30px" onclick="renderPrinterDialogContent()">
+            <span class="material-symbols-rounded" style="font-size:20px">close</span>
+          </button>
+        </div>
+        <div class="guide-step"><strong>Bước 1:</strong> Bấm nút bên dưới để sao chép toàn bộ mã <code>google_drive_server.gs</code>.</div>
+        <button type="button" class="btn-primary" style="width:100%;margin-bottom:8px;padding:8px 12px;font-size:12px" onclick="copyGoogleDriveScriptCode()">
+          Sao chép mã google_drive_server.gs
+        </button>
+        <div class="guide-step"><strong>Bước 2:</strong> Mở <a href="https://script.google.com/home/start" target="_blank" style="color:var(--primary-dark);font-weight:700">script.google.com</a> → <strong>New project (Dự án mới)</strong> → xóa hết code cũ và dán vào → bấm <strong>Lưu (Ctrl+S)</strong>.</div>
+        <div class="guide-step"><strong>Bước 3:</strong> Bấm <strong>Deploy → New deployment</strong> → chọn loại <strong>Web app</strong>:<br/>• Execute as: <strong>Me (Tài khoản của bạn)</strong><br/>• Who has access: <strong>Anyone (Bất kỳ ai)</strong><br/>Bấm Deploy &amp; cấp quyền Drive/Sheets.</div>
+        <div class="guide-step"><strong>Bước 4:</strong> Copy đường dẫn Web app (dạng <code>https://script.google.com/macros/s/.../exec</code>), quay lại dán vào ô <strong>URL Google Drive Server</strong> rồi bấm <strong>Chuyển sang Drive mới</strong>.</div>
+        <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
+          Quay lại Cấu Hình Server &amp; Máy In
+        </button>`;
+    }
+
+    async function copyGoogleDriveScriptCode() {
+      try {
+        const res = await fetch(`./google_drive_server.gs?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const code = await res.text();
+        await navigator.clipboard.writeText(code);
+        showSnackbar('Đã sao chép toàn bộ mã google_drive_server.gs vào clipboard!');
+      } catch (err) {
+        showSnackbar(`Mở file web_preview/google_drive_server.gs để copy (${err.message || err})`);
+      }
+    }
+
     async function manualFullSyncNow() {
       await discoverRemoteBridgeUrl();
       const dbRes = await syncFullDatabaseWithServer({ initial: false });
       const ok = await checkPrinterStatus(true);
       if (dbRes && dbRes.ok) {
-        showSnackbar(`Đã đồng bộ DB (${state.salesRecords.length} đơn, ${state.users.length} tài khoản)${ok ? ' & kết nối máy in' : ''}`);
+        const cloudTag = dbRes.storageMode === 'google_drive' ? ' qua Google Drive' : '';
+        showSnackbar(`Đã đồng bộ DB${cloudTag} (${state.salesRecords.length} đơn, ${state.users.length} tài khoản)${ok ? ' & kết nối máy in' : ''}`);
       } else {
-        showSnackbar('Chưa kết nối được máy chủ đồng bộ trên PC');
+        showSnackbar('Chưa kết nối được Google Drive hoặc Server đồng bộ trên PC');
       }
       if (document.getElementById('editDialogOverlay')?.classList.contains('open')) {
         renderPrinterDialogContent();

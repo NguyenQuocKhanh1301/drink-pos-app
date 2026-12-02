@@ -4,14 +4,18 @@
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v22`)
+## 1. Tổng quan & Trạng thái hiện tại (`v23`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
 - **GitHub & Live Web:** `https://github.com/NguyenQuocKhanh1301/drink-pos-app` → `https://nguyenquockhanh1301.github.io/drink-pos-app/` (nhánh `gh-pages`, deploy từ `web_preview/`)
-- **Kiến trúc Wi-Fi LAN trực tiếp (`v22` — không phụ thuộc Cloudflare):**
-  - **PC Server trung tâm (`web_preview/usb_print_server.py`, cổng `8090`):** Phục vụ web/PWA (`web_preview/`), lưu DB tập trung (`pos_shared_db.json`, `pos_account_settings.json`), quét dải `/24` và gửi lệnh in RAW tới máy in (`LAN TCP 9100` hoặc `USB`).
-  - **Mọi thiết bị cùng Wi-Fi (`Zinroom_5Ghz`, `192.168.1.x`):** Mở `http://192.168.1.86:8090` (hoặc `https://nguyenquockhanh1301.github.io/drink-pos-app/?v=22` trên PC; trên điện thoại nếu mở HTTPS không nối được bridge thì `maybeRedirectToWifiLanBridge()` tự dò & chuyển sang URL Wi-Fi LAN).
-  - *Lưu ý vận hành:* Vì PC đang đóng vai trò máy chủ `8090`, khi tắt laptop thì đồng bộ & in từ thiết bị khác tạm dừng (mỗi máy vẫn lưu tạm `localStorage` và tự gộp lên server khi PC bật lại).
+- **Kiến trúc Google Drive Cloud Server 24/7 + In Wi-Fi Trực tiếp (`v23`):**
+  - **Google Apps Script Server 24/7 ([`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)):**
+    - Web App `/exec`: `https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec`
+    - Thư mục Drive (`POS_Ban_Nuoc_Database`): `https://drive.google.com/drive/folders/1SXjIdH7wh4-53CZdn0OXBxWtlHgBR97B`
+    - Google Sheets (`POS_Don_Hang_Thong_Ke` 4 tab `Don_Hang`, `Nhat_Ky_Audit`, `Menu_Gia`, `Nhan_Vien`): `https://docs.google.com/spreadsheets/d/1kr279JcSAxT4WYHH_bfUecOjvKg37L06TWtCWoVOg_U/edit`
+    - Lưu `pos_shared_db.json` + đồng bộ bảng Google Sheets, chạy 24/7 không phụ thuộc Laptop. Hỗ trợ đổi URL / thư mục Google Drive mới và tự redirect (`redirectGdriveUrl`) từ Drive cũ sang Drive mới.
+  - **App Android APK (`POS_Ban_Nuoc.apk`):** Tích hợp sẵn cầu nối native `window.AndroidPosNative` (`MainActivity.java`) + bộ render tem Canvas (`renderClientTicketAndPacket`) → quét mạng `/24` & gửi lệnh in RAW TCP `9100` thẳng tới `192.168.1.111:9100` **không cần bật Laptop**.
+  - **PC Server (`web_preview/usb_print_server.py`, cổng `8090`):** Phục vụ web/PWA nội bộ, đồng bộ chéo với Google Drive và làm cầu nối in qua mạng LAN (`9100`) hoặc `USB` cho trình duyệt Web/iOS Safari.
 
 ---
 
@@ -73,18 +77,21 @@
 - **Quản lý Nhân viên (`renderStaffAccountsScreen`, nút FAB `Tạo nhân viên`):**
   - `openCreateStaffDialog` / `saveCreateStaffDialog`, khóa/mở khóa (`toggleStaffActive`), xóa tài khoản (`deleteStaffUser`) — đồng bộ ngay lên server với cờ `replaceUsers: true`.
 
-### Workflow 6: Kết nối Máy in Wi-Fi LAN / USB, Quét Mạng & Đồng bộ 2 chiều
-1. **Khởi động & Đồng bộ nền (`bootSync`):**
-   - Chạy `discoverRemoteBridgeUrl()` đọc `./bridge_config.json?t=...` → lấy `lanUrl` (mặc định `http://192.168.1.86:8090`) và xóa cache `trycloudflare.com` cũ nếu rỗng.
-   - Gọi `syncFullDatabaseWithServer({ initial: true })` và tự động đồng bộ lại mỗi **10 giây** (`setInterval`) khi tab đang mở (`!document.hidden`), hoặc ngay lập tức khi bấm tab / nút **Đồng bộ ngay (`manualFullSyncNow`)**.
-2. **Thứ tự tìm cầu nối (`getPrintBridgeCandidates` + `fetchPrintBridge`):**
-   - Ưu tiên `window.location.origin` (nếu đang mở cổng `8090` / IP LAN) → `http://localhost:8090` → `http://127.0.0.1:8090` → `state.lanBridgeUrl` (`http://192.168.1.86:8090`).
-   - Nếu gặp lỗi HTTP `>= 500` hoặc lỗi mạng trên candidate cũ, tự động loại khỏi `activeBridgeBase` và thử tiếp các địa chỉ sau.
-   - Trên di động mở HTTPS bị Mixed Content chặn `fetch`, `maybeRedirectToWifiLanBridge()` dò `last_printed_50x30.png` để chuyển sang `http://192.168.1.86:8090/?v=22`, đồng thời hộp thoại **Kết nối ĐT (`openInstallDialog`)** tạo mã QR Wi-Fi nội bộ + link tải `POS_Ban_Nuoc.apk`.
-3. **Quét máy in & In tem (`scanWifiPrinters` & `printOrderRecords`):**
-   - 3 chế độ kết nối: `USB`, `IP Wi-Fi (:8090 LAN_BRIDGE)`, `IP LAN (:9100 LAN_DIRECT)`.
-   - Bấm **Quét mạng Wi-Fi tìm máy in (:9100)** (`scanWifiPrinters` → `/api/printer/scan`) để server quét nhanh `/24` bằng `ThreadPoolExecutor(64)` và tự điền IP máy in tìm thấy (`192.168.1.111:9100`).
-   - Khi in nhiều ly trong 1 đơn (`quantity > 1`), `usb_print_server.py` render từng tem bitmap (`render_ticket_bitmap`), đánh số ly (`idx/total_orders`), xuất `last_printed_50x30.png` xem trước và gửi RAW TCP `9100` hoặc USB.
+### Workflow 6: Đồng bộ Google Drive 24/7, Đổi/Di chuyển Drive & In Wi-Fi LAN / Native APK
+1. **Khởi động & Đồng bộ 2 chiều (`bootSync` + `syncFullDatabaseWithServer`):**
+   - Gọi `discoverRemoteBridgeUrl()` đọc `bridge_config.json` (khi dùng web HTTP/HTTPS) và dùng `DEFAULT_GDRIVE_SERVER_URL` gắn sẵn trong App/APK.
+   - Chạy song song **Google Drive (`syncWithGoogleDriveServer`, POST `Content-Type: text/plain;charset=utf-8`)** và **PC LAN (`/api/db/sync`)**, hợp nhất qua `applySyncedDatabasePayload()`. Nếu Google Drive cũ trả `redirectGdriveUrl`, client tự động cập nhật sang URL Google Drive mới và đồng bộ tiếp.
+   - Tự động đồng bộ mỗi **10 giây** (`setInterval`) khi app mở hoặc ngay khi bấm tab / nút **Đồng bộ ngay (`manualFullSyncNow`)**.
+2. **Thay đổi URL Google Drive & Chuyển toàn bộ dữ liệu sang Google Drive mới (chỉ Admin):**
+   - Trong hộp thoại Cấu hình Server & Máy in → thẻ **Cloud Server & Database Google Drive (24/7)**: Admin nhập `URL Google Drive Server` (`/exec`) hoặc `URL / ID Thư mục Google Drive mới`.
+   - Bấm **Chuyển sang Drive mới (`migrateAndSwitchGoogleDrive`)**:
+     1. Kéo bản DB mới nhất từ Google Drive cũ + PC Server.
+     2. Đẩy toàn bộ snapshot (`fullMigration: true`, `replaceMenu: true`, `replaceUsers: true`) sang Google Drive mới, xác minh số đơn trùng khớp, tự tạo `pos_shared_db.json` + Google Sheets mới.
+     3. Gửi `{ action: 'set_redirect', redirectGdriveUrl: newUrl }` về Google Drive cũ để mọi điện thoại khác tự chuyển theo.
+     4. Cập nhật `/api/gdrive/config` trên PC (`bridge_config.json` + tự đẩy `origin/gh-pages`).
+3. **In Wi-Fi không cần Laptop (Android APK) & In qua Cầu nối (Web/iOS/PC):**
+   - **Trên Android APK (`POS_Ban_Nuoc.apk`):** Khi ở chế độ `LAN_DIRECT`, `checkPrinterStatus()`, `scanWifiPrinters()`, `printOrderRecords()` và `feedOneLabel()` render tem qua Canvas (`renderClientTicketAndPacket`) rồi gọi trực tiếp `window.AndroidPosNative` (`checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64`) tới `192.168.1.111:9100`.
+   - **Trên Trình duyệt Web / iOS / PC:** Dùng `fetchPrintBridge()` qua `localhost:8090` hoặc `state.lanBridgeUrl` (`usb_print_server.py`) để quét `/24` & gửi RAW TCP `9100` / `USB`; nếu di động mở HTTPS bị Mixed Content chặn thì `maybeRedirectToWifiLanBridge()` dò chuyển sang URL Wi-Fi LAN (`?v=23`), và `openInstallDialog()` hiển thị mã QR Wi-Fi + link tải APK.
 
 ---
 
@@ -110,55 +117,47 @@
   - Vùng in: **`44 × 14 mm`** (`352 × 112 dots`, giữ chữ trong `y <= 105px` để vừa gọn 1 tem).
   - Lề trái: **`22 mm`** (`176 dots`) | Bước đẩy: **`18 mm` (`FEED mặc định • GS FF`)** | Khe hở: **`2 mm`**.
   - Các khổ khác trong `PAPER_PRESETS`: `40x30`, `50x40`, `35x22`, `K58` (cuộn 58mm), `K80` (cuộn 80mm); hỗ trợ cả **`ESCPOS`** và **`TSPL`**.
-- **`SPEC_SCHEMA_VERSION = 22`** (đồng bộ ở cả `index.html` & `usb_print_server.py`): Tự động reset `customSpecs` lỗi thời ở trình duyệt cũ.
+- **`SPEC_SCHEMA_VERSION = 23`** (đồng bộ ở cả `index.html` & `usb_print_server.py`): Tự động reset `customSpecs` lỗi thời ở trình duyệt cũ.
 
 ---
 
 ## 5. Bản đồ File & Dòng code Chính xác
 
-### A. Web App & PWA (`web_preview/`) — Bản chính đang chạy thực tế
-1. **[`web_preview/index.html`](web_preview/index.html)** (~5.377 dòng, single-file HTML/CSS/JS):
-   - `L994–1141`: `STORAGE_KEYS`, `SPEC_SCHEMA_VERSION = 22`, `MENU_CATEGORIES` (7), `DEFAULT_DRINKS` (70), `DEFAULT_TOPPINGS` (13), `ADJUSTMENT_REASONS`, `DEFAULT_ADMIN`
-   - `L1149–1369`: `state`, `PAPER_PRESETS`, `computeDefaultGeometry()`, `serializePrinterConfig()`, `applyPrinterConfigObject()`
-   - `L1370–1709`: `discoverRemoteBridgeUrl()`, `getPrintBridgeCandidates()`, `fetchAccountSettingsFromServer()`, `syncAccountSettingsToServer()`, `syncFullDatabaseWithServer()`, `applyAccountSettingsForUser()`
-   - `L1710–1875`: `loadStorage()`, `saveStorage()`, `resetAllData()`, format tiền/ngày, `showSnackbar()`
-   - `L1876–1942`: Auth & RBAC (`handleLoginSubmit`, `logoutUser`, `switchTab`)
-   - `L1943–2072`: Engine Báo cáo (`getPeriodMeta`, `aggregateReportsInRange`, `combineTopDrinks`)
-   - `L2073–2234`: `render()` (AppBar, phân quyền 5 tab vs 2 tab) & `renderLoginScreen()`
-   - `L2235–2537`: Tab `0` — `renderPosScreen()` (lọc danh mục, tìm kiếm, chọn khách & PT thanh toán, thanh giỏ hàng)
-   - `L2538–2624`: Tab `1` — `renderMenuPriceScreen()` (chỉ Admin)
-   - `L2625–2913`: Tab `2` — `renderHistoryScreen()` (In cho tất cả; `openAdminEditDbDialog`, `openAdminDeleteDbDialog` chỉ Admin)
-   - `L2914–3510`: Tab `3` & `4` — `renderReportsScreen()`, `renderCompareCard()`, `renderStaffAccountsScreen()`, chi tiết/xóa đơn theo kỳ
-   - `L3511–3815`: Bottom sheet chọn món (`openCustomizeSheet`), **sửa món ngay trong giỏ** (`openEditCartItemSheet`, `saveCartItemEdit`, `removeCartItemFromSheet`), lưu giỏ (`saveCartToDatabase`)
-   - `L3816–4109`: **Kiểm toán Plan 1** (`openSessionOrdersSheet`, `openModifyOrderSheet`, `confirmModifyOrder`, `openVoidOrderDialog`, `confirmVoidOrder`)
-   - `L4110–4303`: CRUD Nhân viên (`openCreateStaffDialog`), CRUD Đồ uống & Topping (`openDrinkDialog`, `openToppingDialog`)
-   - `L4304–4540`: Bộ sinh SVG QR Code thuần JS (`buildQrSvg`) & `openInstallDialog()` (QR Wi-Fi LAN + Link HTTPS + APK)
-   - `L4541–5377`: `maybeRedirectToWifiLanBridge()`, `fetchPrintBridge()`, `checkPrinterStatus()`, `printOrderRecords()`, `scanWifiPrinters()`, `renderModeConfigPanelHtml()`, `renderPrinterDialogContent()`, `manualFullSyncNow()`, `bootSync()` (interval `10s`)
+### A. Cloud Server, Web App & PWA (`web_preview/`) — Bản chính đang chạy thực tế
+1. **[`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)** (~475 dòng, Google Apps Script):
+   - `getOrCreateFolder()`, `getOrCreateDbFile()`, `mergeDatabase()` (LockService, tombstone `deletedSaleIds`, merge `salesRecords`/`auditLogs`/`drinks`/`toppings`/`users`/`accounts`), `syncSpreadsheetSnapshot()` (4 sheet tabs), `doGet()`, `doPost()` (hỗ trợ `sync`, `set_redirect`, `folderUrl`).
 
-2. **[`web_preview/usb_print_server.py`](web_preview/usb_print_server.py)** (~1.660 dòng, Python HTTP + Print + Sync Server):
-   - `L34–160`: `PORT = 8090`, đường dẫn JSON/PNG, `SPEC_SCHEMA_VERSION = 22`, `HARDWARE_SPECS`, `PAPER_PRESETS`
-   - `L237–368`: `get_local_lan_ips()`, `test_tcp_printer()`, `write_raw_tcp()`, USB raw Windows API (`find_usb_printer_path()`, `write_raw_usb()`)
-   - `L378–792`: `resolve_paper_geometry()`, `render_ticket_bitmap()` (Windows GDI), `save_preview_png()`, `build_escpos_packet()`, `build_tspl_packet()`
-   - `L793–929`: `normalize_printer_settings()`, quản lý lưu trữ `pos_account_settings.json`
-   - `L930–1085`: `get_bridge_config()`, `_save_wifi_bridge_config()`, `_publish_bridge_config_to_gh_pages()`, `scan_lan_printers()`
-   - `L1086–1245`: Quản lý `pos_shared_db.json` & thuật toán gộp `_merge_shared_db_locked()`
-   - `L1246–1642`: `PosPrintRequestHandler` (headers CORS + `Access-Control-Allow-Private-Network: true`, `do_GET`, `do_POST`)
-   - `L1644–1660`: `main()` — chạy `ReusableThreadingHTTPServer` (`0.0.0.0:8090`) + khởi tạo thread cập nhật `bridge_config.json`
+2. **[`web_preview/index.html`](web_preview/index.html)** (~6.015 dòng, single-file HTML/CSS/JS):
+   - `L994–1150`: `STORAGE_KEYS`, `DEFAULT_GDRIVE_SERVER_URL`, `SPEC_SCHEMA_VERSION = 23`, `MENU_CATEGORIES` (7), `DEFAULT_DRINKS` (70), `DEFAULT_TOPPINGS` (13), `ADJUSTMENT_REASONS`, `DEFAULT_ADMIN`
+   - `L1150–1385`: `state`, `PAPER_PRESETS`, `computeDefaultGeometry()`, `serializePrinterConfig()`, `applyPrinterConfigObject()`
+   - `L1386–1845`: `_applyBridgeConfigMetadata()`, `discoverRemoteBridgeUrl()`, `getPrintBridgeCandidates()`, `fetchAccountSettingsFromServer()`, `syncAccountSettingsToServer()`, `syncWithGoogleDriveServer()`, `applySyncedDatabasePayload()`, `syncFullDatabaseWithServer()`, `applyAccountSettingsForUser()`
+   - `L1845–2010`: `loadStorage()`, `saveStorage()`, `resetAllData()`, format tiền/ngày, `showSnackbar()`
+   - `L2010–2080`: Auth & RBAC (`handleLoginSubmit`, `logoutUser`, `switchTab`)
+   - `L2080–2210`: Engine Báo cáo (`getPeriodMeta`, `aggregateReportsInRange`, `combineTopDrinks`)
+   - `L2210–3650`: `render()`, `renderLoginScreen()`, `renderPosScreen()`, `renderMenuPriceScreen()`, `renderHistoryScreen()`, `renderReportsScreen()`, `renderStaffAccountsScreen()`
+   - `L3650–4450`: Bottom sheet chọn món & **sửa món trong giỏ** (`openEditCartItemSheet`, `saveCartItemEdit`), **Kiểm toán Plan 1** (`openModifyOrderSheet`, `confirmModifyOrder`, `confirmVoidOrder`), CRUD Nhân viên / Menu
+   - `L4450–4675`: Bộ sinh QR Code (`buildQrSvg`), `openInstallDialog()` (QR Wi-Fi + Link HTTPS + APK)
+   - `L4675–5200`: `fetchPrintBridge()`, `hasNativeAndroidPrinter()`, `renderClientTicketAndPacket()` (Canvas + ESC/POS + TSPL), `checkPrinterStatus()`, `printOrderRecords()`, `feedOneLabel()`, `scanWifiPrinters()`
+   - `L5200–6015`: `renderModeConfigPanelHtml()`, `renderPrinterDialogContent()`, thẻ **Cloud Server & Google Drive** (`saveAndSyncGoogleDriveConfig`, `migrateAndSwitchGoogleDrive`, `openGoogleDriveSetupGuide`), `manualFullSyncNow()`, `bootSync()` (interval `10s`)
 
-3. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v22'`, Network-first, bypass `/api/` & `bridge_config.json`)
-   - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Cấu hình Wi-Fi LAN (`lanUrl`, `printerIp: "192.168.1.111"`, `mode: "wifi_lan_direct"`)
+3. **[`web_preview/usb_print_server.py`](web_preview/usb_print_server.py)** (~1.845 dòng, Python HTTP + Print + Sync Server):
+   - `L35–165`: `PORT = 8090`, `DEFAULT_GDRIVE_SERVER_URL`, `SPEC_SCHEMA_VERSION = 23`, `HARDWARE_SPECS`, `PAPER_PRESETS`
+   - `L240–370`: `get_local_lan_ips()`, `test_tcp_printer()`, `write_raw_tcp()`, USB raw I/O
+   - `L380–795`: `resolve_paper_geometry()`, `render_ticket_bitmap()`, `build_escpos_packet()`, `build_tspl_packet()`
+   - `L930–1240`: `get_bridge_config()`, `_save_wifi_bridge_config()`, `_sync_local_db_with_gdrive()`, `_publish_bridge_config_to_gh_pages()`, `scan_lan_printers()`
+   - `L1245–1415`: `_merge_shared_db_locked()`
+   - `L1420–1825`: `PosPrintRequestHandler` (`/api/gdrive/config`, `/api/db/sync`, `/api/printer/scan`, `/api/printer/status`, `/api/account/settings`, `/api/printer/print`, `/api/printer/feed`)
+   - `L1831–1845`: `main()`
+
+4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23'`, Network-first, bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
    - File runtime cục bộ (đã `.gitignore`): `pos_shared_db.json`, `pos_account_settings.json`, `print_server.log`, `last_printed_50x30.png`
 
-### B. Flutter & Android APK (`lib/`, `android_apk_src/`, `test/`)
-- **Lưu ý môi trường:** Máy này **không cài Flutter SDK** (`flutter test` không chạy cục bộ được). File `POS_Ban_Nuoc.apk` (ở gốc repo & `web_preview/POS_Ban_Nuoc.apk`) được build từ wrapper WebView Android trong `android_apk_src/` (đóng gói `android_apk_src/assets/index.html`, căn chỉnh & ký bằng `zipalign`/`apksigner`).
-- Mã nguồn Flutter & test đối xứng:
-  - `lib/main.dart` (`DrinkPosApp`, `MainShellPage`), `lib/config/cloud_config.dart`
-  - `lib/models/`: `app_user.dart`, `drink.dart`, `topping.dart`, `sale_record.dart`, `order_audit_log.dart`, `report_models.dart` (`ReportAggregator`)
-  - `lib/screens/`: `login_screen.dart`, `pos_order_screen.dart`, `menu_price_screen.dart`, `sales_history_screen.dart`, `reports_screen.dart`, `staff_accounts_screen.dart`
-  - `lib/services/`: `database_service.dart`, `printer_service.dart`
-  - `test/pos_logic_test.dart`, `supabase_schema.sql`, `.github/workflows/build_apk.yml`
+### B. Android Native APK Wrapper (`android_apk_src/`) & Flutter (`lib/`, `test/`)
+- **[`android_apk_src/src/com/drinkpos/app/MainActivity.java`](android_apk_src/src/com/drinkpos/app/MainActivity.java)**: WebView đóng gói `android_apk_src/assets/index.html` + `@JavascriptInterface AndroidPosBridge` (`window.AndroidPosNative` với `getLocalLanIps`, `checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64`), cho phép Android APK in Wi-Fi trực tiếp TCP `9100` không cần Laptop. Build & ký V1+V2 bằng `ecj` + `dx` + `aapt` + `zipalign` + `apksigner` (`drinkpos-release.jks`) thành `POS_Ban_Nuoc.apk` & `web_preview/POS_Ban_Nuoc.apk`.
+- **Lưu ý Flutter:** Máy này **không cài Flutter SDK** (`flutter test` không chạy cục bộ được). Code Flutter tham chiếu nằm tại `lib/main.dart`, `lib/models/`, `lib/screens/`, `lib/services/`, `test/pos_logic_test.dart`, `supabase_schema.sql`, `.github/workflows/build_apk.yml`.
 
 ---
 
@@ -166,12 +165,13 @@
 
 | Method | Endpoint | Chức năng |
 |---|---|---|
-| `GET` | `/api/printer/status?mode=...&lanIp=...&lanPort=...` | Kiểm tra USB / TCP `9100`, trả `localLanIps`, `lanUrl`, `hardwareSpecs`, `paperPresets` |
+| `GET` | `/api/printer/status?mode=...&lanIp=...&lanPort=...` | Kiểm tra USB / TCP `9100`, trả `localLanIps`, `lanUrl`, `gdriveServerUrl`, `hardwareSpecs`, `paperPresets` |
 | `GET` | `/api/printer/scan?port=9100` | Quét mạng Wi-Fi `/24` tìm máy in mở cổng `9100` |
 | `POST` | `/api/printer/print` | Render tem bitmap theo `paperSize`/`customSpecs` & gửi gói ESC/POS hoặc TSPL tới máy in |
 | `POST` | `/api/printer/feed` | Đẩy 1 tem căn mép (`GS FF` hoặc TSPL `FORMFEED`) |
 | `GET/POST` | `/api/account/settings` | Đọc / lưu cấu hình máy in riêng cho từng tài khoản (`@admin`, `@nv...`) & sync `users` |
-| `GET/POST` | `/api/db/sync` | Đồng bộ 2 chiều `salesRecords`, `auditLogs`, `deletedSaleIds`, `drinks`, `toppings`, `users`, `accounts` |
+| `GET/POST` | `/api/db/sync` | Đồng bộ 2 chiều DB & tự mirror ngầm lên Google Drive |
+| `GET/POST` | `/api/gdrive/config` | Đọc / lưu `gdriveServerUrl`, `gdriveFolderUrl`, đẩy `bridge_config.json` lên `gh-pages` & sync ngay với Drive |
 
 - **Kiểm tra server nền & kết nối máy in:**
   ```powershell
