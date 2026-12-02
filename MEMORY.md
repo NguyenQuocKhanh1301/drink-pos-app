@@ -89,9 +89,13 @@
      2. Đẩy toàn bộ snapshot (`fullMigration: true`, `replaceMenu: true`, `replaceUsers: true`) sang Google Drive mới, xác minh số đơn trùng khớp, tự tạo `pos_shared_db.json` + Google Sheets mới.
      3. Gửi `{ action: 'set_redirect', redirectGdriveUrl: newUrl }` về Google Drive cũ để mọi điện thoại khác tự chuyển theo.
      4. Cập nhật `/api/gdrive/config` trên PC (`bridge_config.json` + tự đẩy `origin/gh-pages`).
-3. **In Wi-Fi không cần Laptop (Android APK) & In qua Cầu nối (Web/iOS/PC):**
-   - **Trên Android APK (`POS_Ban_Nuoc.apk`):** Khi ở chế độ `LAN_DIRECT`, `checkPrinterStatus()`, `scanWifiPrinters()`, `printOrderRecords()` và `feedOneLabel()` render tem qua Canvas (`renderClientTicketAndPacket`) rồi gọi trực tiếp `window.AndroidPosNative` (`checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64`) tới `192.168.1.111:9100`.
-   - **Trên Trình duyệt Web / iOS / PC:** Dùng `fetchPrintBridge()` qua `localhost:8090` hoặc `state.lanBridgeUrl` (`usb_print_server.py`) để quét `/24` & gửi RAW TCP `9100` / `USB`; nếu di động mở HTTPS bị Mixed Content chặn thì `maybeRedirectToWifiLanBridge()` dò chuyển sang URL Wi-Fi LAN (`?v=23`), và `openInstallDialog()` hiển thị mã QR Wi-Fi + link tải APK.
+3. **Cài đặt máy in độc lập từng thiết bị (`v24.0`, `web_preview/index.html` & `android_apk_src/`):**
+   - Cấu hình máy in lưu **cố định trên từng thiết bị** (`localStorage` key `web_pos_device_printer_cfg_v2`), **không đồng bộ** qua tài khoản, Google Drive hay PC Server; cả Admin và Nhân viên đều tự chọn chế độ trên máy của mình.
+   - Chỉ gồm 3 chế độ chọn thủ công: **`NONE` (`Không in` — mặc định trên Web/iOS/Desktop mới mở)**, **`LAN_DIRECT` (`Wi-Fi / LAN (:9100)` — mặc định trên Android APK)**, **`USB` (`Cáp USB`)** — đã bỏ hoàn toàn chế độ trung gian `LAN_BRIDGE` (`:8090`) và nút/link chuyển hướng PC.
+   - **Trên Android APK (`POS_Ban_Nuoc.apk`):** `LAN_DIRECT` gọi `window.AndroidPosNative` (`checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64` TCP `9100`); `USB` gọi `window.AndroidPosNative` (`checkUsbPrinter`, `sendRawUsbBase64` USB Host OTG `UsbManager`).
+   - **Trên iPhone / iPad (`IS_IOS_DEVICE`):** Chế độ `Wi-Fi / LAN (:9100)` hỗ trợ `SHORTCUT` (`shortcuts://x-callback-url/run-shortcut?name=POSPrint` + `a-Shell mini` bắn thẳng TCP `9100`, kèm `openIosShortcutGuideDialog`) và `AIRPRINT` (`printTicketsViaSystemDialog` qua `@page` đúng kích thước tem).
+   - **Trên Windows / Mac Browser:** `USB` hỗ trợ **WebUSB** (`pairWebUsbPrinter`, `sendWebUsbBytes`) hoặc loopback `127.0.0.1:8090` trên chính máy đó; `LAN_DIRECT` thử loopback `127.0.0.1:8090` và dự phòng `window.print()`.
+   - Hộp thoại **Cài ĐT (`openInstallDialog`)** chỉ hiển thị QR/link Web Cloud (`https://nguyenquockhanh1301.github.io/drink-pos-app/`) và tải `POS_Ban_Nuoc.apk`.
 
 ---
 
@@ -150,13 +154,13 @@
    - `L1831–1845`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v23-5'`, Network-first, bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-0'`, Network-first, bypass `/api/` & `bridge_config.json`)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
    - File runtime cục bộ (đã `.gitignore`): `pos_shared_db.json`, `pos_account_settings.json`, `print_server.log`, `last_printed_50x30.png`
 
 ### B. Android Native APK Wrapper (`android_apk_src/`) & Flutter (`lib/`, `test/`)
-- **[`android_apk_src/src/com/drinkpos/app/MainActivity.java`](android_apk_src/src/com/drinkpos/app/MainActivity.java)**: WebView đóng gói `android_apk_src/assets/index.html` + `@JavascriptInterface AndroidPosBridge` (`window.AndroidPosNative` với `getLocalLanIps`, `checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64`), cho phép Android APK in Wi-Fi trực tiếp TCP `9100` không cần Laptop. Build & ký V1+V2 bằng `ecj` + `dx` + `aapt` + `zipalign` + `apksigner` (`drinkpos-release.jks`) thành `POS_Ban_Nuoc.apk` & `web_preview/POS_Ban_Nuoc.apk`.
+- **[`android_apk_src/src/com/drinkpos/app/MainActivity.java`](android_apk_src/src/com/drinkpos/app/MainActivity.java)**: WebView đóng gói `android_apk_src/assets/index.html` + `@JavascriptInterface AndroidPosBridge` (`window.AndroidPosNative` với `getLocalLanIps`, `checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64` cho Wi-Fi `:9100` và `checkUsbPrinter`, `sendRawUsbBase64` cho USB Host OTG), cho phép Android APK tự in độc lập không cần Laptop. Build & ký V1+V2 bằng `ecj` + `dx` + `aapt` + `zipalign` + `apksigner` (`drinkpos-release.jks`) thành `POS_Ban_Nuoc.apk` & `web_preview/POS_Ban_Nuoc.apk`.
 - **Lưu ý Flutter:** Máy này **không cài Flutter SDK** (`flutter test` không chạy cục bộ được). Code Flutter tham chiếu nằm tại `lib/main.dart`, `lib/models/`, `lib/screens/`, `lib/services/`, `test/pos_logic_test.dart`, `supabase_schema.sql`, `.github/workflows/build_apk.yml`.
 
 ---
