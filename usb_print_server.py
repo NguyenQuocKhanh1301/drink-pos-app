@@ -14,6 +14,7 @@ Exposes:
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import base64
 import ctypes
 from ctypes import wintypes
 from datetime import datetime
@@ -1693,7 +1694,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             })
             return
 
-        if clean_path not in ('/api/printer/print', '/api/printer/feed'):
+        if clean_path not in ('/api/printer/print', '/api/printer/feed', '/api/printer/raw'):
             self._send_json(404, {'ok': False, 'error': 'Not found'})
             return
 
@@ -1733,6 +1734,25 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             if connection_mode == 'LAN_DIRECT':
                 return write_raw_tcp(lan_ip, lan_port, packet_bytes)
             return write_raw_usb(dev_path, packet_bytes)
+
+        if clean_path == '/api/printer/raw':
+            try:
+                raw_b64 = str(payload.get('rawBase64') or '').strip()
+                if not raw_b64:
+                    self._send_json(400, {'ok': False, 'error': 'Thiếu dữ liệu rawBase64 để in'})
+                    return
+                raw_bytes = base64.b64decode(raw_b64)
+                bytes_written = send_packet(raw_bytes)
+                self._send_json(200, {
+                    'ok': True,
+                    'action': 'raw',
+                    'connectionMode': connection_mode,
+                    'target': target,
+                    'bytesWritten': bytes_written,
+                })
+            except Exception as exc:
+                self._send_json(500, {'ok': False, 'error': str(exc)})
+            return
 
         command = str(payload.get('command') or 'ESCPOS').upper()
         paper_key = str(payload.get('paperSize') or '50x30')
@@ -1842,6 +1862,17 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
 
+class DualStackThreadingHTTPServer(ReusableThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except Exception:
+            pass
+        return super().server_bind()
+
+
 def main():
     if sys.stdout is None or sys.stderr is None:
         log_path = os.path.join(WEB_DIR, 'print_server.log')
@@ -1851,9 +1882,14 @@ def main():
         if sys.stderr is None:
             sys.stderr = log_f
     handler = functools.partial(PosPrintRequestHandler, directory=WEB_DIR)
-    server = ReusableThreadingHTTPServer(('0.0.0.0', PORT), handler)
+    try:
+        server = DualStackThreadingHTTPServer(('::', PORT), handler)
+        bind_desc = f'http://[::]:{PORT}'
+    except Exception:
+        server = ReusableThreadingHTTPServer(('0.0.0.0', PORT), handler)
+        bind_desc = f'http://0.0.0.0:{PORT}'
     threading.Thread(target=_update_wifi_lan_bridge_config, args=(PORT,), daemon=True).start()
-    print(f'POS USB Print Server running on http://0.0.0.0:{PORT} (dir={WEB_DIR})', flush=True)
+    print(f'POS USB Print Server running on {bind_desc} (dir={WEB_DIR})', flush=True)
     server.serve_forever()
 
 
