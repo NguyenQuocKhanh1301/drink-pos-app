@@ -1,7 +1,7 @@
 {
   "httpsBridgeUrl": "",
-  "lanUrl": "http://192.168.100.206:8090",
-  "lanIp": "192.168.100.206",
+  "lanUrl": "http://192.168.0.104:8090",
+  "lanIp": "192.168.0.104",
   "lanPort": 8090,
   "printerIp": "192.168.1.111",
   "printerPort": 9100,
@@ -9,5 +9,5 @@
   "gdriveServerUrl": "https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec",
   "gdriveFolderUrl": "https://drive.google.com/drive/folders/1SXjIdH7wh4-53CZdn0OXBxWtlHgBR97B",
   "gdriveSheetUrl": "https://docs.google.com/spreadsheets/d/1kr279JcSAxT4WYHH_bfUecOjvKg37L06TWtCWoVOg_U/edit",
-  "updatedAt": "2026-12-02T14:54:14+07:00"
+  "updatedAt": "2026-12-03T17:22:28+07:00"
 }

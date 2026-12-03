@@ -1,4 +1,4 @@
-const CACHE_NAME = 'drink-pos-pwa-v24-2';
+const CACHE_NAME = 'drink-pos-pwa-v24-3';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

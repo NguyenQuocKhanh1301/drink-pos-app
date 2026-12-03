@@ -4,11 +4,26 @@
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v23`)
+## 0. Quy tắc Bắt buộc (đọc trước khi làm bất kỳ việc gì)
+
+1. **Không tự deploy.** Mọi thay đổi code chỉ ở local (`http://localhost:8090/`, LAN `http://<ip-lan>:8090/`) cho tới khi người dùng duyệt xong và yêu cầu deploy. Không commit/push `main` hay `gh-pages` khi chưa được yêu cầu.
+2. **Test trên local trước, live sau.** Playwright/kiểm thử chạy trên `http://127.0.0.1:8090/index.html?dev=<n>` (tăng `n` để tránh cache), không test trực tiếp link github.io.
+3. **Server in là `pythonw.exe` chạy nền.** Sau khi sửa `usb_print_server.py` **phải restart** (dừng `pythonw` rồi chạy lại bằng `Invoke-CimMethod Win32_Process Create`), nếu không server vẫn chạy code cũ. Kiểm tra: `Invoke-RestMethod "http://127.0.0.1:8090/api/printer/status?mode=LAN_DIRECT&lanIp=192.168.1.111&lanPort=9100"` → `paperPresets.'50x30'`.
+4. **In tem = TSPL, in hóa đơn = ESC/POS.** Người dùng đã xác nhận: TSPL dùng cho tem (ANTECH), ESC/POS dùng cho hóa đơn. Mọi thay đổi bố cục tem phải kiểm tra **cả 2 bộ render** (canvas client + GDI server) cho khớp nhau.
+5. **Trước khi commit**: `python -m py_compile web_preview/usb_print_server.py` và trích `<script>` từ `index.html` chạy `node --check`.
+6. **Đổi thông số in mặc định → tăng `SPEC_SCHEMA_VERSION`** (hiện `24`) ở **cả** `index.html` và `usb_print_server.py`, nếu không `customSpecs` cũ trong `localStorage` của máy sẽ ghi đè preset mới.
+7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-3`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
+8. **Môi trường**: máy Windows, shell chính PowerShell; `claude` CLI **không có trên PATH** (sửa `.claude.json` trực tiếp nếu cần MCP). MCP `playwright` và `chrome-devtools` có cấu hình nhưng hay `CONNECT_TIMEOUT` khi khởi động — dùng ToolSearch để nạp lại, không kết luận là "không có".
+
+---
+
+## 1. Tổng quan & Trạng thái hiện tại (`v24.3`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
+- **Máy in thật:** ANTECH AP3120USE, cấu hình mặc định `LAN_DIRECT` `192.168.1.111:9100`, `command: TSPL` (tem). Nếu PC đổi dải mạng (vd. `192.168.0.x`) mà máy in ở `192.168.1.x` thì `/api/printer/status` trả `tcpError: timed out` → cần chỉnh IP/mạng trước khi test in thật.
 - **GitHub & Live Web:** `https://github.com/NguyenQuocKhanh1301/drink-pos-app` → `https://nguyenquockhanh1301.github.io/drink-pos-app/` (nhánh `gh-pages`, deploy từ `web_preview/`)
-- **Kiến trúc Google Drive Cloud Server 24/7 + In Wi-Fi Trực tiếp (`v23`):**
+- **Trạng thái v24.3:** sửa `web_preview/index.html`, `web_preview/usb_print_server.py`, `web_preview/sw.js` (template tem CÀ CÊ, 44×24mm canh giữa, TSPL đúng toạ độ tem, `SPEC_SCHEMA_VERSION = 24`). **`android_apk_src/assets/index.html` CHƯA được copy** → APK đang phát hành vẫn dùng bộ render cũ cho tới khi build lại.
+- **Kiến trúc Google Drive Cloud Server 24/7 + In Wi-Fi Trực tiếp:**
   - **Google Apps Script Server 24/7 ([`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)):**
     - Web App `/exec`: `https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec`
     - Thư mục Drive (`POS_Ban_Nuoc_Database`): `https://drive.google.com/drive/folders/1SXjIdH7wh4-53CZdn0OXBxWtlHgBR97B`
@@ -113,15 +128,34 @@
 
 ---
 
-## 4. Thông số Phần cứng & Chuẩn In (`ANTECH AP3120USE`)
+## 4. Thiết kế Tem In 50×30 & Chuẩn In (`ANTECH AP3120USE`)
 
-- **Model:** `ANTECH AP3120USE` (Driver Windows: `Anviet RP3xx Series`, USB `VID_0FE6&PID_811E`, `203 DPI` = `8 dots/mm`, khổ đầu in `80 mm`, tốc độ `125 - 150 mm/s`, chunk 24 hàng `ESC *`).
-- **Kết nối mặc định:** `LAN_DIRECT` → IP **`192.168.1.111`**, cổng **`9100`**, chuẩn lệnh **`ESCPOS`**.
-- **Khổ tem mặc định (`50x30` chuẩn Sapo trà sữa):**
-  - Vùng in: **`44 × 14 mm`** (`352 × 112 dots`, giữ chữ trong `y <= 105px` để vừa gọn 1 tem).
-  - Lề trái: **`22 mm`** (`176 dots`) | Bước đẩy: **`18 mm` (`FEED mặc định • GS FF`)** | Khe hở: **`2 mm`**.
+- **Model:** `ANTECH AP3120USE` (Driver Windows: `Anviet RP3xx Series`, USB `VID_0FE6&PID_811E`, `203 DPI` = `8 dots/mm`, khổ đầu in `80 mm`, tốc độ `125 - 150 mm/s`, chunk 24 hàng).
+- **Kết nối mặc định:** `LAN_DIRECT` → IP `192.168.1.111`, cổng `9100`, chuẩn lệnh **`TSPL` cho tem** (người dùng cấu hình `command: "TSPL"` trong `pos_account_settings.json`).
+- **Hình học tem 50x30 (preset `PAPER_PRESETS['50x30']`):**
+  - Tem vật lý: **`50 × 30 mm`**. Vùng nội dung: **`44 × 24 mm`** (`352 × 192 dots`) → lề **3 mm mỗi cạnh** khi canh giữa. `feedMm: 8` (4mm lề dưới dư + 2mm gap + 2mm dư), `gapMm: 2`, `isLabel: true`.
+  - `leftOffsetMm: 22` là **offset của đầu in ESC/POS 80mm** (nội dung 44mm rơi vào 50mm đầu tem) — **KHÔNG** dùng cho TSPL (TSPL tính từ gốc tem) và **KHÔNG** dùng cho hộp thoại in.
   - Các khổ khác trong `PAPER_PRESETS`: `40x30`, `50x40`, `35x22`, `K58` (cuộn 58mm), `K80` (cuộn 80mm); hỗ trợ cả **`ESCPOS`** và **`TSPL`**.
-- **`SPEC_SCHEMA_VERSION = 23`** (đồng bộ ở cả `index.html` & `usb_print_server.py`): Tự động reset `customSpecs` lỗi thời ở trình duyệt cũ.
+- **Template tem chuẩn (bắt buộc giữ khi sửa — người dùng đã duyệt):**
+  ```
+  CÀ CÊ                         17:31 03/12
+  ─────────────────────────────────────────
+  Khách: Anh Minh                     [TM]
+  1x Cà phê kem buôn mê (M)
+  Đường 70% • Ít đá
+  + Kem Muối
+  ─────────────────────────────────────────
+  TỔNG (50x30):                    34.000 đ
+  ```
+  - Header trái `CÀ CÊ`, phải `HH:MM dd/mm` (tem nhiều ly: ` • Ly 1/2`).
+  - Dòng khách **riêng một dòng** dạng `Khách: <tên>` (rỗng → `Khách: Khách lẻ`), tag `[TM]` / `[CK]` canh phải.
+  - Topping có tiền tố `+ `, rỗng → `Không topping`. Tiêu đề món tự thu cỡ chữ để vừa tối đa 2 dòng.
+  - Body dồn sát trên, khoảng trống nằm giữa body và dòng TỔNG; giá căn phải đáy.
+- **`SPEC_SCHEMA_VERSION = 24`** (đồng bộ ở cả `index.html` & `usb_print_server.py`): specs `schemaVersion 23` trên máy cũ tự bị reset về preset mới.
+- **Ba đường in và cách xử lý hình học:**
+  1. **TSPL (PC LAN_DIRECT qua Python server, APK Android, client TSPL)** — pixel gốc = mép tem: `BITMAP bmpX,bmpY` với `bmpX = (temW - contentW)/2`, `bmpY = (temH - contentH)/2` → `24,24` cho tem 50×30 / 44×24. `SIZE ${widthMm} mm,${heightMm} mm`.
+  2. **ESC/POS (hóa đơn)** — đệm `offsetDots` (176 = 22mm) bằng byte 0 phía trước mỗi hàng ảnh để nội dung rơi vào đúng tem trên đầu in 80mm.
+  3. **Hộp thoại in hệ thống** (Chrome Android `SYSTEM_PRINT`, iOS AirPrint) — `@page size: <temW>mm <temH>mm`, ảnh `width: contentWMm; height: contentHMm` và **không có margin-left** (khung tự canh giữa bằng flex).
 
 ---
 
@@ -131,30 +165,26 @@
 1. **[`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)** (~475 dòng, Google Apps Script):
    - `getOrCreateFolder()`, `getOrCreateDbFile()`, `mergeDatabase()` (LockService, tombstone `deletedSaleIds`, merge `salesRecords`/`auditLogs`/`drinks`/`toppings`/`users`/`accounts`), `syncSpreadsheetSnapshot()` (4 sheet tabs), `doGet()`, `doPost()` (hỗ trợ `sync`, `set_redirect`, `folderUrl`).
 
-2. **[`web_preview/index.html`](web_preview/index.html)** (~6.015 dòng, single-file HTML/CSS/JS):
-   - `L994–1150`: `STORAGE_KEYS`, `DEFAULT_GDRIVE_SERVER_URL`, `SPEC_SCHEMA_VERSION = 23`, `MENU_CATEGORIES` (7), `DEFAULT_DRINKS` (70), `DEFAULT_TOPPINGS` (13), `ADJUSTMENT_REASONS`, `DEFAULT_ADMIN`
-   - `L1150–1385`: `state`, `PAPER_PRESETS`, `computeDefaultGeometry()`, `serializePrinterConfig()`, `applyPrinterConfigObject()`
-   - `L1386–1845`: `_applyBridgeConfigMetadata()`, `discoverRemoteBridgeUrl()`, `getPrintBridgeCandidates()`, `fetchAccountSettingsFromServer()`, `syncAccountSettingsToServer()`, `syncWithGoogleDriveServer()`, `applySyncedDatabasePayload()`, `syncFullDatabaseWithServer()`, `applyAccountSettingsForUser()`
-   - `L1845–2010`: `loadStorage()`, `saveStorage()`, `resetAllData()`, format tiền/ngày, `showSnackbar()`
-   - `L2010–2080`: Auth & RBAC (`handleLoginSubmit`, `logoutUser`, `switchTab`)
-   - `L2080–2210`: Engine Báo cáo (`getPeriodMeta`, `aggregateReportsInRange`, `combineTopDrinks`)
-   - `L2210–3650`: `render()`, `renderLoginScreen()`, `renderPosScreen()`, `renderMenuPriceScreen()`, `renderHistoryScreen()`, `renderReportsScreen()`, `renderStaffAccountsScreen()`
-   - `L3650–4450`: Bottom sheet chọn món & **sửa món trong giỏ** (`openEditCartItemSheet`, `saveCartItemEdit`), **Kiểm toán Plan 1** (`openModifyOrderSheet`, `confirmModifyOrder`, `confirmVoidOrder`), CRUD Nhân viên / Menu
-   - `L4450–4675`: Bộ sinh QR Code (`buildQrSvg`), `openInstallDialog()` (QR Wi-Fi + Link HTTPS + APK)
-   - `L4675–5200`: `fetchPrintBridge()`, `hasNativeAndroidPrinter()`, `renderClientTicketAndPacket()` (Canvas + ESC/POS + TSPL), `checkPrinterStatus()`, `printOrderRecords()`, `feedOneLabel()`, `scanWifiPrinters()`
-   - `L5200–6029`: `renderModeConfigPanelHtml()`, `renderPrinterDialogContent()`, thẻ **Cloud Server & Google Drive** (`migrateAndSwitchGoogleDrive`, `openGoogleDriveSetupGuide`), `_triggerAutoSyncEvent()`, `bootSync()` (auto-sync `4s` + `focus` + `visibilitychange` + `online`)
+2. **[`web_preview/index.html`](web_preview/index.html)** (~6.784 dòng, single-file HTML/CSS/JS):
+   - `L1034`: `SPEC_SCHEMA_VERSION = 24`; `L1035`: `IS_NATIVE_APK`, `IS_ANDROID_WEB`
+   - `L1267–1274`: **`PAPER_PRESETS`** (50x30 = `contentWMm 44, contentHMm 24, leftOffsetMm 22, feedMm 8, gapMm 2`)
+   - `L1276–1355`: **`computeDefaultGeometry()`** — trả về `preset`, `paperKey`, **`widthMm`/`heightMm` top-level** (bắt buộc: trước đây thiếu nên TSPL/@page ra `undefined`), `contentW/contentH`, `offsetDots`, `feedDots`
+   - `L5051–5080`: **`printTicketsViaSystemDialog()`** — `@page` đúng khổ tem, ảnh không margin-left, khung `flex` canh giữa (Chrome Android / AirPrint)
+   - `L5148–5340`: **`renderClientTicketAndPacket()`** — Canvas render template CÀ CÊ (xem mục 4); nhánh `TSPL`: `SIZE` từ `geom.widthMm`, `BITMAP bmpX,bmpY` canh giữa theo khổ tem
+   - `L5573–5800`: **`printOrderRecords()`** — USB (native OTG / WebUSB / loopback), LAN_DIRECT (native APK / iOS Shortcut / Android `APK_BRIDGE` / `SYSTEM_PRINT` / loopback `:8090` fallback)
+   - `L6297–6600`: `renderPrinterDialogContent()` — khung **"Xem trước tem 50x30 — vùng in 44 x 24 mm"** (`L6554`, ảnh đặt absolute trong khung `aspect-ratio` 50/30)
+   - `L6602+`: thẻ Cloud Server & Google Drive (`migrateAndSwitchGoogleDrive`), `L6770`: `bootSync()` (auto-sync 4s + focus + visibilitychange + online)
 
-3. **[`web_preview/usb_print_server.py`](web_preview/usb_print_server.py)** (~1.845 dòng, Python HTTP + Print + Sync Server):
-   - `L35–165`: `PORT = 8090`, `DEFAULT_GDRIVE_SERVER_URL`, `SPEC_SCHEMA_VERSION = 23`, `HARDWARE_SPECS`, `PAPER_PRESETS`
-   - `L240–370`: `get_local_lan_ips()`, `test_tcp_printer()`, `write_raw_tcp()`, USB raw I/O
-   - `L380–795`: `resolve_paper_geometry()`, `render_ticket_bitmap()`, `build_escpos_packet()`, `build_tspl_packet()`
-   - `L930–1240`: `get_bridge_config()`, `_save_wifi_bridge_config()`, `_sync_local_db_with_gdrive()`, `_publish_bridge_config_to_gh_pages()`, `scan_lan_printers()`
-   - `L1245–1415`: `_merge_shared_db_locked()`
-   - `L1420–1825`: `PosPrintRequestHandler` (`/api/gdrive/config`, `/api/db/sync`, `/api/printer/scan`, `/api/printer/status`, `/api/account/settings`, `/api/printer/print`, `/api/printer/feed`)
-   - `L1831–1845`: `main()`
+3. **[`web_preview/usb_print_server.py`](web_preview/usb_print_server.py)** (~1.963 dòng, Python HTTP + Print + Sync Server):
+   - `L44`: `SPEC_SCHEMA_VERSION = 24`; `L76–150`: `PAPER_PRESETS` (50x30 giống `index.html`)
+   - `L387–510`: `resolve_paper_geometry()`
+   - `L527–540`: **`_measure_text_height()` / `_measure_text_width()`** — helper GDI (lưu ý: `DrawTextW + DT_CALCRECT` **bỏ qua** `DT_WORDBREAK`, phải đo bề rộng bằng `GetTextExtentPoint32W`; sau khi đo **phải `SelectObject(hdc, hbmp)`** để trả bitmap về DC, nếu không chữ body không được vẽ)
+   - `L543–800`: **`render_ticket_bitmap()`** (GDI/Tahoma) — template CÀ CÊ, font nhánh `is_sapo_112` (h≤120) / `is_compact` (h≤144) / mặc định; nhánh mặc định dùng cho tem 24mm, tự thu cỡ chữ tiêu đề món để vừa 2 dòng
+   - `L807`: `build_escpos_packet()` (đệm `offsetDots`); `L842`: **`build_tspl_packet()`** — `BITMAP bmpX,bmpY` canh giữa theo khổ tem
+   - `L1347`: `_merge_shared_db_locked()`; `L1449`: `class PosPrintRequestHandler`; `L1942`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-2'`, Network-first, bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-3'`, Network-first, bypass `/api/` & `bridge_config.json`)
    - [`web_preview/Cai_Quyen_May_In_Windows.bat`](web_preview/Cai_Quyen_May_In_Windows.bat): Bộ kích hoạt máy in 1 chạm cho máy Windows mới không cần cài Python (`127.0.0.1:8090`, gửi `rawBase64` tới `:9100`, tự bật cùng Windows)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
@@ -183,14 +213,47 @@
   Get-Process -Name "pythonw" -ErrorAction SilentlyContinue
   Invoke-RestMethod "http://localhost:8090/api/printer/status?mode=LAN_DIRECT&lanIp=192.168.1.111&lanPort=9100"
   ```
-- **Khởi chạy `usb_print_server.py` chạy ngầm độc lập ngoài cửa sổ console:**
+- **Test app ở local TRƯỚC khi deploy (quy trình chuẩn của dự án này):**
   ```powershell
+  # 1. Chắc chắn server nền đang chạy
+  Get-Process -Name pythonw -ErrorAction SilentlyContinue
+  # 2. Mở bằng browser (thêm ?dev=<n> để không dính cache PWA)
+  #    Máy tính:  http://127.0.0.1:8090/index.html?dev=1
+  #    Điện thoại cùng Wi-Fi: http://<ip-lan>:8090/index.html?dev=1
+  Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' }
+  # 3. Test in thật mà KHÔNG cần máy in: dựng TCP listener giả ở cổng 9101 rồi POST /api/printer/print với lanPort=9101
+  ```
+  Lưu ý: IP LAN của PC hay đổi (`192.168.100.206` → `192.168.0.104`), mỗi lần đổi phải lấy lại bằng `Get-NetIPAddress`. Cấu hình máy in lưu **riêng từng thiết bị** (`localStorage: web_pos_device_printer_cfg_v2`), nên điện thoại phải tự nhập lại IP máy in.
+- **Khởi chạy `usb_print_server.py` chạy ngầm độc lập ngoài cửa sổ console (bắt buộc sau mỗi lần sửa file .py):**
+  ```powershell
+  Get-Process -Name pythonw -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep -Milliseconds 900
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
     CommandLine = '"C:\msys64\mingw64\bin\pythonw.exe" -u "C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app\web_preview\usb_print_server.py"'
     CurrentDirectory = 'C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app\web_preview'
   }
   ```
+- **Debug bố cục tem mà không cần in:** render ra PNG rồi mở xem
+  ```bash
+  python -I -c "import importlib.util;spec=importlib.util.spec_from_file_location('srv','usb_print_server.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);g=m.resolve_paper_geometry('50x30',None,None,None);o={'drinkName':'Cà phê kem buôn mê','size':'M','sugarLevel':'70%','iceLevel':'Ít đá','toppings':['Kem Muối'],'quantity':1,'totalAmount':34000,'customerName':'Anh Minh','paymentMethod':'CASH','createdAt':'2026-12-03T17:31:00+07:00'};mono,png,w,h=m.render_ticket_bitmap(o,g,1,1);m.save_preview_png(png,w,h,'preview.png')"
+  ```
 - **Kiểm tra cú pháp trước khi commit:**
   - Backend: `python -m py_compile web_preview/usb_print_server.py`
   - Frontend: trích xuất thẻ `<script>` từ `web_preview/index.html` ra file `.js` tạm rồi chạy `node --check`
-- **Deploy GitHub Pages:** Commit & push `main`, đồng thời cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages` (nhớ tăng `CACHE_NAME` trong `sw.js`; nếu thay đổi thông số in mặc định cần tăng `SPEC_SCHEMA_VERSION`; nếu sửa APK nhớ copy `web_preview/index.html` vào `android_apk_src/assets/index.html` rồi build & ký lại `POS_Ban_Nuoc.apk`).
+- **Deploy GitHub Pages (chỉ khi người dùng yêu cầu):** Commit & push `main`, đồng thời cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages` (nhớ tăng `CACHE_NAME` trong `sw.js`; nếu thay đổi thông số in mặc định cần tăng `SPEC_SCHEMA_VERSION`; nếu sửa APK nhớ copy `web_preview/index.html` vào `android_apk_src/assets/index.html` rồi build & ký lại `POS_Ban_Nuoc.apk`).
+
+---
+
+## 7. Nhật ký Lỗi đã Gặp & Cách tránh (rút kinh nghiệm)
+
+| Triệu chứng | Nguyên nhân thật | Cách sửa |
+|---|---|---|
+| Tem in ra lệch phải, mất mép (nội dung chỉ thấy từ 22→50mm) | `printTicketsViaSystemDialog` gắn `margin-left: 22mm` trong khung đã `justify-content: center` | Bỏ `margin-left`, để flex canh giữa |
+| TSPL in ra tràn/cắt mép phải | Dùng `offsetDots = 176` (offset đầu in ESC/POS) làm toạ độ X của `BITMAP` — TSPL tính từ mép tem | `BITMAP (temW-contentW)/2, (temH-contentH)/2` |
+| Gói TSPL gửi `SIZE undefined mm,undefined mm`; `@page size: undefinedmm` | `computeDefaultGeometry()` chỉ trả `preset`, không trả `widthMm`/`heightMm` top-level | Thêm `widthMm`/`heightMm`/`paperKey` vào object trả về |
+| Đổi preset nhưng tem vẫn ra kích thước cũ | `customSpecs` cũ (`schemaVersion 23`) trong `localStorage`/`pos_account_settings.json` ghi đè preset | Tăng `SPEC_SCHEMA_VERSION` (→24) ở cả 2 file |
+| Nội dung tem dồn lên trên, trống nửa dưới | Bố cục canvas dùng mốc cố định cho tem 14mm | Bố cục theo chiều cao thật; preset 44×24 canh giữa tem 50×30 |
+| Tiêu đề món biến mất sau khi thêm đo chữ | `_measure_text_width` gọi `SelectObject` nhưng không trả bitmap về DC → `DrawText` vẽ vào DC màn hình | `SelectObject(hdc, hbmp)` sau khi đo |
+| Thu nhỏ chữ vô hạn / lỗi `OverflowError` font handle | Khởi tạo `shrink` bằng **font handle** thay vì **cỡ chữ** (`f_drink_size`) | Giữ riêng biến `f_drink_size` (số) cho vòng lặp |
+| `_measure_text_height` luôn trả 1 dòng dù chữ dài | GDI `DrawTextW + DT_CALCRECT` **bỏ qua** `DT_WORDBREAK` | Đo bề rộng từng từ bằng `GetTextExtentPoint32W` rồi tự quyết định wrap |
+| `claude` không chạy trong PowerShell | CLI không có trên PATH (chạy qua extension VS Code) | Sửa trực tiếp `%USERPROFILE%\.claude.json` (`mcpServers`) thay vì `claude mcp add` |

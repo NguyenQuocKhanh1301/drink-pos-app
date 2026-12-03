@@ -14,3 +14,4 @@ __pycache__/
 web_preview/pos_account_settings.json
 web_preview/pos_shared_db.json
 web_preview/print_server.log
+.playwright-mcp

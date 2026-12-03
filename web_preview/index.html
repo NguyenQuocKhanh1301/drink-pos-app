@@ -1031,7 +1031,7 @@
       deletedSaleIds: 'web_pos_deleted_sale_ids_v1',
     };
     const DEFAULT_GDRIVE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec';
-    const SPEC_SCHEMA_VERSION = 23;
+    const SPEC_SCHEMA_VERSION = 24;
     const IS_NATIVE_APK = window.location.protocol === 'file:';
     const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
     const IS_IOS_DEVICE = /iPad|iPhone|iPod|CriOS|FxiOS/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
@@ -1265,7 +1265,7 @@
     };
 
     const PAPER_PRESETS = {
-      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn Sapo trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 14, leftOffsetMm: 22, feedMm: 18, gapMm: 2, isLabel: true },
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn Sapo trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 8, gapMm: 2, isLabel: true },
       '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 14, leftOffsetMm: 27, feedMm: 18, gapMm: 2, isLabel: true },
       '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 18, gapMm: 2, isLabel: true },
       '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 10, leftOffsetMm: 29, feedMm: 14, gapMm: 2, isLabel: true },
@@ -1332,6 +1332,9 @@
 
       return {
         preset,
+        paperKey: PAPER_PRESETS[paperKey] ? paperKey : '50x30',
+        widthMm: roundMm(preset.widthMm),
+        heightMm: roundMm(preset.heightMm),
         dpi,
         dpm,
         headWidthMm: roundMm(headWidthMm),
@@ -5060,7 +5063,7 @@
           const rendered = renderClientTicketAndPacket({ ...rec, quantity: 1 }, geom, command, cupIdx, totalCups);
           pagesHtml.push(
             `<div class="print-ticket-page" style="width:${geom.widthMm}mm;height:${geom.heightMm}mm">` +
-            `<img src="${rendered.previewDataUrl}" style="width:${geom.contentWMm}mm;height:${geom.contentHMm}mm;margin-left:${geom.leftOffsetMm}mm" alt="Tem in"/>` +
+            `<img src="${rendered.previewDataUrl}" style="width:${geom.contentWMm}mm;height:${geom.contentHMm}mm" alt="Tem in"/>` +
             `</div>`
           );
         }
@@ -5167,38 +5170,81 @@
       const pmLabel = (order && order.paymentMethod) === 'TRANSFER' ? 'CK' : 'TM';
       const cust = (order && order.customerName) ? `${order.customerName} • ${pmLabel}` : `Khách lẻ • ${pmLabel}`;
 
-      ctx.font = 'bold 14px sans-serif';
-      const rightText = `${cupTag}${timeStr}`;
-      const rightW = ctx.measureText(rightText).width;
-      ctx.fillText(rightText, Math.max(0, width - rightW - 2), 0);
-      ctx.fillText(cust.slice(0, 22), 2, 0, Math.max(80, width - rightW - 10));
+      // Standard Sapo label template (matches the GDI server renderer):
+      //   CÀ CÊ ................ HH:MM dd/mm   (header, rule)
+      //   Khách: <name> .............. [TM/CK]
+      //   1x Drink (M)
+      //   Đường .. • ..đá
+      //   + Topping
+      //   ---------------------------------------
+      //   TỔNG (50x30): ............. 34.000 đ
+      const F = {
+        hdr: Math.max(11, Math.round(height * 0.073)),
+        cust: Math.max(12, Math.round(height * 0.078)),
+        drink: Math.max(13, Math.round(height * 0.107)),
+        body: Math.max(10, Math.round(height * 0.078)),
+        total: Math.max(12, Math.round(height * 0.089)),
+        totalVal: Math.max(13, Math.round(height * 0.12)),
+      };
+      const padX = Math.max(4, Math.round(dotsPerMm)); // ~1mm inner margin inside the 44mm area
+      const hdrH = Math.max(18, Math.round(height * 0.11));
+      const rule1H = 2;
+      const custH = Math.max(14, Math.round(F.cust * 1.35));
+      const optLineH = Math.max(15, Math.round(height * 0.098));
+      const footerH = Math.max(28, Math.round(height * 0.18));
+      const rule2Y = height - footerH;
+      const bodyTop = hdrH + 1 + 3 + custH + Math.round(optLineH / 2);
+      const bodyW = width - padX * 2;
 
-      ctx.fillRect(2, 18, width - 4, 2);
+      const rightText = `${cupTag}${timeStr}`;
+      ctx.font = `bold ${F.hdr}px sans-serif`;
+      const rightW = ctx.measureText(rightText).width;
+      ctx.fillText(rightText, Math.max(padX, width - rightW - padX), 2);
+      ctx.fillText('CÀ CÊ', padX, 1, Math.max(80, width - rightW - padX * 2));
+      ctx.fillRect(padX, hdrH, width - padX * 2, rule1H);
+
+      const pmTag = pmLabel === 'CK' ? '[CK]' : '[TM]';
+      const custTop = hdrH + 1 + 3;
+      const pmW = Math.max(46, Math.round(width * 0.15));
+      ctx.font = `bold ${F.cust}px sans-serif`;
+      ctx.fillText(`Khách: ${(order && order.customerName) || 'Khách lẻ'}`, padX, custTop, Math.max(80, width - padX * 2 - pmW));
+      const tagW = ctx.measureText(pmTag).width;
+      ctx.fillText(pmTag, width - padX - tagW, custTop);
 
       const drinkTitle = `${(order && order.quantity) || 1}x ${(order && order.drinkName) || 'Món'} (${(order && order.size) || 'M'})`;
-      ctx.font = 'bold 18px sans-serif';
-      const drinkLines = _wrapCanvasLines(ctx, drinkTitle, width - 4, 2);
-      let yPos = 22;
-      for (const ln of drinkLines) {
-        ctx.fillText(ln, 2, yPos);
-        yPos += 20;
-      }
-
-      ctx.font = '13px sans-serif';
-      const tops = Array.isArray(order && order.toppings) && order.toppings.length ? `Top: ${order.toppings.join(', ')}` : 'Không topping';
+      const tops = Array.isArray(order && order.toppings) && order.toppings.length ? `+ ${order.toppings.join(', ')}` : 'Không topping';
       const optText = `Đường ${(order && order.sugarLevel) || '100%'} • ${(order && order.iceLevel) || 'BT'}`;
-      if (yPos + 15 <= height - 16) {
-        ctx.fillText(optText, 2, yPos, width - 4);
-        yPos += 15;
-      }
-      if (yPos + 15 <= height - 16) {
-        ctx.fillText(tops, 2, yPos, Math.max(80, width - 85));
-      }
 
-      ctx.font = 'bold 16px sans-serif';
+      // Shrink the drink title until it fits in at most 2 lines inside the body.
+      const availDrink = rule2Y - (optLineH * 2 + 2) - bodyTop;
+      let fDrink = F.drink;
+      let drinkLines = [];
+      while (fDrink >= 11) {
+        ctx.font = `bold ${fDrink}px sans-serif`;
+        const lines = _wrapCanvasLines(ctx, drinkTitle, bodyW, 2);
+        const widest = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
+        if (widest <= bodyW && lines.length * (fDrink + 3) <= availDrink) { drinkLines = lines; break; }
+        fDrink -= 1;
+      }
+      if (!drinkLines.length) { ctx.font = `bold ${fDrink}px sans-serif`; drinkLines = _wrapCanvasLines(ctx, drinkTitle, bodyW, 2); }
+
+      ctx.font = `bold ${fDrink}px sans-serif`;
+      let yPos = bodyTop;
+      for (const ln of drinkLines) { ctx.fillText(ln, padX, yPos, bodyW); yPos += fDrink + 3; }
+
+      ctx.font = `${F.body}px sans-serif`;
+      yPos += 2;
+      if (yPos + F.body <= rule2Y) { ctx.fillText(optText, padX, yPos, bodyW); yPos += optLineH; }
+      if (yPos + F.body <= rule2Y) { ctx.fillText(tops, padX, yPos, bodyW); }
+
+      ctx.fillRect(padX, rule2Y, width - padX * 2, 2);
+      ctx.font = `bold ${F.total}px sans-serif`;
+      const footerBaseline = rule2Y + Math.max(4, Math.round((height - rule2Y - F.totalVal) / 2));
+      ctx.fillText(`TỔNG (${geom.paperKey || '50x30'}):`, padX, footerBaseline);
+      ctx.font = `bold ${F.totalVal}px sans-serif`;
       const priceText = formatVnd(Number((order && order.totalAmount) || 0));
       const priceW = ctx.measureText(priceText).width;
-      ctx.fillText(priceText, Math.max(0, width - priceW - 2), Math.max(22, height - 18));
+      ctx.fillText(priceText, Math.max(padX, width - priceW - padX), rule2Y + 3);
 
       const img = ctx.getImageData(0, 0, width, height);
       const px = img.data;
@@ -5225,11 +5271,18 @@
           }
         }
         const enc = new TextEncoder();
+        // TSPL coordinates are relative to the LABEL origin (not the 80mm head),
+        // so center the content block inside the label instead of
+        // applying the ESC/POS head-relative left offset (which pushed content off-label).
+        const labelWidthMm = geom.widthMm || (geom.preset && geom.preset.widthMm) || 50;
+        const labelHeightMm = geom.heightMm || (geom.preset && geom.preset.heightMm) || 30;
+        const bmpX = Math.max(0, Math.floor((Math.round(labelWidthMm * dotsPerMm) - width) / 2));
+        const bmpY = Math.max(0, Math.floor((Math.round(labelHeightMm * dotsPerMm) - height) / 2));
         const head = enc.encode(
-          `SIZE ${geom.widthMm} mm,${geom.heightMm} mm\r\n` +
+          `SIZE ${labelWidthMm} mm,${labelHeightMm} mm\r\n` +
           `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\n` +
           `DIRECTION 1\r\nCLS\r\n` +
-          `BITMAP ${offsetDots},0,${byteW},${height},0,`
+          `BITMAP ${bmpX},${bmpY},${byteW},${height},0,`
         );
         const tail = enc.encode('\r\nPRINT 1,1\r\n');
         packetBytes = new Uint8Array(head.length + bitmap.length + tail.length);
@@ -5287,7 +5340,7 @@
       if (cmdUpper === 'TSPL') {
         const enc = new TextEncoder();
         return enc.encode(
-          `SIZE ${geom.widthMm} mm,${geom.heightMm} mm\r\n` +
+          `SIZE ${geom.widthMm || (geom.preset && geom.preset.widthMm) || 50} mm,${geom.heightMm || (geom.preset && geom.preset.heightMm) || 30} mm\r\n` +
           `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\nFORMFEED\r\n`
         );
       }
@@ -6498,8 +6551,13 @@
         ` : ''}
 
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
-          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap (${escapeHtml(p.paperSize)})</div>
-          ${previewUrl ? `<img src="${previewUrl}" alt="Mẫu tem in" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" />` : '<div style="font-size:11px;color:var(--text-muted)">Không tạo được ảnh xem trước</div>'}
+          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước tem ${escapeHtml(p.paperSize)} — vùng in ${geom.contentWMm} x ${geom.contentHMm} mm</div>
+          ${previewUrl ? `
+            <div style="position:relative;width:100%;max-width:280px;margin:0 auto;aspect-ratio:${geom.widthMm}/${geom.heightMm};border:1px dashed #90a4ae;background:#fff">
+              <img src="${previewUrl}" alt="Mẫu tem in" style="position:absolute;left:${((geom.widthMm - geom.contentWMm) / 2 / geom.widthMm * 100).toFixed(2)}%;top:${((geom.heightMm - geom.contentHMm) / 2 / geom.heightMm * 100).toFixed(2)}%;width:${(geom.contentWMm / geom.widthMm * 100).toFixed(2)}%;height:${(geom.contentHMm / geom.heightMm * 100).toFixed(2)}%;image-rendering:pixelated" />
+            </div>
+            <div style="font-size:10px;color:var(--text-muted);margin-top:4px">Tem ${geom.widthMm} x ${geom.heightMm} mm · nội dung canh giữa</div>
+          ` : '<div style="font-size:11px;color:var(--text-muted)">Không tạo được ảnh xem trước</div>'}
         </div>`;
     }
 
