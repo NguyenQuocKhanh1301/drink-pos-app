@@ -17,7 +17,7 @@
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v24.3`)
+## 1. Tổng quan & Trạng thái hiện tại (`v24.6`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
 - **Máy in thật:** ANTECH AP3120USE, cấu hình mặc định `LAN_DIRECT` `192.168.1.111:9100`, `command: TSPL` (tem). Nếu PC đổi dải mạng (vd. `192.168.0.x`) mà máy in ở `192.168.1.x` thì `/api/printer/status` trả `tcpError: timed out` → cần chỉnh IP/mạng trước khi test in thật.
@@ -244,6 +244,33 @@
 
 ---
 
+## 6b. Giới hạn nền tảng khi in từ điện thoại (ĐÃ NGHIÊN CỨU — đừng thử lại)
+
+**Không có cách nào để trang web tự mở TCP tới `:9100`.** Đây là ranh giới bảo mật của trình duyệt, không sửa được bằng JavaScript.
+
+| Nền tảng | Raw TCP từ web | Cơ chế khả thi duy nhất |
+|---|---|---|
+| Chrome Android | ❌ Không | Web Share API gửi file nhị phân → app in (RawBT) → app tự mở TCP |
+| Safari iOS | ❌ Không | Shortcuts + a-Shell (`python3 -c` one-liner), hoặc app có `UIPrintServiceExtension` |
+| Desktop Chrome | ❌ Không | Helper loopback `:8090` (đã có) hoặc WebUSB |
+
+- Máy in **ANTECH AP3120USE chỉ mở cổng 9100** (đã quét: không 80/443/631/515) → **hộp thoại in hệ thống KHÔNG BAO GIỜ thấy máy in này**. Chọn `SYSTEM_PRINT` = chắc chắn không in được. Đã kiểm chứng bằng scan thực tế.
+- `Direct Sockets` API chỉ có trên Isolated Web App (desktop), không có trên Android.
+- `chrome.sockets.tcp` (Chrome Apps) đã bị khai tử 2025.
+
+**Sapo tổ chức thế nào (nghiên cứu help.sapo.vn):**
+- Desktop/browser: dùng **hộp thoại in của OS** + cài driver máy in (tạo Standard TCP/IP Port trong Windows). Tài liệu của họ **không hề dùng cổng 9100**.
+- App di động Sapo: **app native của chính Sapo** tự mở socket — cấu hình `Thêm → Cấu hình → Thiết lập máy in → Máy in WiFi/LAN → Thêm máy in → nhập IP`.
+- Bluetooth: chỉ app Android, iOS **chưa hỗ trợ** (theo tài liệu Sapo).
+- **Bài học:** Sapo không có mẹo nào cho web thuần — họ có app native. Muốn in độc lập từ thiết bị thì **bắt buộc phải có một app trên máy** đứng giữa.
+
+**Thiết kế đã chọn cho dự án này (`v24.6`):**
+- Android: chip **RawBT** → `navigator.share({files:[File]})` với payload TSPL nhị phân (~8.5KB). KHÔNG dùng intent URL base64 vì dễ vượt giới hạn độ dài URL và phình dữ liệu 33%. Fallback sang intent URL khi `canShare` không có.
+- iOS: Shortcut `POSPrint` + a-Shell, lệnh `python3 -c` một dòng (đã sửa ở v24.4).
+- `shareTicketToPrintApp()` và `buildTicketBlob()` là các hàm chính.
+
+---
+
 ## 7. Nhật ký Lỗi đã Gặp & Cách tránh (rút kinh nghiệm)
 
 | Triệu chứng | Nguyên nhân thật | Cách sửa |
@@ -256,4 +283,6 @@
 | Tiêu đề món biến mất sau khi thêm đo chữ | `_measure_text_width` gọi `SelectObject` nhưng không trả bitmap về DC → `DrawText` vẽ vào DC màn hình | `SelectObject(hdc, hbmp)` sau khi đo |
 | Thu nhỏ chữ vô hạn / lỗi `OverflowError` font handle | Khởi tạo `shrink` bằng **font handle** thay vì **cỡ chữ** (`f_drink_size`) | Giữ riêng biến `f_drink_size` (số) cho vòng lặp |
 | `_measure_text_height` luôn trả 1 dòng dù chữ dài | GDI `DrawTextW + DT_CALCRECT` **bỏ qua** `DT_WORDBREAK` | Đo bề rộng từng từ bằng `GetTextExtentPoint32W` rồi tự quyết định wrap |
+| iOS báo “không thấy tệp POSPrint” | Shortcut gọi `python3 pos_print.py`, chạy ở thư mục khác nơi tạo file | Dùng lệnh `python3 -c "..."` một dòng, không tạo file (v24.4) |
+| Bấm In trên Android báo “đã mở hộp thoại” mà không in | Chọn `SYSTEM_PRINT`; máy in chỉ có cổng 9100, không IPP/AirPrint | Chuyển sang chip RawBT, kiểm tra cùng dải mạng bằng nút chẩn đoán |
 | `claude` không chạy trong PowerShell | CLI không có trên PATH (chạy qua extension VS Code) | Sửa trực tiếp `%USERPROFILE%\.claude.json` (`mcpServers`) thay vì `claude mcp add` |
