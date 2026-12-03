@@ -5014,12 +5014,15 @@
       }
     }
 
-    const IOS_SHORTCUT_PYTHON_CODE = `import sys, socket, base64\np = sys.stdin.read().strip().split('|')\ns = socket.create_connection((p[0], int(p[1])), timeout=5)\ns.sendall(base64.b64decode(p[2]))\ns.close()`;
+    // One-liner for a-Shell mini / a-Shell: no file needed (avoids "file not found"
+    // when the Shortcut runs in a different working directory). stdin format:
+    //   ip|port|base64
+    const IOS_SHORTCUT_PYTHON_CODE = `python3 -c "import sys,socket,base64;p=sys.stdin.read().strip().split('|');s=socket.create_connection((p[0],int(p[1])),timeout=5);s.sendall(base64.b64decode(p[2]));s.close()"`;
 
     async function copyIosShortcutScript() {
       try {
         await navigator.clipboard.writeText(IOS_SHORTCUT_PYTHON_CODE);
-        showSnackbar('Đã sao chép script Python cho a-Shell mini!');
+        showSnackbar('Đã sao chép lệnh Python cho a-Shell mini!');
       } catch (err) {
         showSnackbar('Hãy copy đoạn code thủ công trong hướng dẫn');
       }
@@ -5033,16 +5036,19 @@
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
-        <div class="guide-step"><strong>Bước 1:</strong> Tải app miễn phí <strong>a-Shell mini</strong> trên App Store về iPhone/iPad (chỉ cần cài 1 lần, không cần máy tính).</div>
-        <div class="guide-step"><strong>Bước 2:</strong> Mở a-Shell mini, tạo file <code>pos_print.py</code> (lệnh <code>cat &gt; pos_print.py</code> rồi dán code bên dưới và bấm Enter + Ctrl-D):
+        <div class="guide-step"><strong>Bước 1:</strong> Tải app miễn phí <strong>a-Shell mini</strong> trên App Store về iPhone/iPad (chỉ cần cài 1 lần, không cần máy tính).
+          <br/><span style="color:var(--text-muted)">Nếu lệnh báo <code>python3: command not found</code>, cài bản đầy đủ <strong>a-Shell</strong> (cũng miễn phí) — bản mini có thể thiếu interpreter tuỳ phiên bản iOS.</span>
+        </div>
+        <div class="guide-step"><strong>Bước 2:</strong> <em>Không cần tạo file.</em> Mở app <strong>Phím tắt (Shortcuts)</strong> có sẵn trên iPhone → bấm <strong>+</strong> tạo phím tắt mới và đặt tên đúng <code>${escapeHtml(state.printer.iosShortcutName || 'POSPrint')}</code>:
+          <br/>• Thêm tác vụ <strong>Run Shortcut</strong> → chọn app <strong>a-Shell mini</strong> → <strong>Execute Command</strong>.
+          <br/>• Dán nguyên dòng lệnh bên dưới vào ô Command (đã nhúng code Python, không có file nào để mất):
           <pre style="margin-top:5px;padding:6px;background:#eef5f3;border-radius:6px;font-size:10px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)}</pre>
-          <button type="button" class="btn-primary" style="width:100%;margin-top:6px;padding:7px 10px;font-size:11.5px" onclick="copyIosShortcutScript()">Sao chép code pos_print.py</button>
+          <button type="button" class="btn-primary" style="width:100%;margin-top:6px;padding:7px 10px;font-size:11.5px" onclick="copyIosShortcutScript()">Sao chép lệnh Python</button>
+          <br/>• Ở mục <strong>Input</strong> của Execute Command, chọn <strong>Shortcut Input</strong> (để nhận dữ liệu từ POS). Nếu iOS hỏi quyền thì cho phép.
         </div>
-        <div class="guide-step"><strong>Bước 3:</strong> Mở app <strong>Phím tắt (Shortcuts)</strong> có sẵn trên iPhone → bấm <strong>+</strong> tạo phím tắt tên đúng <code>${escapeHtml(state.printer.iosShortcutName || 'POSPrint')}</code>:
-          <br/>• Bấm nút <strong>(i)</strong> → bật Nhận từ Bảng chia sẻ nếu cần; Input lấy từ <strong>Shortcut Input</strong>.
-          <br/>• Thêm tác vụ <strong>Execute Command</strong> (của a-Shell mini): lệnh <code>python3 pos_print.py</code>, truyền dữ liệu đầu vào là <strong>Shortcut Input</strong> (khuyên tắt Show When Run nếu iOS cho phép).
+        <div class="guide-step"><strong>Bước 3:</strong> Quay lại POS và bấm <strong>In Test ESC/POS</strong> hoặc <strong>Lưu đơn</strong> — iPhone sẽ bắn thẳng byte TCP :9100 tới máy in cùng Wi-Fi!
+          <br/><span style="color:#b3261e">Nếu báo “không thấy tệp POSPrint”: lỗi cũ do Shortcut gọi <code>python3 pos_print.py</code> trong khi a-Shell chạy ở thư mục khác. Dùng đúng lệnh một dòng ở Bước 2 (không tạo file) là hết.</span>
         </div>
-        <div class="guide-step"><strong>Bước 4:</strong> Quay lại POS và bấm <strong>In Test ESC/POS</strong> hoặc <strong>Lưu đơn</strong> — iPhone sẽ bắn thẳng byte TCP :9100 tới máy in cùng Wi-Fi!</div>
         <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
           Quay lại Cài Đặt Máy In
         </button>`;
