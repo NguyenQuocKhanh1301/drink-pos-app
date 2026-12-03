@@ -1233,7 +1233,7 @@
         lanPort: 9100,
         iosPrintMethod: 'SHORTCUT', // SHORTCUT | AIRPRINT
         iosShortcutName: 'POSPrint',
-        androidWebMethod: 'APK_BRIDGE', // APK_BRIDGE | SYSTEM_PRINT
+        androidWebMethod: 'APK_BRIDGE', // APK_BRIDGE | RAWBT | SYSTEM_PRINT
         webUsbName: '',
         _webUsbDevice: null,
         localLanIps: [],
@@ -1380,7 +1380,7 @@
         lanPort: parseInt(state.printer.lanPort, 10) || 9100,
         iosPrintMethod: state.printer.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT',
         iosShortcutName: String(state.printer.iosShortcutName || 'POSPrint').trim() || 'POSPrint',
-        androidWebMethod: state.printer.androidWebMethod === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE',
+        androidWebMethod: normalizeAndroidWebMethod(state.printer.androidWebMethod),
         autoPrint: state.printer.autoPrint !== false,
         command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
         paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
@@ -1412,7 +1412,7 @@
       if (typeof parsedP.iosShortcutName === 'string' && parsedP.iosShortcutName.trim()) {
         state.printer.iosShortcutName = parsedP.iosShortcutName.trim();
       }
-      state.printer.androidWebMethod = parsedP.androidWebMethod === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE';
+      state.printer.androidWebMethod = normalizeAndroidWebMethod(parsedP.androidWebMethod);
       if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION) {
         state.printer.customSpecs = parsedP.customSpecs;
       } else {
@@ -2022,12 +2022,12 @@
         .replace(/"/g, '&quot;');
     }
 
-    function showSnackbar(message) {
+    function showSnackbar(message, durationMs = 2800) {
       const el = document.getElementById('snackbar');
       el.textContent = message;
       el.classList.add('show');
       clearTimeout(window._snackTimer);
-      window._snackTimer = setTimeout(() => el.classList.remove('show'), 2800);
+      window._snackTimer = setTimeout(() => el.classList.remove('show'), durationMs);
     }
 
     // ==========================================
@@ -4973,8 +4973,33 @@
       return packetBytes.length;
     }
 
+    function normalizeAndroidWebMethod(v) {
+      if (v === 'SYSTEM_PRINT' || v === 'RAWBT') return v;
+      return 'APK_BRIDGE';
+    }
+
+    function triggerAndroidRawBtPrint(ip, port, packetBytes) {
+      // RawBT (ru.a402d.rawbtprinter) accepts base64 data via an intent URL and
+      // sends it raw to the configured printer. We pass the PANEL/TCP target in
+      // the broadcast so the user only has to tap "RNTR" the first time.
+      const cleanIp = String(ip || '').trim() || '192.168.1.111';
+      const effPort = parseInt(port, 10) || 9100;
+      const b64 = uint8ArrayToBase64(packetBytes)
+        // RawBT decodes the fragment as a URL: '+' would become a space, so use
+        // the URL-safe alphabet and percent-encode the rest.
+        .replace(/\+/g, '-').replace(/\//g, '_');
+      const target = `tcp://${cleanIp}:${effPort}`;
+      const url =
+        'intent:' + encodeURIComponent(target + '|' + b64) +
+        '#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;action=android.intent.action.SEND;' +
+        'S.target=' + encodeURIComponent(target) + ';' +
+        'S.title=' + encodeURIComponent('POS ' + cleanIp) + ';end';
+      window.location.href = url;
+      return packetBytes.length;
+    }
+
     function setAndroidWebMethod(method) {
-      state.printer.androidWebMethod = method === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE';
+      state.printer.androidWebMethod = normalizeAndroidWebMethod(method);
       savePrinterConfig();
       renderPrinterDialogContent();
       checkPrinterStatus(true);
@@ -5052,6 +5077,59 @@
         <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
           Quay lại Cài Đặt Máy In
         </button>`;
+    }
+
+    // Detect the device's own LAN IP(s) via WebRTC. Browsers cannot open raw TCP
+    // sockets, so this is the only way a web page can verify it shares a subnet
+    // with the printer (e.g. phone on 192.168.0.x while printer is 192.168.1.111).
+    async function detectLocalIps() {
+      const ips = new Set();
+      if (typeof RTCPeerConnection === 'undefined') return [];
+      try {
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        pc.createDataChannel('pos');
+        const done = new Promise((resolve) => {
+          const finish = () => { try { pc.close(); } catch (_) {} resolve(); };
+          pc.onicecandidate = (e) => {
+            const cand = e && e.candidate && e.candidate.candidate;
+            if (cand) {
+              const m = cand.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+              if (m && !m[1].startsWith('0.')) ips.add(m[1]);
+            } else {
+              finish();
+            }
+          };
+          setTimeout(finish, 2500);
+        });
+        await pc.createOffer().then((o) => pc.setLocalDescription(o));
+        await done;
+      } catch (_) {}
+      return [...ips].filter((ip) => ip !== '127.0.0.1');
+    }
+
+    async function runNetworkDiagnostics() {
+      const printerIp = String(state.printer.lanIp || '').trim();
+      const printerSubnet = printerIp.split('.').slice(0, 3).join('.');
+      const ips = await detectLocalIps();
+      const sameSubnet = ips.some((ip) => ip.split('.').slice(0, 3).join('.') === printerSubnet);
+      const lines = [];
+      lines.push(`IP máy in: <strong>${escapeHtml(printerIp || 'chưa nhập')}</strong>`);
+      lines.push(`IP thiết bị này: <strong>${ips.length ? ips.map(escapeHtml).join(', ') : 'không đọc được'}</strong>`);
+      if (!printerIp) {
+        lines.push('<span style="color:#b3261e">Hãy nhập IP máy in trước.</span>');
+      } else if (!ips.length) {
+        lines.push('<span style="color:#b3261e">Trình duyệt không cho đọc IP (thường gặp trên iOS). Hãy kiểm tra thủ công trong Cài đặt Wi-Fi của máy.</span>');
+      } else if (sameSubnet) {
+        lines.push('<span style="color:#1b5e20">✓ Cùng dải mạng với máy in — thiết bị có thể kết nối tới máy in.</span>');
+      } else {
+        lines.push('<span style="color:#b3261e">✗ KHÁC dải mạng (máy in ở ' + escapeHtml(printerSubnet) + '.x). Không app nào in được cho tới khi điện thoại vào đúng Wi-Fi của máy in.</span>');
+      }
+      showSnackbar(lines.map((l) => l.replace(/<[^>]+>/g, '')).join(' • '), 9000);
+      const box = document.getElementById('posNetDiagBox');
+      if (box) {
+        box.style.display = 'block';
+        box.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
+      }
     }
 
     function printTicketsViaSystemDialog(records, geom, command = 'ESCPOS') {
@@ -5525,11 +5603,12 @@
         p.connected = validIp;
         p.tcpConnected = validIp;
         p.usbConnected = false;
-        p.lastStatus = validIp
-          ? (p.androidWebMethod === 'SYSTEM_PRINT'
-            ? `Sẵn sàng in qua hộp thoại In Android (${cleanIp})`
-            : `Sẵn sàng in thẳng TCP :9100 từ trình duyệt qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`)
-          : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in từ trình duyệt Android';
+        const androidLabel = p.androidWebMethod === 'SYSTEM_PRINT'
+          ? `Sẵn sàng in qua hộp thoại In Android (${cleanIp})`
+          : (p.androidWebMethod === 'RAWBT'
+            ? `Sẵn sàng in thẳng TCP :9100 qua app RawBT -> ${cleanIp}:${p.lanPort || 9100}`
+            : `Sẵn sàng in thẳng TCP :9100 qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`);
+        p.lastStatus = validIp ? androidLabel : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in từ trình duyệt Android';
         updatePrinterPillDom();
         if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
           renderPrinterDialogContent();
@@ -5753,9 +5832,18 @@
           return false;
         }
         const { combined } = buildCombinedRawBase64(records, geom, command);
-        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, combined);
+        const port = parseInt(p.lanPort, 10) || 9100;
+        if (p.androidWebMethod === 'RAWBT') {
+          triggerAndroidRawBtPrint(cleanIp, port, combined);
+          p.lastBytes = combined.length;
+          p.lastStatus = `Đã gửi ${combined.length} bytes sang RawBT -> tcp://${cleanIp}:${port}`;
+          updatePrinterPillDom();
+          showSnackbar(`Đã chuyển ${records.length} tem sang RawBT -> ${cleanIp}:${port}`);
+          return true;
+        }
+        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, port, combined);
         p.lastBytes = combined.length;
-        p.lastStatus = `Đã chuyển ${combined.length} bytes qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`;
+        p.lastStatus = `Đã chuyển ${combined.length} bytes qua POS_Ban_Nuoc.apk -> ${cleanIp}:${port}`;
         updatePrinterPillDom();
         showSnackbar(`Đã gửi lệnh in qua POS_Ban_Nuoc.apk -> ${cleanIp}`);
         return true;
@@ -5880,7 +5968,12 @@
           showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
           return;
         }
-        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, pkt);
+        const fbPort = parseInt(p.lanPort, 10) || 9100;
+        if (p.androidWebMethod === 'RAWBT') {
+          triggerAndroidRawBtPrint(cleanIp, fbPort, pkt);
+        } else {
+          triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, fbPort, pkt);
+        }
         return;
       }
 
@@ -6262,17 +6355,22 @@
           ` : (IS_ANDROID_WEB ? `
             <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:4px">Phương thức in từ trình duyệt Android:</div>
-              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
-                <button type="button" class="chip ${p.androidWebMethod !== 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('APK_BRIDGE')">Gọi APK in :9100</button>
-                <button type="button" class="chip ${p.androidWebMethod === 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('SYSTEM_PRINT')">Hộp thoại In Android</button>
+              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin:0 0 6px">
+                <button type="button" class="chip ${p.androidWebMethod === 'RAWBT' ? 'selected' : ''}" style="font-size:10px;padding:5px 3px" onclick="setAndroidWebMethod('RAWBT')">RawBT</button>
+                <button type="button" class="chip ${p.androidWebMethod === 'APK_BRIDGE' ? 'selected' : ''}" style="font-size:10px;padding:5px 3px" onclick="setAndroidWebMethod('APK_BRIDGE')">APK POS</button>
+                <button type="button" class="chip ${p.androidWebMethod === 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10px;padding:5px 3px" onclick="setAndroidWebMethod('SYSTEM_PRINT')">Hộp thoại</button>
               </div>
-              ${p.androidWebMethod !== 'SYSTEM_PRINT' ? `
+              ${p.androidWebMethod === 'RAWBT' ? `
+                <div style="font-size:10.5px;color:var(--text-muted);line-height:1.35">
+                  Cần cài app <strong>RawBT</strong> (Play Store) và cấu hình <em>Connection = TCP/IP</em> → <code>192.168.1.111:9100</code>, chọn khổ 50×30. App POS sẽ chuyển dữ liệu raw ESC/POS sang RawBT để in thẳng, không cần PC.
+                </div>
+              ` : (p.androidWebMethod === 'APK_BRIDGE' ? `
                 <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-outlined" style="width:100%;justify-content:center;padding:6px 8px;font-size:11px;text-decoration:none">
-                  Tải POS_Ban_Nuoc.apk (Cài 1 lần để Chrome/Ẩn danh in thẳng :9100)
+                  Tải POS_Ban_Nuoc.apk (In thẳng :9100, không cần PC)
                 </a>
               ` : `
                 <div style="font-size:10.5px;color:var(--text-muted)">Dùng trình in của hệ thống Android căn đúng khổ tem.</div>
-              `}
+              `)}
             </div>
           ` : `
             <div style="margin-bottom:7px">
@@ -6290,6 +6388,11 @@
               ` : ''}
             </div>
           `)}
+          <button type="button" class="btn-outlined" style="width:100%;justify-content:center;gap:6px;padding:6px 10px;font-size:11.5px;margin-bottom:6px" onclick="runNetworkDiagnostics()">
+            <span class="material-symbols-rounded" style="font-size:15px">network_check</span>
+            Kiểm tra thiết bị có cùng mạng với máy in
+          </button>
+          <div id="posNetDiagBox" style="display:none;font-size:11px;line-height:1.45;background:#fff;border:1px solid var(--border);border-radius:8px;padding:7px 9px;margin-bottom:6px"></div>
           <button type="button" id="btnTestLanConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             Kiểm tra &amp; Lưu kết nối Wi-Fi :9100
