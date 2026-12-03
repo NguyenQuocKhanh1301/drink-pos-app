@@ -1330,9 +1330,13 @@
         ? String(customSpecs.maxSpeed).trim()
         : (state.printer.hardwareSpecs.maxSpeed || '125 - 150 mm/s');
 
+      // The customSpecs block above only takes effect when its schemaVersion matches;
+      // expose it so callers (e.g. the on-screen warning) can tell specs are overridden.
+      const specsActive = Boolean(customSpecs && customSpecs.schemaVersion === SPEC_SCHEMA_VERSION);
       return {
         preset,
         paperKey: PAPER_PRESETS[paperKey] ? paperKey : '50x30',
+        specsActive,
         widthMm: roundMm(preset.widthMm),
         heightMm: roundMm(preset.heightMm),
         dpi,
@@ -4978,24 +4982,38 @@
       return 'APK_BRIDGE';
     }
 
-    function triggerAndroidRawBtPrint(ip, port, packetBytes) {
-      // RawBT (ru.a402d.rawbtprinter) accepts base64 data via an intent URL and
-      // sends it raw to the configured printer. We pass the PANEL/TCP target in
-      // the broadcast so the user only has to tap "RNTR" the first time.
-      const cleanIp = String(ip || '').trim() || '192.168.1.111';
-      const effPort = parseInt(port, 10) || 9100;
-      const b64 = uint8ArrayToBase64(packetBytes)
-        // RawBT decodes the fragment as a URL: '+' would become a space, so use
-        // the URL-safe alphabet and percent-encode the rest.
-        .replace(/\+/g, '-').replace(/\//g, '_');
-      const target = `tcp://${cleanIp}:${effPort}`;
+    function buildTicketBlob(packetBytes) {
+      const bytes = packetBytes instanceof Uint8Array ? packetBytes : new Uint8Array(packetBytes);
+      return new File([bytes], 'pos-ticket.bin', { type: 'application/octet-stream' });
+    }
+
+    // Android/iOS: hand the raw ticket to an installed print app (RawBT on Android).
+    // Web Share is the only cross-platform channel that can move binary data from a
+    // web page to a native app; raw TCP :9100 from a browser is impossible.
+    async function shareTicketToPrintApp(packetBytes, ip, port) {
+      const file = buildTicketBlob(packetBytes);
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: `Tem POS ${ip}:${port}`,
+            text: `In tem qua 192.168.1.111:9100`,
+          });
+          return { ok: true, via: 'share' };
+        } catch (err) {
+          if (err && err.name === 'AbortError') return { ok: false, cancelled: true, via: 'share' };
+          // fall through to the intent URL
+        }
+      }
+      const b64 = uint8ArrayToBase64(packetBytes).replace(/\+/g, '-').replace(/\//g, '_');
+      const target = `tcp://${String(ip || '').trim()}:${parseInt(port, 10) || 9100}`;
       const url =
         'intent:' + encodeURIComponent(target + '|' + b64) +
         '#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;action=android.intent.action.SEND;' +
         'S.target=' + encodeURIComponent(target) + ';' +
-        'S.title=' + encodeURIComponent('POS ' + cleanIp) + ';end';
+        'S.title=' + encodeURIComponent('POS ' + ip) + ';end';
       window.location.href = url;
-      return packetBytes.length;
+      return { ok: true, via: 'intent' };
     }
 
     function setAndroidWebMethod(method) {
@@ -5606,7 +5624,7 @@
         const androidLabel = p.androidWebMethod === 'SYSTEM_PRINT'
           ? `Sẵn sàng in qua hộp thoại In Android (${cleanIp})`
           : (p.androidWebMethod === 'RAWBT'
-            ? `Sẵn sàng in thẳng TCP :9100 qua app RawBT -> ${cleanIp}:${p.lanPort || 9100}`
+            ? `Sẵn sàng in qua app in RawBT (chia sẻ tem) -> ${cleanIp}:${p.lanPort || 9100}`
             : `Sẵn sàng in thẳng TCP :9100 qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`);
         p.lastStatus = validIp ? androidLabel : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in từ trình duyệt Android';
         updatePrinterPillDom();
@@ -5834,11 +5852,16 @@
         const { combined } = buildCombinedRawBase64(records, geom, command);
         const port = parseInt(p.lanPort, 10) || 9100;
         if (p.androidWebMethod === 'RAWBT') {
-          triggerAndroidRawBtPrint(cleanIp, port, combined);
           p.lastBytes = combined.length;
-          p.lastStatus = `Đã gửi ${combined.length} bytes sang RawBT -> tcp://${cleanIp}:${port}`;
           updatePrinterPillDom();
-          showSnackbar(`Đã chuyển ${records.length} tem sang RawBT -> ${cleanIp}:${port}`);
+          const res = await shareTicketToPrintApp(combined, cleanIp, port);
+          if (!res.ok) {
+            p.lastStatus = 'Đã huỷ chia sẻ tem';
+            if (!silent) showSnackbar('Đã huỷ — chưa chọn app in');
+            return false;
+          }
+          p.lastStatus = `Đã chuyển ${combined.length} bytes sang app in (${res.via}) -> ${cleanIp}:${port}`;
+          if (!silent) showSnackbar(`Chọn RawBT trong khung chia sẻ để in ${records.length} tem -> ${cleanIp}:${port}`, 4000);
           return true;
         }
         triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, port, combined);
@@ -5970,7 +5993,7 @@
         }
         const fbPort = parseInt(p.lanPort, 10) || 9100;
         if (p.androidWebMethod === 'RAWBT') {
-          triggerAndroidRawBtPrint(cleanIp, fbPort, pkt);
+          await shareTicketToPrintApp(pkt, cleanIp, fbPort);
         } else {
           triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, fbPort, pkt);
         }
@@ -6361,8 +6384,11 @@
                 <button type="button" class="chip ${p.androidWebMethod === 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10px;padding:5px 3px" onclick="setAndroidWebMethod('SYSTEM_PRINT')">Hộp thoại</button>
               </div>
               ${p.androidWebMethod === 'RAWBT' ? `
-                <div style="font-size:10.5px;color:var(--text-muted);line-height:1.35">
-                  Cần cài app <strong>RawBT</strong> (Play Store) và cấu hình <em>Connection = TCP/IP</em> → <code>192.168.1.111:9100</code>, chọn khổ 50×30. App POS sẽ chuyển dữ liệu raw ESC/POS sang RawBT để in thẳng, không cần PC.
+                <div style="font-size:10.5px;color:var(--text-muted);line-height:1.4">
+                  <strong>1.</strong> Cài app <strong>RawBT</strong> (Play Store, miễn phí).<br/>
+                  <strong>2.</strong> Trong RawBT chọn <em>Connection → TCP/IP</em>, nhập <code>192.168.1.111:9100</code>, chọn khổ tem 50×30, bật <em>Silent print</em>.<br/>
+                  <strong>3.</strong> Quay lại POS bấm In — chọn RawBT trong khung chia sẻ. Lần sau bật silent print thì in thẳng không cần xác nhận.<br/>
+                  <span style="color:#b3261e">Thiết bị và máy in phải cùng dải mạng (bấm nút kiểm tra bên dưới).</span>
                 </div>
               ` : (p.androidWebMethod === 'APK_BRIDGE' ? `
                 <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-outlined" style="width:100%;justify-content:center;padding:6px 8px;font-size:11px;text-decoration:none">
@@ -6547,6 +6573,12 @@
           <div id="printerFeedExplain" style="font-size:10.3px;color:var(--text-muted);margin-top:4px;line-height:1.35">
             Bước đẩy (${geom.feedMm} mm${geom.preset.isLabel ? ` = lề dưới ${geom.bottomMarginMm} mm + Gap ${geom.gapMm} mm • GS FF` : ''}): Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
           </div>
+          ${geom.specsActive ? `
+            <div style="margin-top:6px;padding:7px 8px;border-radius:9px;background:#fff8e1;border:1px solid #ffb74d;font-size:10.8px;line-height:1.4;color:#6d4c00">
+              <strong>Thông số này đang được chỉnh tay</strong> (khác chuẩn 44 × 24 mm). Nếu tem in ra lệch hoặc sai cỡ, bấm nút bên dưới để về chuẩn của máy ANTECH.
+              <button type="button" class="btn-outlined" style="width:100%;justify-content:center;margin-top:5px;padding:5px 8px;font-size:11px" onclick="resetPrinterSpecsToDefault()">Đặt lại thông số máy in về chuẩn</button>
+            </div>
+          ` : ''}
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
           ${(mode !== 'NONE' && !p.connected && !IS_NATIVE_APK && !IS_IOS_DEVICE && !IS_ANDROID_WEB) ? `
             <div id="browserPermissionGuideBox" style="margin-top:7px;padding:7px 8px;border-radius:9px;background:#fff;border:1px dashed #ffb74d;display:flex;flex-direction:column;gap:5px">
