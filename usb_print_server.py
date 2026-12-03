@@ -41,7 +41,7 @@ ACCOUNT_SETTINGS_PATH = os.path.join(WEB_DIR, 'pos_account_settings.json')
 SHARED_DB_PATH = os.path.join(WEB_DIR, 'pos_shared_db.json')
 BRIDGE_CONFIG_PATH = os.path.join(WEB_DIR, 'bridge_config.json')
 DEFAULT_GDRIVE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec'
-SPEC_SCHEMA_VERSION = 23
+SPEC_SCHEMA_VERSION = 24
 SETTINGS_LOCK = threading.Lock()
 SHARED_DB_LOCK = threading.Lock()
 BRIDGE_PUBLISH_LOCK = threading.Lock()
@@ -79,9 +79,9 @@ PAPER_PRESETS = {
         'widthMm': 50,
         'heightMm': 30,
         'contentWMm': 44,
-        'contentHMm': 14,
+        'contentHMm': 24,
         'leftOffsetMm': 22,
-        'feedMm': 18,
+        'feedMm': 8,
         'gapMm': 2,
         'isLabel': True,
     },
@@ -233,7 +233,11 @@ DT_RIGHT = 0x00000002
 DT_WORDBREAK = 0x00000010
 DT_CALCRECT = 0x00000400
 DT_NOPREFIX = 0x00000800
+DT_SINGLELINE = 0x00000020
 DT_END_ELLIPSIS = 0x00008000
+
+gdi32.GetTextExtentPoint32W.argtypes = [wintypes.HDC, wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.SIZE)]
+gdi32.GetTextExtentPoint32W.restype = wintypes.BOOL
 
 USB_LOCK = threading.Lock()
 TCP_LOCK = threading.Lock()
@@ -528,6 +532,14 @@ def _measure_text_height(hdc, font, text, max_width, flags):
     return max(12, rect.bottom - rect.top)
 
 
+def _measure_text_width(hdc, font, text):
+    """Measure single-line pixel width of `text` rendered with `font`."""
+    size = wintypes.SIZE(0, 0)
+    gdi32.SelectObject(hdc, font)
+    ok = gdi32.GetTextExtentPoint32W(hdc, text, len(text), ctypes.byref(size))
+    return int(size.cx) if ok else 0
+
+
 def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
     """Render proportional monochrome ticket bitmap matching selected paper geometry."""
     w = geom['contentW']
@@ -564,6 +576,7 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         is_compact = h <= 144
 
         if is_sapo_112:
+            f_drink_size = 13
             # Sapo FnB 50x30 compact standard: fits within y=0..105 with 7px blank bottom guard
             f_hdr = _make_font(12, bold=True)
             f_small = _make_font(11, bold=False)
@@ -573,6 +586,7 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             f_total_lbl = _make_font(11, bold=True)
             f_total_val = _make_font(14, bold=True)
         elif is_compact:
+            f_drink_size = 14
             f_hdr = _make_font(13, bold=True)
             f_small = _make_font(11, bold=False)
             f_cust = _make_font(12, bold=True)
@@ -581,13 +595,14 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             f_total_lbl = _make_font(12, bold=True)
             f_total_val = _make_font(15, bold=True)
         else:
-            f_hdr = _make_font(max(12, int(14 * scale)), bold=True)
-            f_small = _make_font(max(11, int(13 * scale)), bold=False)
-            f_cust = _make_font(max(13, int(15 * scale)), bold=True)
-            f_drink = _make_font(max(16, int(19 * scale)), bold=True)
-            f_opt = _make_font(max(12, int(15 * scale)), bold=False)
-            f_total_lbl = _make_font(max(12, int(15 * scale)), bold=True)
-            f_total_val = _make_font(max(17, int(21 * scale)), bold=True)
+            f_drink_size = max(16, int(22 * scale))
+            f_hdr = _make_font(max(12, int(15 * scale)), bold=True)
+            f_small = _make_font(max(11, int(14 * scale)), bold=False)
+            f_cust = _make_font(max(13, int(16 * scale)), bold=True)
+            f_drink = _make_font(f_drink_size, bold=True)
+            f_opt = _make_font(max(12, int(16 * scale)), bold=False)
+            f_total_lbl = _make_font(max(12, int(16 * scale)), bold=True)
+            f_total_val = _make_font(max(17, int(23 * scale)), bold=True)
 
         pad_x = 8
         created_at = order.get('createdAt') or ''
@@ -597,13 +612,43 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         except Exception:
             time_str = datetime.now().strftime('%H:%M %d/%m')
 
-        cup_suffix = f' • Ly {cup_index}/{cup_total}' if cup_total > 1 else ''
-        hdr_bottom = 14 if is_sapo_112 else (16 if is_compact else max(21, int(22 * scale)))
+        # Standard Sapo label template:
+        #   CÀ CÊ ................ HH:MM dd/mm   (header, rule)
+        #   Khách: <name> .............. [TM/CK]
+        #   1x Drink (M)
+        #   Đường .. • ..đá
+        #   + Topping
+        #   ---------------------------------------
+        #   TỔNG (50x30): ............. 34.000 đ
+        cup_suffix = f' • {cup_index}/{cup_total}' if cup_total > 1 else ''
+        if is_sapo_112:
+            hdr_bottom, cust_gap, cust_h = 14, 1, 13
+            opt_line_h = 13
+            footer_h = 24
+            rule1_h = rule2_h = 1
+            top_pad, total_pad = 0, 2
+            total_bottom = min(h - 7, h - footer_h + 18)
+        elif is_compact:
+            hdr_bottom, cust_gap, cust_h = 16, 2, 15
+            opt_line_h = 14
+            footer_h = 24
+            rule1_h = rule2_h = 2
+            top_pad, total_pad = 1, 4
+            total_bottom = h - 1
+        else:
+            hdr_bottom = max(21, int(22 * scale))
+            cust_gap = 3
+            cust_h = max(18, int(20 * scale))
+            opt_line_h = max(17, int(19 * scale))
+            footer_h = max(30, int(35 * scale))
+            rule1_h = rule2_h = 2
+            top_pad, total_pad = 1, 7
+            total_bottom = h - 1
+
         _draw_text(hdc, f_hdr, 'CÀ CÊ', pad_x, 0 if is_sapo_112 else (1 if is_compact else 2), w // 2 + 12, hdr_bottom, DT_LEFT)
         _draw_text(hdc, f_small, f'{time_str}{cup_suffix}', w // 2 - 20, 1 if is_sapo_112 else (2 if is_compact else 3), w - pad_x, hdr_bottom, DT_RIGHT)
 
         rule1_y = hdr_bottom + 1
-        rule1_h = 1 if is_sapo_112 else 2
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule1_y, w - pad_x, rule1_y + rule1_h)), black_brush)
 
         cust_raw = str(order.get('customerName') or '').strip()
@@ -611,8 +656,7 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         pm_raw = str(order.get('paymentMethod') or 'CASH').upper()
         pm_tag = '[CK]' if pm_raw == 'TRANSFER' else '[TM]'
 
-        cust_top = rule1_y + (1 if is_sapo_112 else (2 if is_compact else 3))
-        cust_h = 13 if is_sapo_112 else (15 if is_compact else max(18, int(20 * scale)))
+        cust_top = rule1_y + cust_gap
         pm_w = max(46, int(52 * scale))
         _draw_text(
             hdc, f_cust, cust_label,
@@ -628,9 +672,8 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         size = str(order.get('size') or 'M')
         drink_text = f'{qty}x {drink_name} ({size})'
 
-        footer_h = 24 if is_sapo_112 else (24 if is_compact else max(30, int(35 * scale)))
         rule2_y = h - footer_h
-        body_top = cust_top + cust_h + (1 if is_compact else 2)
+        body_top = cust_top + cust_h + opt_line_h // 2
 
         f_drink_eff = f_drink
         f_drink_small = None
@@ -643,9 +686,29 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             measured_drink_h = _measure_text_height(
                 hdc, f_drink_eff, drink_text, w - 2 * pad_x, DT_LEFT | DT_WORDBREAK
             )
-        opt_line_h = 13 if is_sapo_112 else (14 if is_compact else max(17, int(19 * scale)))
-        reserve_for_opts = (opt_line_h * 2 + 2) if is_sapo_112 else ((opt_line_h * 2 + 4) if is_compact else 32)
-        drink_bottom = min(rule2_y - reserve_for_opts, body_top + measured_drink_h)
+        avail_drink = rule2_y - (opt_line_h * 2 + 2) - body_top
+        # Prefer a compact 2-line drink title that leaves room for sugar/ice + toppings.
+        # DrawTextW under GDI CALCRECT ignores DT_WORDBREAK, so wrap explicitly: the
+        # longest word that fits max_width * 2 tells us whether 2 lines are feasible.
+        words = drink_text.split()
+        widest = max(words, key=len) if words else ''
+        shrink = f_drink_size
+        while shrink > 15:
+            cand = _make_font(shrink, bold=True)
+            cw = _measure_text_width(hdc, cand, widest)
+            ch = _measure_text_height(hdc, cand, drink_text, w - 2 * pad_x, DT_LEFT | DT_SINGLELINE)
+            if cw <= (w - 2 * pad_x) and ch * 2 + 2 <= avail_drink:
+                if f_drink_small is not None:
+                    gdi32.DeleteObject(f_drink_small)
+                f_drink_small = cand
+                f_drink_eff = cand
+                break
+            gdi32.DeleteObject(cand)
+            shrink -= 1
+        # Measuring leaves the last candidate font selected in the DC; restore the DIB
+        # so the body rows are drawn into the bitmap, not the screen DC.
+        gdi32.SelectObject(hdc, hbmp)
+        drink_bottom = min(rule2_y - (opt_line_h * 2 + 2), body_top + measured_drink_h)
 
         _draw_text(
             hdc, f_drink_eff, drink_text,
@@ -654,15 +717,15 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         if f_drink_small is not None:
             gdi32.DeleteObject(f_drink_small)
 
-        opt_top = drink_bottom + (1 if not is_sapo_112 else 0)
         sugar = str(order.get('sugarLevel') or '100%')
         ice = str(order.get('iceLevel') or 'Bình thường')
+        opt_top = drink_bottom + 2
         _draw_text(
             hdc, f_opt, f'Đường {sugar} • {ice}',
             pad_x, opt_top, w - pad_x, min(rule2_y - 1, opt_top + opt_line_h), DT_LEFT | DT_END_ELLIPSIS
         )
 
-        top_top = opt_top + opt_line_h + (1 if not is_sapo_112 else 0)
+        top_top = opt_top + opt_line_h + top_pad
         if top_top + 10 < rule2_y:
             toppings = order.get('toppings') or []
             top_text = '+ ' + ', '.join(str(t) for t in toppings) if toppings else 'Không topping'
@@ -671,12 +734,10 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
                 pad_x, top_top, w - pad_x, rule2_y - 1, DT_LEFT | DT_END_ELLIPSIS
             )
 
-        rule2_h = 1 if is_sapo_112 else 2
-        total_bottom = min(h - 7, rule2_y + 18) if is_sapo_112 else (h - 1)
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + rule2_h)), black_brush)
         _draw_text(
             hdc, f_total_lbl, f'TỔNG ({paper_key}):',
-            pad_x, rule2_y + (2 if is_sapo_112 else (4 if is_compact else 7)), w // 2, total_bottom, DT_LEFT
+            pad_x, rule2_y + total_pad, w // 2, total_bottom, DT_LEFT
         )
         _draw_text(
             hdc, f_total_val, format_vnd(order.get('totalAmount', 0)),
@@ -784,13 +845,18 @@ def build_tspl_packet(mono_bytes, geom):
     h = geom['contentH']
     inv = bytes((b ^ 0xFF) for b in mono_bytes)
     gap_mm = int(round(geom['gapMm']))
+    # TSPL coordinates are relative to the label origin, so center the content
+    # block inside the label instead of reusing the ESC/POS head-relative offset.
+    dpm = geom.get('dotsPerMm') or 8
+    bmp_x = max(0, (int(round(geom['widthMm'] * dpm)) - geom['contentW']) // 2)
+    bmp_y = max(0, (int(round(geom['heightMm'] * dpm)) - h) // 2)
     cmd_head = (
         f"SIZE {geom['widthMm']} mm,{geom['heightMm']} mm\r\n"
         f"GAP {gap_mm} mm,0 mm\r\n"
         f"DIRECTION 1\r\n"
         f"REFERENCE 0,0\r\n"
         f"CLS\r\n"
-        f"BITMAP 16,12,{content_row_bytes},{h},0,"
+        f"BITMAP {bmp_x},{bmp_y},{content_row_bytes},{h},0,"
     ).encode('ascii')
     return cmd_head + inv + b'\r\nPRINT 1,1\r\n'
 
