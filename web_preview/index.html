@@ -1036,6 +1036,9 @@
     const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
     const IS_IOS_DEVICE = /iPad|iPhone|iPod|CriOS|FxiOS/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
     const IS_ANDROID_WEB = !IS_NATIVE_APK && /Android/i.test(navigator.userAgent || '');
+    // In-app browsers (Zalo, Facebook, Messenger, TikTok, Instagram...) block Web Share
+    // and intent:// links, so no print app can be reached from inside them.
+    const IS_IN_APP_BROWSER = /Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|TikTok|Line\/|Twitter/i.test(navigator.userAgent || '');
 
     const MENU_CATEGORIES = [
       'Cà Phê',
@@ -4991,7 +4994,24 @@
     // Web Share is the only cross-platform channel that can move binary data from a
     // web page to a native app; raw TCP :9100 from a browser is impossible.
     async function shareTicketToPrintApp(packetBytes, ip, port) {
+      if (IS_IN_APP_BROWSER) {
+        showSnackbar('Đang mở trong Zalo/Facebook — hãy mở bằng Chrome để in được', 6000);
+        return { ok: false, reason: 'in-app-browser' };
+      }
       const file = buildTicketBlob(packetBytes);
+      const isAndroid = /Android/i.test(navigator.userAgent || '');
+      // Android's share sheet can drop files for unknown MIME types, so prefer the
+      // RawBT intent (it takes base64 directly) and keep Web Share for iOS/other.
+      if (isAndroid) {
+        const b64 = uint8ArrayToBase64(packetBytes).replace(/\+/g, '-').replace(/\//g, '_');
+        const target = `tcp://${String(ip || '').trim()}:${parseInt(port, 10) || 9100}`;
+        window.location.href =
+          'intent:' + encodeURIComponent(target + '|' + b64) +
+          '#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;action=android.intent.action.SEND;' +
+          'S.target=' + encodeURIComponent(target) + ';' +
+          'S.title=' + encodeURIComponent('POS ' + ip) + ';end';
+        return { ok: true, via: 'intent' };
+      }
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         try {
           await navigator.share({
@@ -5021,6 +5041,16 @@
       savePrinterConfig();
       renderPrinterDialogContent();
       checkPrinterStatus(true);
+    }
+
+    function openInChrome() {
+      // Must start with https://, otherwise Chrome treats the path as a relative URL
+      // (a bare "nguyenquockhanh1301.github.io/..." search hit was the old bug).
+      const noProto = window.location.href.split('#')[0].replace(/^https?:\/\//, '');
+      window.location.href =
+        'intent://' + noProto +
+        '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' +
+        encodeURIComponent('https://' + noProto) + ';end';
     }
 
     function triggerAndroidApkSchemePrint(mode, ip, port, packetBytes) {
@@ -6691,6 +6721,12 @@
           </div>
         ` : ''}
 
+        ${IS_IN_APP_BROWSER ? `
+          <div style="background:#fff3e0;border:1px solid #ff9800;border-radius:10px;padding:9px;margin-bottom:8px;font-size:11.5px;line-height:1.4;color:#8a4b00">
+            <strong>Bạn đang mở trong Zalo/Facebook.</strong> Trình duyệt trong app chặn việc gửi dữ liệu sang app in, nên <strong>không thể in</strong>.
+            <button type="button" class="btn-primary" style="width:100%;justify-content:center;margin-top:6px;padding:7px 10px;font-size:12px" onclick="openInChrome()">Mở bằng Chrome để in</button>
+          </div>
+        ` : ''}
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
           <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước tem ${escapeHtml(p.paperSize)} — vùng in ${geom.contentWMm} x ${geom.contentHMm} mm</div>
           ${previewUrl ? `
