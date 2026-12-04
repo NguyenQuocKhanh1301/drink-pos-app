@@ -250,7 +250,7 @@
 
 | Nền tảng | Raw TCP từ web | Cơ chế khả thi duy nhất |
 |---|---|---|
-| Chrome Android | ❌ Không | Web Share API gửi file nhị phân → app in (RawBT) → app tự mở TCP |
+| Chrome Android | ❌ Không | Web thuần không có API TCP; phải qua app native (APK `drinkpos://print`) |
 | Safari iOS | ❌ Không | Shortcuts + a-Shell (`python3 -c` one-liner), hoặc app có `UIPrintServiceExtension` |
 | Desktop Chrome | ❌ Không | Helper loopback `:8090` (đã có) hoặc WebUSB |
 
@@ -264,10 +264,10 @@
 - Bluetooth: chỉ app Android, iOS **chưa hỗ trợ** (theo tài liệu Sapo).
 - **Bài học:** Sapo không có mẹo nào cho web thuần — họ có app native. Muốn in độc lập từ thiết bị thì **bắt buộc phải có một app trên máy** đứng giữa.
 
-**Thiết kế đã chọn cho dự án này (`v24.6`):**
-- Android: chip **RawBT** → `navigator.share({files:[File]})` với payload TSPL nhị phân (~8.5KB). KHÔNG dùng intent URL base64 vì dễ vượt giới hạn độ dài URL và phình dữ liệu 33%. Fallback sang intent URL khi `canShare` không có.
+**Thiết kế đã chọn cho dự án này (`v24.7`):**
+- Android: mở link POS trong **Chrome ngoài**, không dùng Zalo/Facebook in-app browser (chặn intent/share). Web gọi `drinkpos://print` sang APK riêng, hoặc cần cài print app native tương thích Raw TCP 9100; web thuần không mở được TCP.
 - iOS: Shortcut `POSPrint` + a-Shell, lệnh `python3 -c` một dòng (đã sửa ở v24.4).
-- `shareTicketToPrintApp()` và `buildTicketBlob()` là các hàm chính.
+- `IS_IN_APP_BROWSER` phát hiện Zalo/Facebook/Messenger/Instagram/TikTok/Line/Twitter và hiện nút mở Chrome.
 
 ---
 
@@ -284,5 +284,5 @@
 | Thu nhỏ chữ vô hạn / lỗi `OverflowError` font handle | Khởi tạo `shrink` bằng **font handle** thay vì **cỡ chữ** (`f_drink_size`) | Giữ riêng biến `f_drink_size` (số) cho vòng lặp |
 | `_measure_text_height` luôn trả 1 dòng dù chữ dài | GDI `DrawTextW + DT_CALCRECT` **bỏ qua** `DT_WORDBREAK` | Đo bề rộng từng từ bằng `GetTextExtentPoint32W` rồi tự quyết định wrap |
 | iOS báo “không thấy tệp POSPrint” | Shortcut gọi `python3 pos_print.py`, chạy ở thư mục khác nơi tạo file | Dùng lệnh `python3 -c "..."` một dòng, không tạo file (v24.4) |
-| Bấm In trên Android báo “đã mở hộp thoại” mà không in | Chọn `SYSTEM_PRINT`; máy in chỉ có cổng 9100, không IPP/AirPrint | Chuyển sang chip RawBT, kiểm tra cùng dải mạng bằng nút chẩn đoán |
+| Bấm In trên Android báo “đã mở hộp thoại” mà không in | Chọn `SYSTEM_PRINT`; máy in chỉ có cổng 9100, không IPP/AirPrint | Chọn APK bridge hoặc app Android có hỗ trợ Raw TCP 9100; web thuần không mở socket được |
 | `claude` không chạy trong PowerShell | CLI không có trên PATH (chạy qua extension VS Code) | Sửa trực tiếp `%USERPROFILE%\.claude.json` (`mcpServers`) thay vì `claude mcp add` |

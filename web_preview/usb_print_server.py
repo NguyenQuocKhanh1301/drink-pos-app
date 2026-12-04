@@ -839,11 +839,16 @@ def build_escpos_packet(mono_bytes, geom):
     return b''.join(out)
 
 
-def build_tspl_packet(mono_bytes, geom):
-    """Build native TSPL packet using exact paper width, height, and gap."""
+def build_tspl_packet(mono_bytes, geom, invert=True):
+    """Build native TSPL packet using exact paper width, height, and gap.
+
+    `invert` controls bit polarity: the GDI bitmap uses bit 1 = black, while TSPL
+    raster polarity varies between clones. Exposed per-device so a printer that
+    outputs a blank label can be flipped without a code change.
+    """
     content_row_bytes = geom['contentW'] // 8
     h = geom['contentH']
-    inv = bytes((b ^ 0xFF) for b in mono_bytes)
+    bitmap = bytes(((b ^ 0xFF) if invert else b) for b in mono_bytes)
     gap_mm = int(round(geom['gapMm']))
     # TSPL coordinates are relative to the label origin, so center the content
     # block inside the label instead of reusing the ESC/POS head-relative offset.
@@ -858,7 +863,7 @@ def build_tspl_packet(mono_bytes, geom):
         f"CLS\r\n"
         f"BITMAP {bmp_x},{bmp_y},{content_row_bytes},{h},0,"
     ).encode('ascii')
-    return cmd_head + inv + b'\r\nPRINT 1,1\r\n'
+    return cmd_head + bitmap + b'\r\nPRINT 1,1\r\n'
 
 
 def normalize_printer_settings(raw, fallback=None):
@@ -1882,7 +1887,11 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             for idx, order in enumerate(orders, start=1):
                 mono, png_rows, pw, ph = render_ticket_bitmap(order, geom, idx, total_orders)
                 save_preview_png(png_rows, pw, ph, PREVIEW_PNG_PATH)
-                packet = build_tspl_packet(mono, geom) if command == 'TSPL' else build_escpos_packet(mono, geom)
+                packet = (
+                    build_tspl_packet(mono, geom, invert=bool(payload.get('tsplInvert', True)))
+                    if command == 'TSPL'
+                    else build_escpos_packet(mono, geom)
+                )
                 total_bytes += send_packet(packet)
                 tickets_printed += 1
 

@@ -1236,7 +1236,7 @@
         lanPort: 9100,
         iosPrintMethod: 'SHORTCUT', // SHORTCUT | AIRPRINT
         iosShortcutName: 'POSPrint',
-        androidWebMethod: 'APK_BRIDGE', // APK_BRIDGE | RAWBT | SYSTEM_PRINT
+        androidWebMethod: 'APK_BRIDGE', // APK_BRIDGE | SYSTEM_PRINT
         webUsbName: '',
         _webUsbDevice: null,
         localLanIps: [],
@@ -1249,6 +1249,7 @@
         command: 'ESCPOS',
         paperSize: '50x30',
         customSpecs: null, // { dpi, headWidthMm, contentWMm, contentHMm, leftOffsetMm, feedMm, useDefaultFeed, gapMm, maxSpeed }
+        tsplInvert: true, // TSPL bit polarity: flip if the label prints blank
         _editorUseDefaultFeed: true,
         lastStatus: '',
         lastBytes: 0,
@@ -1391,6 +1392,7 @@
         autoPrint: state.printer.autoPrint !== false,
         command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
         paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
+        tsplInvert: state.printer.tsplInvert !== false,
         customSpecs: state.printer.customSpecs && state.printer.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION
           ? state.printer.customSpecs
           : null,
@@ -1421,7 +1423,8 @@
       }
       state.printer.androidWebMethod = normalizeAndroidWebMethod(parsedP.androidWebMethod);
       if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION) {
-        state.printer.customSpecs = parsedP.customSpecs;
+        state.printer.tsplInvert = parsedP.tsplInvert !== false;
+      state.printer.customSpecs = parsedP.customSpecs;
       } else {
         state.printer.customSpecs = null;
       }
@@ -4981,59 +4984,15 @@
     }
 
     function normalizeAndroidWebMethod(v) {
-      if (v === 'SYSTEM_PRINT' || v === 'RAWBT') return v;
+      if (v === 'SYSTEM_PRINT') return v;
       return 'APK_BRIDGE';
     }
 
-    function buildTicketBlob(packetBytes) {
-      const bytes = packetBytes instanceof Uint8Array ? packetBytes : new Uint8Array(packetBytes);
-      return new File([bytes], 'pos-ticket.bin', { type: 'application/octet-stream' });
-    }
-
-    // Android/iOS: hand the raw ticket to an installed print app (RawBT on Android).
-    // Web Share is the only cross-platform channel that can move binary data from a
-    // web page to a native app; raw TCP :9100 from a browser is impossible.
-    async function shareTicketToPrintApp(packetBytes, ip, port) {
-      if (IS_IN_APP_BROWSER) {
-        showSnackbar('Đang mở trong Zalo/Facebook — hãy mở bằng Chrome để in được', 6000);
-        return { ok: false, reason: 'in-app-browser' };
-      }
-      const file = buildTicketBlob(packetBytes);
-      const isAndroid = /Android/i.test(navigator.userAgent || '');
-      // Android's share sheet can drop files for unknown MIME types, so prefer the
-      // RawBT intent (it takes base64 directly) and keep Web Share for iOS/other.
-      if (isAndroid) {
-        const b64 = uint8ArrayToBase64(packetBytes).replace(/\+/g, '-').replace(/\//g, '_');
-        const target = `tcp://${String(ip || '').trim()}:${parseInt(port, 10) || 9100}`;
-        window.location.href =
-          'intent:' + encodeURIComponent(target + '|' + b64) +
-          '#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;action=android.intent.action.SEND;' +
-          'S.target=' + encodeURIComponent(target) + ';' +
-          'S.title=' + encodeURIComponent('POS ' + ip) + ';end';
-        return { ok: true, via: 'intent' };
-      }
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try {
-          await navigator.share({
-            files: [file],
-            title: `Tem POS ${ip}:${port}`,
-            text: `In tem qua 192.168.1.111:9100`,
-          });
-          return { ok: true, via: 'share' };
-        } catch (err) {
-          if (err && err.name === 'AbortError') return { ok: false, cancelled: true, via: 'share' };
-          // fall through to the intent URL
-        }
-      }
-      const b64 = uint8ArrayToBase64(packetBytes).replace(/\+/g, '-').replace(/\//g, '_');
-      const target = `tcp://${String(ip || '').trim()}:${parseInt(port, 10) || 9100}`;
-      const url =
-        'intent:' + encodeURIComponent(target + '|' + b64) +
-        '#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;action=android.intent.action.SEND;' +
-        'S.target=' + encodeURIComponent(target) + ';' +
-        'S.title=' + encodeURIComponent('POS ' + ip) + ';end';
-      window.location.href = url;
-      return { ok: true, via: 'intent' };
+    function setTsplInvert(enabled) {
+      state.printer.tsplInvert = Boolean(enabled);
+      savePrinterConfig();
+      renderPrinterDialogContent();
+      showSnackbar(enabled ? 'Đã bật đảo bit TSPL (mặc định)' : 'Đã tắt đảo bit TSPL — thử in lại');
     }
 
     function setAndroidWebMethod(method) {
@@ -5399,7 +5358,10 @@
               const x = bx * 8 + bit;
               if (x < width && isBlack(x, y)) b |= (1 << (7 - bit));
             }
-            bitmap[y * byteW + bx] = b ^ 0xff;
+            // TSPL raster polarity differs between printer clones. Canvas uses bit 1
+            // = black; ANTECH needs the inverted form, but expose the flag so a
+            // printer that outputs blank labels can be flipped from settings.
+            bitmap[y * byteW + bx] = state.printer.tsplInvert === false ? b : (b ^ 0xff);
           }
         }
         const enc = new TextEncoder();
@@ -5653,9 +5615,7 @@
         p.usbConnected = false;
         const androidLabel = p.androidWebMethod === 'SYSTEM_PRINT'
           ? `Sẵn sàng in qua hộp thoại In Android (${cleanIp})`
-          : (p.androidWebMethod === 'RAWBT'
-            ? `Sẵn sàng in qua app in RawBT (chia sẻ tem) -> ${cleanIp}:${p.lanPort || 9100}`
-            : `Sẵn sàng in thẳng TCP :9100 qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`);
+          : `Sẵn sàng in thẳng TCP :9100 qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`;
         p.lastStatus = validIp ? androidLabel : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in từ trình duyệt Android';
         updatePrinterPillDom();
         if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
@@ -5781,6 +5741,7 @@
               command,
               paperSize: p.paperSize,
               customSpecs: p.customSpecs,
+              tsplInvert: p.tsplInvert !== false,
               orders: records,
               rawBase64: uint8ArrayToBase64(combined),
               isTest: false,
@@ -5881,19 +5842,6 @@
         }
         const { combined } = buildCombinedRawBase64(records, geom, command);
         const port = parseInt(p.lanPort, 10) || 9100;
-        if (p.androidWebMethod === 'RAWBT') {
-          p.lastBytes = combined.length;
-          updatePrinterPillDom();
-          const res = await shareTicketToPrintApp(combined, cleanIp, port);
-          if (!res.ok) {
-            p.lastStatus = 'Đã huỷ chia sẻ tem';
-            if (!silent) showSnackbar('Đã huỷ — chưa chọn app in');
-            return false;
-          }
-          p.lastStatus = `Đã chuyển ${combined.length} bytes sang app in (${res.via}) -> ${cleanIp}:${port}`;
-          if (!silent) showSnackbar(`Chọn RawBT trong khung chia sẻ để in ${records.length} tem -> ${cleanIp}:${port}`, 4000);
-          return true;
-        }
         triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, port, combined);
         p.lastBytes = combined.length;
         p.lastStatus = `Đã chuyển ${combined.length} bytes qua POS_Ban_Nuoc.apk -> ${cleanIp}:${port}`;
@@ -5914,6 +5862,7 @@
             command,
             paperSize: p.paperSize,
             customSpecs: p.customSpecs,
+            tsplInvert: p.tsplInvert !== false,
             orders: records,
             rawBase64,
             isTest: false,
@@ -6021,12 +5970,7 @@
           showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
           return;
         }
-        const fbPort = parseInt(p.lanPort, 10) || 9100;
-        if (p.androidWebMethod === 'RAWBT') {
-          await shareTicketToPrintApp(pkt, cleanIp, fbPort);
-        } else {
-          triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, fbPort, pkt);
-        }
+        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, pkt);
         return;
       }
 
@@ -6041,6 +5985,7 @@
             command: p.command,
             paperSize: p.paperSize,
             customSpecs: p.customSpecs,
+            tsplInvert: p.tsplInvert !== false,
             rawBase64: uint8ArrayToBase64(pkt),
           }),
         }, 4000);
@@ -6408,19 +6353,11 @@
           ` : (IS_ANDROID_WEB ? `
             <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:4px">Phương thức in từ trình duyệt Android:</div>
-              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin:0 0 6px">
-                <button type="button" class="chip ${p.androidWebMethod === 'RAWBT' ? 'selected' : ''}" style="font-size:10px;padding:5px 3px" onclick="setAndroidWebMethod('RAWBT')">RawBT</button>
-                <button type="button" class="chip ${p.androidWebMethod === 'APK_BRIDGE' ? 'selected' : ''}" style="font-size:10px;padding:5px 3px" onclick="setAndroidWebMethod('APK_BRIDGE')">APK POS</button>
-                <button type="button" class="chip ${p.androidWebMethod === 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10px;padding:5px 3px" onclick="setAndroidWebMethod('SYSTEM_PRINT')">Hộp thoại</button>
+              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0 0 6px">
+                <button type="button" class="chip ${p.androidWebMethod === 'APK_BRIDGE' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('APK_BRIDGE')">Gọi APK in :9100</button>
+                <button type="button" class="chip ${p.androidWebMethod === 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('SYSTEM_PRINT')">Hộp thoại In Android</button>
               </div>
-              ${p.androidWebMethod === 'RAWBT' ? `
-                <div style="font-size:10.5px;color:var(--text-muted);line-height:1.4">
-                  <strong>1.</strong> Cài app <strong>RawBT</strong> (Play Store, miễn phí).<br/>
-                  <strong>2.</strong> Trong RawBT chọn <em>Connection → TCP/IP</em>, nhập <code>192.168.1.111:9100</code>, chọn khổ tem 50×30, bật <em>Silent print</em>.<br/>
-                  <strong>3.</strong> Quay lại POS bấm In — chọn RawBT trong khung chia sẻ. Lần sau bật silent print thì in thẳng không cần xác nhận.<br/>
-                  <span style="color:#b3261e">Thiết bị và máy in phải cùng dải mạng (bấm nút kiểm tra bên dưới).</span>
-                </div>
-              ` : (p.androidWebMethod === 'APK_BRIDGE' ? `
+              ${(p.androidWebMethod === 'APK_BRIDGE' ? `
                 <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-outlined" style="width:100%;justify-content:center;padding:6px 8px;font-size:11px;text-decoration:none">
                   Tải POS_Ban_Nuoc.apk (In thẳng :9100, không cần PC)
                 </a>
@@ -6655,6 +6592,12 @@
             <button type="button" class="chip ${p.command === 'ESCPOS' ? 'selected' : ''}" onclick="setPrinterCommand('ESCPOS')">ESC/POS (Theo tem)</button>
             <button type="button" class="chip ${p.command === 'TSPL' ? 'selected' : ''}" onclick="setPrinterCommand('TSPL')">TSPL (Tem decal)</button>
           </div>
+          ${p.command === 'TSPL' ? `
+            <label style="display:flex;align-items:flex-start;gap:7px;margin-top:8px;font-size:11.5px;line-height:1.35;cursor:pointer;padding:7px 8px;border:1px solid var(--border);border-radius:9px;background:#fff">
+              <input type="checkbox" ${p.tsplInvert !== false ? 'checked' : ''} onchange="setTsplInvert(this.checked)" style="margin-top:2px" />
+              <span><strong>Đảo bit TSPL</strong> (bật mặc định). Nếu tem in ra <strong>trắng trơn</strong>, bỏ chọn ô này rồi in lại; nếu tem ra <strong>đen kịt</strong>, bật lại.</span>
+            </label>
+          ` : ''}
         </div>
 
         <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:9px;cursor:pointer">
