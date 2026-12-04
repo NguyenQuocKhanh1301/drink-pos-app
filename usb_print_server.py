@@ -845,6 +845,10 @@ def build_tspl_packet(mono_bytes, geom, invert=True):
     `invert` controls bit polarity: the GDI bitmap uses bit 1 = black, while TSPL
     raster polarity varies between clones. Exposed per-device so a printer that
     outputs a blank label can be flipped without a code change.
+
+    Labelled media gets SET TEAR ON so the printer parks the label edge at the tear
+    bar; without it the motor stops right after the printed rows and the label is
+    left half-fed (the next label also overlaps by the missing gap).
     """
     content_row_bytes = geom['contentW'] // 8
     h = geom['contentH']
@@ -855,14 +859,19 @@ def build_tspl_packet(mono_bytes, geom, invert=True):
     dpm = geom.get('dotsPerMm') or 8
     bmp_x = max(0, (int(round(geom['widthMm'] * dpm)) - geom['contentW']) // 2)
     bmp_y = max(0, (int(round(geom['heightMm'] * dpm)) - h) // 2)
-    cmd_head = (
+    head = (
         f"SIZE {geom['widthMm']} mm,{geom['heightMm']} mm\r\n"
         f"GAP {gap_mm} mm,0 mm\r\n"
-        f"DIRECTION 1\r\n"
-        f"REFERENCE 0,0\r\n"
-        f"CLS\r\n"
+    )
+    if geom['isLabel'] and geom['gapMm'] > 0:
+        head += 'SET TEAR ON\r\n'
+    head += (
+        'DIRECTION 1\r\n'
+        'REFERENCE 0,0\r\n'
+        'CLS\r\n'
         f"BITMAP {bmp_x},{bmp_y},{content_row_bytes},{h},0,"
-    ).encode('ascii')
+    )
+    cmd_head = head.encode('ascii')
     return cmd_head + bitmap + b'\r\nPRINT 1,1\r\n'
 
 

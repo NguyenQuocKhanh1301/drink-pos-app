@@ -5375,7 +5375,8 @@
         const head = enc.encode(
           `SIZE ${labelWidthMm} mm,${labelHeightMm} mm\r\n` +
           `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\n` +
-          `DIRECTION 1\r\nCLS\r\n` +
+          (geom.preset.isLabel && geom.gapMm > 0 ? 'SET TEAR ON\r\n' : '') +
+          `DIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\n` +
           `BITMAP ${bmpX},${bmpY},${byteW},${height},0,`
         );
         const tail = enc.encode('\r\nPRINT 1,1\r\n');
