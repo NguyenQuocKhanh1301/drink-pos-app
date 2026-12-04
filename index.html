@@ -4510,8 +4510,39 @@
     });
 
     if (!IS_NATIVE_APK && 'serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      // Auto-update flow: a new sw.js is fetched on load / focus / every 5 min.
+      // When it activates, the page reloads once so the user always gets the
+      // newest build after a normal reload — no uninstall or cache clearing.
+      let _swReloading = false;
+      const reloadForNewVersion = () => {
+        if (_swReloading) return;
+        _swReloading = true;
+        window.location.reload();
+      };
+
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'POS_SW_ACTIVATED') {
+          // Only reload if this page was already controlled by an old worker;
+          // the very first install must not trigger a reload.
+          if (navigator.serviceWorker.controller) reloadForNewVersion();
+          else showSnackbar('Đã cài bản mới — tải lại trang để dùng', 3000);
+        }
+      });
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (navigator.serviceWorker.controller) reloadForNewVersion();
+      });
+
+      window.addEventListener('load', async () => {
+        try {
+          const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+          const checkForUpdate = () => { reg.update().catch(() => {}); };
+          checkForUpdate();
+          setInterval(checkForUpdate, 5 * 60 * 1000);
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkForUpdate();
+          });
+        } catch (_) {}
       });
     }
 
