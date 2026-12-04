@@ -5074,8 +5074,9 @@
       }
     }
 
-    const IOS_SHORTCUT_PATTERN = String.raw`\APOSPRINT\|(?:[0-9]{1,3}\.){3}[0-9]{1,3}\|[0-9]{1,5}\|[A-Za-z0-9+/]+={0,2}\z`;
-    const IOS_SHORTCUT_PYTHON_CODE = `python3 -c "import sys,socket,base64; _,ip,port,data=sys.argv[1].split('|'); job=base64.b64decode(data,validate=True); s=socket.create_connection((ip,int(port)),timeout=3); s.sendall(job); s.close(); print('POSPRINT OK')"`;
+    // The prefix is stripped inside Python so the Shortcut needs no Match Text
+    // action (not every iOS build localises/exposes it).
+    const IOS_SHORTCUT_PYTHON_CODE = `python3 -c "import sys,socket,base64; t=sys.argv[1].strip(); t=t[9:] if t.startswith('POSPRINT|') else t; p=t.split('|',2); s=socket.create_connection((p[0],int(p[1])),timeout=3); s.sendall(base64.b64decode(p[2])); s.close(); print('POSPRINT OK')"`;
 
     async function copyIosShortcutScript() {
       try {
@@ -5095,15 +5096,15 @@
           </button>
         </div>
         <div class="guide-step">Mở a-Shell mini ít nhất một lần. Trong Phím tắt, sửa phím tắt <strong>${escapeHtml(state.printer.iosShortcutName || 'POSPrint')}</strong> và thay các tác vụ cũ bằng các bước sau.</div>
-        <div class="guide-step"><strong>1.</strong> Thêm <strong>Lấy bảng nhớ tạm</strong> (Get Clipboard), rồi <strong>Khớp văn bản</strong> (Match Text). Dùng mẫu bên dưới với đầu vào là bảng nhớ tạm.
-          <pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(IOS_SHORTCUT_PATTERN)}</pre>
-          Thêm <strong>Nếu</strong> (If) kết quả khớp có giá trị. Đặt bước 2 bên trong nhánh này.
+        <div class="guide-step"><strong>1.</strong> Thêm <strong>Lấy bảng nhớ tạm</strong> (Get Clipboard) — tên tiếng Việt có thể là <em>Bảng tạm</em> hoặc <em>Bảng nhớ tạm</em>, nằm trong nhóm <strong>Chia sẻ</strong>.
         </div>
-        <div class="guide-step"><strong>2.</strong> Thêm <strong>Execute Command</strong> của a-Shell mini, chọn <strong>In App</strong>. Dán lệnh bên dưới vào ô Command, thêm một dấu cách, gõ dấu ngoặc kép, chèn biến <strong>Kết quả khớp</strong> (Matches) từ Match Text, rồi đóng dấu ngoặc kép.
+        <div class="guide-step"><strong>2.</strong> Thêm <strong>Nếu</strong> (If) → điều kiện: <strong>Bảng nhớ tạm</strong> <em>bắt đầu bằng</em> <code>POSPRINT|</code>. Đặt bước 3 bên trong nhánh Nếu.
+        </div>
+        <div class="guide-step"><strong>3.</strong> Thêm <strong>Execute Command</strong> của a-Shell mini, chọn <strong>In App</strong>. Dán lệnh bên dưới, rồi thêm một dấu cách, một dấu ngoặc kép, biến <strong>Bảng nhớ tạm</strong>, và dấu ngoặc kép đóng. Lệnh tự bỏ tiền tố nên không cần Match Text.
           <pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)}</pre>
           <button type="button" class="btn-primary" style="width:100%;margin-top:6px" onclick="copyIosShortcutScript()">Sao chép lệnh Python</button>
         </div>
-        <div class="guide-step"><strong>3.</strong> Mở POS trong Safari, bấm <strong>In Test TSPL</strong> và cho phép đọc bảng nhớ tạm hoặc truy cập Mạng cục bộ nếu iOS hỏi.</div>
+        <div class="guide-step"><strong>4.</strong> Mở POS trong Safari, bấm <strong>In Test TSPL</strong> và cho phép đọc bảng nhớ tạm hoặc truy cập Mạng cục bộ nếu iOS hỏi.</div>
         <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
           Quay lại Cài Đặt Máy In
         </button>`;
