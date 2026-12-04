@@ -285,4 +285,5 @@
 | `_measure_text_height` luôn trả 1 dòng dù chữ dài | GDI `DrawTextW + DT_CALCRECT` **bỏ qua** `DT_WORDBREAK` | Đo bề rộng từng từ bằng `GetTextExtentPoint32W` rồi tự quyết định wrap |
 | iOS báo “không thấy tệp POSPrint” | Shortcut gọi `python3 pos_print.py`, chạy ở thư mục khác nơi tạo file | Dùng lệnh `python3 -c "..."` một dòng, không tạo file (v24.4) |
 | Bấm In trên Android báo “đã mở hộp thoại” mà không in | Chọn `SYSTEM_PRINT`; máy in chỉ có cổng 9100, không IPP/AirPrint | Chọn APK bridge hoặc app Android có hỗ trợ Raw TCP 9100; web thuần không mở socket được |
+| Tem bị đẩy ra nửa chừng, các tem in chồng lên nhau | Thiếu `SET TEAR ON`: máy in chỉ đẩy đúng chiều cao ảnh in (24mm) thay vì bước tem 32mm | Thêm `SET TEAR ON` sau `SIZE`/`GAP` cho media có khe hở (đã áp dụng ở v24.9, cả client và server) |
 | `claude` không chạy trong PowerShell | CLI không có trên PATH (chạy qua extension VS Code) | Sửa trực tiếp `%USERPROFILE%\.claude.json` (`mcpServers`) thay vì `claude mcp add` |
