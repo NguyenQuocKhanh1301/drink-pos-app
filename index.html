@@ -1235,7 +1235,7 @@
         lanIp: '192.168.1.111',
         lanPort: 9100,
         iosPrintMethod: 'SHORTCUT', // SHORTCUT | AIRPRINT
-        iosShortcutName: 'POSPrint',
+        iosShortcutName: 'POSprint',
         androidWebMethod: 'APK_BRIDGE', // APK_BRIDGE | SYSTEM_PRINT
         webUsbName: '',
         _webUsbDevice: null,
@@ -1387,7 +1387,7 @@
         lanIp: String(state.printer.lanIp || '').trim() || '192.168.1.111',
         lanPort: parseInt(state.printer.lanPort, 10) || 9100,
         iosPrintMethod: state.printer.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT',
-        iosShortcutName: String(state.printer.iosShortcutName || 'POSPrint').trim() || 'POSPrint',
+        iosShortcutName: String(state.printer.iosShortcutName || 'POSprint').trim() || 'POSprint',
         androidWebMethod: normalizeAndroidWebMethod(state.printer.androidWebMethod),
         autoPrint: state.printer.autoPrint !== false,
         command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
@@ -5006,7 +5006,7 @@
       if (!navigator.clipboard?.writeText) {
         throw new Error('Hãy mở POS bằng Safari qua HTTPS để chép lệnh in.');
       }
-      const name = String(shortcutName || 'POSPrint').trim() || 'POSPrint';
+      const name = String(shortcutName || 'POSprint').trim() || 'POSprint';
       await navigator.clipboard.writeText(`POSPRINT|${ip}|${port}|${uint8ArrayToBase64(packetBytes)}`);
       window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
     }
@@ -5095,16 +5095,22 @@
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
-        <div class="guide-step">Mở a-Shell mini ít nhất một lần. Trong Phím tắt, sửa phím tắt <strong>${escapeHtml(state.printer.iosShortcutName || 'POSPrint')}</strong> và thay các tác vụ cũ bằng các bước sau.</div>
-        <div class="guide-step"><strong>1.</strong> Thêm <strong>Lấy bảng nhớ tạm</strong> (Get Clipboard) — tên tiếng Việt có thể là <em>Bảng tạm</em> hoặc <em>Bảng nhớ tạm</em>, nằm trong nhóm <strong>Chia sẻ</strong>.
+        <div class="guide-step"><strong>Bước 1.</strong> Mở app <strong>a-Shell mini</strong> một lần rồi tắt đi (để iPhone nhận app này).<br/>
+          <em>Nếu lệnh báo <code>python3: command not found</code>, cài <strong>a-Shell</strong> bản đầy đủ thay cho bản mini.</em>
         </div>
-        <div class="guide-step"><strong>2.</strong> Thêm <strong>Nếu</strong> (If) → điều kiện: <strong>Bảng nhớ tạm</strong> <em>bắt đầu bằng</em> <code>POSPRINT|</code>. Đặt bước 3 bên trong nhánh Nếu.
+        <div class="guide-step"><strong>Bước 2.</strong> Mở app <strong>Phím tắt</strong> → chạm <strong>+</strong> → chạm vào tên phím tắt để đổi thành đúng chữ: <code>${escapeHtml(state.printer.iosShortcutName || 'POSprint')}</code> (phân biệt hoa/thường).</div>
+        <div class="guide-step"><strong>Bước 3.</strong> Trong phím tắt vừa tạo, thêm 3 tác vụ theo đúng thứ tự:
+          <ol style="margin:6px 0 0 16px;padding:0;line-height:1.6">
+            <li><strong>Bảng nhớ tạm</strong> (Get Clipboard) — nhóm <em>Chia sẻ</em>.</li>
+            <li><strong>Nếu</strong> (If) → <em>Bảng nhớ tạm</em> <strong>bắt đầu bằng</strong> <code>POSPRINT|</code></li>
+            <li>Bên trong nhánh Nếu: <strong>Execute Command</strong> của <em>a-Shell mini</em>, chọn <strong>In App</strong>.</li>
+          </ol>
         </div>
-        <div class="guide-step"><strong>3.</strong> Thêm <strong>Execute Command</strong> của a-Shell mini, chọn <strong>In App</strong>. Dán lệnh bên dưới, rồi thêm một dấu cách, một dấu ngoặc kép, biến <strong>Bảng nhớ tạm</strong>, và dấu ngoặc kép đóng. Lệnh tự bỏ tiền tố nên không cần Match Text.
-          <pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)}</pre>
+        <div class="guide-step"><strong>Bước 4.</strong> Ở ô Command, dán lệnh dưới đây, rồi thêm <strong>dấu cách</strong> + <code>"</code> + biến <strong>Bảng nhớ tạm</strong> + <code>"</code>:
+          <pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)}</pre>
           <button type="button" class="btn-primary" style="width:100%;margin-top:6px" onclick="copyIosShortcutScript()">Sao chép lệnh Python</button>
         </div>
-        <div class="guide-step"><strong>4.</strong> Mở POS trong Safari, bấm <strong>In Test TSPL</strong> và cho phép đọc bảng nhớ tạm hoặc truy cập Mạng cục bộ nếu iOS hỏi.</div>
+        <div class="guide-step"><strong>Bước 5.</strong> Quay lại POS, bấm nút lớn <strong>“Kết nối &amp; In thử 1 tem”</strong>. iPhone sẽ hỏi 2 lần → chọn <strong>Cho phép</strong> cả hai (bảng nhớ tạm + mạng cục bộ).</div>
         <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
           Quay lại Cài Đặt Máy In
         </button>`;
@@ -5623,7 +5629,7 @@
         p.lastStatus = validIp
           ? (p.iosPrintMethod === 'AIRPRINT'
             ? `Sẵn sàng in qua AirPrint iOS (${cleanIp})`
-            : `Sẵn sàng in thẳng TCP :9100 qua Shortcut "${p.iosShortcutName || 'POSPrint'}" -> ${cleanIp}:${p.lanPort || 9100}`)
+            : `Sẵn sàng in thẳng TCP :9100 qua Shortcut "${p.iosShortcutName || 'POSprint'}" -> ${cleanIp}:${p.lanPort || 9100}`)
           : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in trực tiếp từ iPhone';
         updatePrinterPillDom();
         if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
@@ -6140,6 +6146,70 @@
       savePrinterConfig();
     }
 
+    // Single big button for non-technical staff (iOS): check the network, then send
+    // one test label. Every failure is translated into one plain Vietnamese sentence
+    // with the next action, never a raw error code.
+    async function runIosOneTapPrint() {
+      const btn = document.getElementById('btnIosPrintOneTap');
+      const hint = document.getElementById('iosOneTapHint');
+      const say = (msg, color) => {
+        if (!hint) return;
+        hint.innerHTML = msg;
+        hint.style.color = color || 'var(--text-muted)';
+      };
+      const ip = String(state.printer.lanIp || '').trim();
+      if (!isValidIpv4(ip)) {
+        say('Chưa có địa chỉ máy in. Nhờ quản lý nhập IP máy in (dạng 192.168.1.111) rồi bấm lại.', '#b3261e');
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        say('Đang kiểm tra mạng...', 'var(--text-main)');
+        const ips = await detectLocalIps();
+        const subnet = ip.split('.').slice(0, 3).join('.');
+        const sameSubnet = ips.some((x) => x.split('.').slice(0, 3).join('.') === subnet);
+        if (ips.length && !sameSubnet) {
+          say(`Điện thoại (${ips[0]}) không cùng mạng với máy in (${ip}). Nhờ quản lý đổi sang Wi-Fi của cửa hàng rồi bấm lại.`, '#b3261e');
+          return;
+        }
+
+        say('Đang gửi tem thử tới máy in...', 'var(--text-main)');
+        const geom = computeDefaultGeometry(state.printer.paperSize, state.printer.customSpecs);
+        const testOrder = {
+          drinkName: 'TEM THU',
+          size: 'M',
+          sugarLevel: '100%',
+          iceLevel: 'Không đá',
+          toppings: [],
+          quantity: 1,
+          totalAmount: 0,
+          customerName: 'KIỂM TRA',
+          paymentMethod: 'CASH',
+          createdAt: new Date().toISOString(),
+        };
+        const rendered = renderClientTicketAndPacket(testOrder, geom, state.printer.command || 'TSPL');
+        const bin = atob(rendered.base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+        await triggerIosShortcutPrint(ip, parseInt(state.printer.lanPort, 10) || 9100, bytes, state.printer.iosShortcutName);
+        state.printer.lastStatus = `Đã gửi tem thử tới ${ip}`;
+        updatePrinterPillDom();
+        say('Đã gửi tem thử. Nếu máy in nhả tem là kết nối thành công — từ giờ bấm In là in được.', '#1b5e20');
+      } catch (err) {
+        const m = String((err && err.message) || err);
+        if (/clipboard|not allowed|denied|permission/i.test(m)) {
+          say('iPhone đang chặn đọc bảng nhớ tạm. Vào Cài đặt → Phím tắt → bật "Cho phép chia sẻ bảng nhớ tạm" rồi bấm lại.', '#b3261e');
+        } else if (/not found|could not|không tìm thấy/i.test(m)) {
+          say(`Không tìm thấy Phím tắt tên "${state.printer.iosShortcutName || 'POSprint'}". Nhờ quản lý kiểm tra mục Cài đặt lần đầu.`, '#b3261e');
+        } else {
+          say(`Chưa in được: ${m}. Nhờ quản lý kiểm tra máy in đang bật và cùng Wi-Fi.`, '#b3261e');
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     async function testAndSavePrinterConnection() {
       const ipInput = document.getElementById('dlgPrinterLanIp');
       const portInput = document.getElementById('dlgPrinterLanPort');
@@ -6357,23 +6427,30 @@
             `).join('')}
           </div>
           ${IS_IOS_DEVICE ? `
-            <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
-              <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:4px">Phương thức in trên iPhone / iPad:</div>
-              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
-                <button type="button" class="chip ${p.iosPrintMethod !== 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('SHORTCUT')">Shortcut TCP :9100</button>
-                <button type="button" class="chip ${p.iosPrintMethod === 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('AIRPRINT')">AirPrint iOS</button>
+            <div style="padding:9px 10px;border-radius:10px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
+              <button type="button" id="btnIosPrintOneTap" class="btn-primary" style="width:100%;justify-content:center;gap:8px;padding:14px 12px;font-size:15px;font-weight:800" onclick="runIosOneTapPrint()">
+                <span class="material-symbols-rounded" style="font-size:22px">print</span>
+                Kết nối &amp; In thử 1 tem
+              </button>
+              <div id="iosOneTapHint" style="font-size:11.5px;color:var(--text-muted);line-height:1.45;margin-top:7px">
+                Bấm nút trên để in thử. Lần đầu iPhone sẽ hỏi 2 lần: cho phép đọc <strong>bảng nhớ tạm</strong> và cho phép <strong>mạng cục bộ</strong> — chọn <strong>Cho phép</strong> cả hai.
               </div>
-              ${p.iosPrintMethod !== 'AIRPRINT' ? `
-                <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px">
-                  <span style="font-size:10.5px;color:var(--text-muted);white-space:nowrap">Tên Shortcut:</span>
-                  <input type="text" class="input-field" style="padding:4px 7px;font-size:11.5px" value="${escapeHtml(p.iosShortcutName || 'POSPrint')}" onchange="setIosShortcutName(this.value)" />
+              <details style="margin-top:8px">
+                <summary style="font-size:11px;color:var(--primary-dark);font-weight:700;cursor:pointer">Cài đặt lần đầu (cần làm 1 lần)</summary>
+                <div style="margin-top:8px">
+                  <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+                    <span style="font-size:10.5px;color:var(--text-muted);white-space:nowrap">Tên Phím tắt:</span>
+                    <input type="text" class="input-field" style="padding:4px 7px;font-size:11.5px" value="${escapeHtml(p.iosShortcutName || 'POSprint')}" onchange="setIosShortcutName(this.value)" />
+                  </div>
+                  <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
+                    <button type="button" class="chip ${p.iosPrintMethod !== 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('SHORTCUT')">Shortcut TCP :9100</button>
+                    <button type="button" class="chip ${p.iosPrintMethod === 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('AIRPRINT')">AirPrint iOS</button>
+                  </div>
+                  <button type="button" class="btn-outlined" style="width:100%;justify-content:center;padding:7px 8px;font-size:11.5px" onclick="openIosShortcutGuideDialog()">
+                    Xem hướng dẫn cài Phím tắt (3 tác vụ)
+                  </button>
                 </div>
-                <button type="button" class="btn-outlined" style="width:100%;justify-content:center;padding:5px 8px;font-size:11px" onclick="openIosShortcutGuideDialog()">
-                  Hướng dẫn cài Shortcut iPhone in :9100 (30 giây)
-                </button>
-              ` : `
-                <div style="font-size:10.5px;color:var(--text-muted)">Dùng hộp thoại In hệ thống của iOS (AirPrint) căn đúng kích thước tem.</div>
-              `}
+              </details>
             </div>
           ` : (IS_ANDROID_WEB ? `
             <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
