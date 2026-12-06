@@ -273,6 +273,10 @@
   - Phím tắt chỉ 3 tác vụ: **Lấy bảng nhớ tạm → Nếu (bắt đầu bằng `python3`) → Execute (ô trên cùng = biến Bảng ghi nhớ, `Open the app…` = Yes)**. Không dùng Match Text.
   - UI chỉ có **1 nút lớn "Kết nối & In thử 1 tem"**; phần kỹ thuật nằm trong mục thu gọn "Cài đặt lần đầu".
   - Hàm chính: `buildIosPrintCommand()`, `IOS_PY_SOURCE`, `triggerIosShortcutPrint()`.
+- **iOS ĐÃ KIỂM CHỨNG CHẠY THẬT (2026-12-06)**: in tem thành công trên iPhone với cấu hình
+  `Bảng nhớ tạm → Nếu (bắt đầu bằng "python3") → Execute (biến Bảng ghi nhớ, Open the app = Yes)`.
+  **Không đổi lại** sang file script / `$HOME` / `~/Documents` — đã thử và đều lỗi.
+  Câu lệnh do `buildIosPrintCommand()` sinh ra; code Python nằm ở `IOS_PY_SOURCE` (base64 nhúng).
 - **PWA tự cập nhật**: `sw.js` network-first + `cache:'no-store'` cho document; `register(..., {updateViaCache:'none'})`; kiểm tra update khi load / mỗi 5 phút / khi tab hiện lại; reload 1 lần khi worker mới kích hoạt.
 - `SPEC_SCHEMA_VERSION = 24`.
 
