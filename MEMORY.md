@@ -12,12 +12,12 @@
 4. **In tem = TSPL, in hóa đơn = ESC/POS.** Người dùng đã xác nhận: TSPL dùng cho tem (ANTECH), ESC/POS dùng cho hóa đơn. Mọi thay đổi bố cục tem phải kiểm tra **cả 2 bộ render** (canvas client + GDI server) cho khớp nhau.
 5. **Trước khi commit**: `python -m py_compile web_preview/usb_print_server.py` và trích `<script>` từ `index.html` chạy `node --check`.
 6. **Đổi thông số in mặc định → tăng `SPEC_SCHEMA_VERSION`** (hiện `24`) ở **cả** `index.html` và `usb_print_server.py`, nếu không `customSpecs` cũ trong `localStorage` của máy sẽ ghi đè preset mới.
-7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-3`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
+7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-10`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
 8. **Môi trường**: máy Windows, shell chính PowerShell; `claude` CLI **không có trên PATH** (sửa `.claude.json` trực tiếp nếu cần MCP). MCP `playwright` và `chrome-devtools` có cấu hình nhưng hay `CONNECT_TIMEOUT` khi khởi động — dùng ToolSearch để nạp lại, không kết luận là "không có".
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v24.6`)
+## 1. Tổng quan & Trạng thái hiện tại (`v24.13`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
 - **Máy in thật:** ANTECH AP3120USE, cấu hình mặc định `LAN_DIRECT` `192.168.1.111:9100`, `command: TSPL` (tem). Nếu PC đổi dải mạng (vd. `192.168.0.x`) mà máy in ở `192.168.1.x` thì `/api/printer/status` trả `tcpError: timed out` → cần chỉnh IP/mạng trước khi test in thật.
@@ -184,7 +184,7 @@
    - `L1347`: `_merge_shared_db_locked()`; `L1449`: `class PosPrintRequestHandler`; `L1942`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-3'`, Network-first, bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-10'`; network-first + `cache:'no-store'` cho document; bypass `/api/` & `bridge_config.json`)
    - [`web_preview/Cai_Quyen_May_In_Windows.bat`](web_preview/Cai_Quyen_May_In_Windows.bat): Bộ kích hoạt máy in 1 chạm cho máy Windows mới không cần cài Python (`127.0.0.1:8090`, gửi `rawBase64` tới `:9100`, tự bật cùng Windows)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
@@ -264,10 +264,15 @@
 - Bluetooth: chỉ app Android, iOS **chưa hỗ trợ** (theo tài liệu Sapo).
 - **Bài học:** Sapo không có mẹo nào cho web thuần — họ có app native. Muốn in độc lập từ thiết bị thì **bắt buộc phải có một app trên máy** đứng giữa.
 
-**Thiết kế đã chọn cho dự án này (`v24.7`):**
-- Android: mở link POS trong **Chrome ngoài**, không dùng Zalo/Facebook in-app browser (chặn intent/share). Web gọi `drinkpos://print` sang APK riêng, hoặc cần cài print app native tương thích Raw TCP 9100; web thuần không mở được TCP.
-- iOS: Shortcut `POSPrint` + a-Shell, lệnh `python3 -c` một dòng (đã sửa ở v24.4).
-- `IS_IN_APP_BROWSER` phát hiện Zalo/Facebook/Messenger/Instagram/TikTok/Line/Twitter và hiện nút mở Chrome.
+**Thiết kế đã chọn cho dự án này (tới `v24.13`):**
+- **Android**: mở link POS trong **Chrome ngoài** (in-app browser Zalo/Facebook chặn intent/share → có `IS_IN_APP_BROWSER` + nút mở Chrome). Web gọi `drinkpos://print` sang APK riêng.
+- **iOS**: PWA (Thêm vào MH chính) + Phím tắt `POSprint` + a-Shell.
+  - POS chép `POSPRINT|ip|port|base64` vào **bảng nhớ tạm** rồi mở `shortcuts://run-shortcut?name=POSprint` (URL ngắn).
+  - Phím tắt chỉ cần 3 tác vụ: **Bảng nhớ tạm → Nếu (bắt đầu bằng `POSPRINT|`) → Execute Command (In App)**. Không dùng Match Text / regex.
+  - Lệnh Python tự bỏ tiền tố, `b64decode`, mở socket `:9100`, in `POSPRINT OK`.
+  - UI chỉ có **1 nút lớn "Kết nối & In thử 1 tem"**; phần kỹ thuật nằm trong mục thu gọn "Cài đặt lần đầu".
+- **PWA tự cập nhật**: `sw.js` network-first + `cache:'no-store'` cho document; `register(..., {updateViaCache:'none'})`; kiểm tra update khi load / mỗi 5 phút / khi tab hiện lại; reload 1 lần khi worker mới kích hoạt.
+- `SPEC_SCHEMA_VERSION = 24`.
 
 ---
 
@@ -286,4 +291,7 @@
 | iOS báo “không thấy tệp POSPrint” | Shortcut gọi `python3 pos_print.py`, chạy ở thư mục khác nơi tạo file | Dùng lệnh `python3 -c "..."` một dòng, không tạo file (v24.4) |
 | Bấm In trên Android báo “đã mở hộp thoại” mà không in | Chọn `SYSTEM_PRINT`; máy in chỉ có cổng 9100, không IPP/AirPrint | Chọn APK bridge hoặc app Android có hỗ trợ Raw TCP 9100; web thuần không mở socket được |
 | Tem bị đẩy ra nửa chừng, các tem in chồng lên nhau | Thiếu `SET TEAR ON`: máy in chỉ đẩy đúng chiều cao ảnh in (24mm) thay vì bước tem 32mm | Thêm `SET TEAR ON` sau `SIZE`/`GAP` cho media có khe hở (đã áp dụng ở v24.9, cả client và server) |
+| Shortcuts báo "Thao tác mất quá nhiều thời gian" khi in iPhone | Nhét base64 cả tem (~17KB) vào URL `run-shortcut` | Chuyển sang bảng nhớ tạm + URL ngắn (v24.11) |
+| Không tìm thấy action "Get Clipboard" / "Match Text" trên iOS | Tên tiếng Việt khác và không phải bản iOS nào cũng hiện Match Text | Bỏ Match Text, dùng `Nếu: bắt đầu bằng POSPRINT\|`; tên có thể là *Bảng tạm* |
+| Web vẫn hiện bản cũ sau khi reload | GitHub Pages trả `Cache-Control: max-age=600` cho `index.html` | SW dùng `cache:'no-store'` cho document (v24.10) |
 | `claude` không chạy trong PowerShell | CLI không có trên PATH (chạy qua extension VS Code) | Sửa trực tiếp `%USERPROFILE%\.claude.json` (`mcpServers`) thay vì `claude mcp add` |
