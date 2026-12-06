@@ -7,7 +7,8 @@
 ## 0. Quy tắc Bắt buộc (đọc trước khi làm bất kỳ việc gì)
 
 1. **Không tự deploy.** Mọi thay đổi code chỉ ở local (`http://localhost:8090/`, LAN `http://<ip-lan>:8090/`) cho tới khi người dùng duyệt xong và yêu cầu deploy. Không commit/push `main` hay `gh-pages` khi chưa được yêu cầu.
-2. **Test trên local trước, live sau.** Playwright/kiểm thử chạy trên `http://127.0.0.1:8090/index.html?dev=<n>` (tăng `n` để tránh cache), không test trực tiếp link github.io.
+2. **Kiểm tra hộp thoại có render được không trước khi deploy.** Lỗi template literal (`${...}` của shell, xuống dòng thật) làm hỏng cả dialog lẫn câu lệnh nhưng `node --check` vẫn có thể qua nếu file bị vỡ lúc khác — hãy chạy thử hàm render bằng Node.
+2b. **Test trên local trước, live sau.** Playwright/kiểm thử chạy trên `http://127.0.0.1:8090/index.html?dev=<n>` (tăng `n` để tránh cache), không test trực tiếp link github.io.
 3. **Server in là `pythonw.exe` chạy nền.** Sau khi sửa `usb_print_server.py` **phải restart** (dừng `pythonw` rồi chạy lại bằng `Invoke-CimMethod Win32_Process Create`), nếu không server vẫn chạy code cũ. Kiểm tra: `Invoke-RestMethod "http://127.0.0.1:8090/api/printer/status?mode=LAN_DIRECT&lanIp=192.168.1.111&lanPort=9100"` → `paperPresets.'50x30'`.
 4. **In tem = TSPL, in hóa đơn = ESC/POS.** Người dùng đã xác nhận: TSPL dùng cho tem (ANTECH), ESC/POS dùng cho hóa đơn. Mọi thay đổi bố cục tem phải kiểm tra **cả 2 bộ render** (canvas client + GDI server) cho khớp nhau.
 5. **Trước khi commit**: `python -m py_compile web_preview/usb_print_server.py` và trích `<script>` từ `index.html` chạy `node --check`.
@@ -17,7 +18,7 @@
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v24.13`)
+## 1. Tổng quan & Trạng thái hiện tại (`v24.21`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
 - **Máy in thật:** ANTECH AP3120USE, cấu hình mặc định `LAN_DIRECT` `192.168.1.111:9100`, `command: TSPL` (tem). Nếu PC đổi dải mạng (vd. `192.168.0.x`) mà máy in ở `192.168.1.x` thì `/api/printer/status` trả `tcpError: timed out` → cần chỉnh IP/mạng trước khi test in thật.
@@ -267,10 +268,11 @@
 **Thiết kế đã chọn cho dự án này (tới `v24.13`):**
 - **Android**: mở link POS trong **Chrome ngoài** (in-app browser Zalo/Facebook chặn intent/share → có `IS_IN_APP_BROWSER` + nút mở Chrome). Web gọi `drinkpos://print` sang APK riêng.
 - **iOS**: PWA (Thêm vào MH chính) + Phím tắt `POSprint` + a-Shell.
-  - POS chép `POSPRINT|ip|port|base64` vào **bảng nhớ tạm** rồi mở `shortcuts://run-shortcut?name=POSprint` (URL ngắn).
-  - Phím tắt chỉ cần 3 tác vụ: **Bảng nhớ tạm → Nếu (bắt đầu bằng `POSPRINT|`) → Execute Command (In App)**. Không dùng Match Text / regex.
-  - Lệnh Python tự bỏ tiền tố, `b64decode`, mở socket `:9100`, in `POSPRINT OK`.
+  - POS chép **cả câu lệnh** vào bảng nhớ tạm rồi mở `shortcuts://run-shortcut?name=POSprint` (URL ngắn).
+  - Code Python được **nhúng base64 ngay trong câu lệnh** (`python3 -c "import base64;exec(base64.b64decode('…').decode())" "POSPRINT|ip|port|data"`) → **không cần tạo file**, không phụ thuộc thư mục làm việc.
+  - Phím tắt chỉ 3 tác vụ: **Lấy bảng nhớ tạm → Nếu (bắt đầu bằng `python3`) → Execute (ô trên cùng = biến Bảng ghi nhớ, `Open the app…` = Yes)**. Không dùng Match Text.
   - UI chỉ có **1 nút lớn "Kết nối & In thử 1 tem"**; phần kỹ thuật nằm trong mục thu gọn "Cài đặt lần đầu".
+  - Hàm chính: `buildIosPrintCommand()`, `IOS_PY_SOURCE`, `triggerIosShortcutPrint()`.
 - **PWA tự cập nhật**: `sw.js` network-first + `cache:'no-store'` cho document; `register(..., {updateViaCache:'none'})`; kiểm tra update khi load / mỗi 5 phút / khi tab hiện lại; reload 1 lần khi worker mới kích hoạt.
 - `SPEC_SCHEMA_VERSION = 24`.
 
@@ -294,4 +296,10 @@
 | Shortcuts báo "Thao tác mất quá nhiều thời gian" khi in iPhone | Nhét base64 cả tem (~17KB) vào URL `run-shortcut` | Chuyển sang bảng nhớ tạm + URL ngắn (v24.11) |
 | Không tìm thấy action "Get Clipboard" / "Match Text" trên iOS | Tên tiếng Việt khác và không phải bản iOS nào cũng hiện Match Text | Bỏ Match Text, dùng `Nếu: bắt đầu bằng POSPRINT\|`; tên có thể là *Bảng tạm* |
 | Web vẫn hiện bản cũ sau khi reload | GitHub Pages trả `Cache-Control: max-age=600` cho `index.html` | SW dùng `cache:'no-store'` cho document (v24.10) |
+| iPhone báo `can't open file .../pos_print.py [Errno 2]` | Shortcut chạy trong sandbox AppGroup, không phải thư mục chứa file | Gọi bằng đường dẫn tuyệt đối, hoặc tốt hơn: nhúng code vào lệnh (v24.21) |
+| a-Shell không cho tạo file ở `$HOME`; viết vào `~/Documents` cũng lỗi | a-Shell chặn ghi ở `$HOME`, phải `mkdir -p ~/Documents` | Bỏ hẳn file — nhúng Python base64 trong câu lệnh (v24.21) |
+| Hướng dẫn 3 bước không mở được, lệnh in ra `undefined/Documents/...` | **`${HOME}` nằm trong template literal JS** → JS tìm biến `HOME` (không tồn tại) và ném ReferenceError | Không đặt `${…}` của shell trong template literal JS; nếu cần thì dùng `String.fromCharCode(10)` / nối chuỗi |
+| `].join('` + xuống dòng thật + `')` làm vỡ file JS | Dùng phím tạo xuống dòng thật trong chuỗi thay vì `
+` | Viết `join(String.fromCharCode(10))` hoặc escape `
+` |
 | `claude` không chạy trong PowerShell | CLI không có trên PATH (chạy qua extension VS Code) | Sửa trực tiếp `%USERPROFILE%\.claude.json` (`mcpServers`) thay vì `claude mcp add` |
