@@ -5014,7 +5014,12 @@
       // start in the AppGroup sandbox).
       const b64 = uint8ArrayToBase64(packetBytes);
       await navigator.clipboard.writeText(buildIosPrintCommand(`POSPRINT|${ip}|${port}|${b64}`));
-      window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+      // Safari always asks "Open in Shortcuts?" — a web page cannot skip that
+      // confirmation. Use the x-callback form so the Shortcut hands control back
+      // to POS when it finishes, instead of leaving the user in Shortcuts.
+      const back = window.location.href.split('#')[0];
+      const base = `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}`;
+      window.location.href = `${base}&x-success=${encodeURIComponent(back)}&x-cancel=${encodeURIComponent(back)}&x-error=${encodeURIComponent(back)}`;
     }
 
     function normalizeAndroidWebMethod(v) {
@@ -6485,7 +6490,7 @@
                 Kết nối &amp; In thử 1 tem
               </button>
               <div id="iosOneTapHint" style="font-size:11.5px;color:var(--text-muted);line-height:1.45;margin-top:7px">
-                Bấm nút trên để in thử. Lần đầu iPhone sẽ hỏi 2 lần: cho phép đọc <strong>bảng nhớ tạm</strong> và cho phép <strong>mạng cục bộ</strong> — chọn <strong>Cho phép</strong> cả hai.
+                Bấm nút trên để in thử. Lần đầu iPhone sẽ hỏi 2 lần: cho phép đọc <strong>bảng nhớ tạm</strong> và cho phép <strong>mạng cục bộ</strong> — chọn <strong>Cho phép</strong> cả hai.<br/><span style="color:#b3261e">Safari luôn hỏi “Mở trong Phím tắt?” — bấm <strong>Mở</strong>, sau khi in xong app tự quay về POS.</span>
               </div>
               <details style="margin-top:8px">
                 <summary style="font-size:11px;color:var(--primary-dark);font-weight:700;cursor:pointer">Cài đặt lần đầu (cần làm 1 lần)</summary>
