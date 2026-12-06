@@ -5010,8 +5010,10 @@
       // The Shortcut runs the clipboard text as the Execute Command itself, so the
       // command line is built here. That removes the need to type anything into the
       // Shortcuts Command field, which is the step users get stuck on.
+      // $HOME (not a relative path): a-Shell starts Shortcut commands in the
+      // AppGroup sandbox, where pos_print.py does not exist.
       const b64 = uint8ArrayToBase64(packetBytes);
-      await navigator.clipboard.writeText(`python3 pos_print.py "POSPRINT|${ip}|${port}|${b64}"`);
+      await navigator.clipboard.writeText(`python3 "$HOME/pos_print.py" "POSPRINT|${ip}|${port}|${b64}"`);
       window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
     }
 
@@ -5156,6 +5158,10 @@
         <div class="guide-step"><strong>Bước 5 — Không phải gõ gì vào ô Command.</strong> Giữ nguyên tác vụ <em>Execute</em> như trong ảnh: ô trên cùng đặt biến <strong>Bảng ghi nhớ</strong>. POS đã chép sẵn cả câu lệnh vào bảng ghi nhớ, nên a-Shell chỉ việc chạy nó.
           <div style="margin-top:6px"><strong>Open the app to execute the commands?</strong> → đổi <em>default</em> thành <strong>Yes</strong> (bắt buộc, để a-Shell có Python).<br/>
           Tắt <strong>Keep going after an error</strong> và <strong>Hiển thị khi chạy</strong>.</div>
+          <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff3e0;font-size:11px">
+            Ô <strong>Nếu</strong> phải so với <code>python3</code> (không phải <code>POSPRINT|</code>), vì bảng ghi nhớ giờ chứa cả câu lệnh.
+            Script được gọi bằng <code>"$HOME/pos_print.py"</code> nên không phụ thuộc thư mục làm việc.
+          </div>
         </div>
         <div class="guide-step"><strong>Bước 6.</strong> Quay lại POS, bấm nút lớn <strong>“Kết nối &amp; In thử 1 tem”</strong>. iPhone sẽ hỏi 2 lần → chọn <strong>Cho phép</strong> cả hai (bảng nhớ tạm + mạng cục bộ).</div>
         <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
