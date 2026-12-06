@@ -5076,21 +5076,9 @@
 
     // The prefix is stripped inside Python so the Shortcut needs no Match Text
     // action (not every iOS build localises/exposes it).
-    const IOS_SHORTCUT_PYTHON_CODE = `python3 -c "import sys,socket,base64
-t = ' '.join(sys.argv[1:]).strip() or sys.stdin.read().strip()
-if not t:
-    sys.exit('No data: paste the Shortcut variable into the Command field')
-t = t[9:] if t.startswith('POSPRINT|') else t
-p = t.split('|', 2)
-if len(p) != 3:
-    sys.exit('Bad payload: expected POSPRINT|ip|port|base64')
-try:
-    sock = socket.create_connection((p[0], int(p[1])), timeout=5)
-    sock.sendall(base64.b64decode(p[2]))
-    sock.close()
-except Exception as e:
-    sys.exit('Print failed: ' + str(e))
-print('POSPRINT OK')"`;
+    // MUST stay a single line: a-Shell's Execute Command splits on newlines, so a
+    // multi-line -c script breaks with "unterminated string literal".
+    const IOS_SHORTCUT_PYTHON_CODE = `python3 -c "import sys,socket,base64; t=' '.join(sys.argv[1:]).strip() or sys.stdin.read().strip(); t=t[9:] if t.startswith('POSPRINT|') else t; p=t.split('|',2); s=socket.create_connection((p[0],int(p[1])),timeout=5); s.sendall(base64.b64decode(p[2])); s.close(); print('POSPRINT OK')"`;
 
     async function copyIosShortcutScript() {
       try {
@@ -5121,7 +5109,8 @@ print('POSPRINT OK')"`;
           </ol>
         </div>
         <div class="guide-step"><strong>Bước 4.</strong> Quan trọng — trong tác vụ <em>Execute</em>, ô <strong>Command</strong> phải chứa <strong>cả lệnh Python lẫn dữ liệu</strong>. Dán lệnh dưới đây vào Command, rồi thêm <strong>dấu cách</strong> và chèn biến <strong>Bảng ghi nhớ</strong> (hoặc <em>Bảng nhớ tạm</em>) vào <em>cuối</em> cùng một ô (không đặt biến ở ô đầu vào phía trên):
-          <pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)} [Bảng ghi nhớ]</pre>
+          <pre style="white-space:pre;overflow-x:auto;margin-top:6px;font-size:9.5px">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)}</pre>
+          <div style="font-size:10.5px;color:#b3261e;margin-top:4px">Lệnh phải nằm trên <strong>một dòng duy nhất</strong> — không bấm Enter giữa lệnh.</div>
           <button type="button" class="btn-primary" style="width:100%;margin-top:6px" onclick="copyIosShortcutScript()">Sao chép lệnh Python</button>
           <div style="margin-top:6px"><strong>Open the app to execute the commands?</strong> → đổi từ <em>default</em> sang <strong>Yes</strong>.<br/>Tắt <strong>Keep going after an error</strong> để thấy lỗi, và tắt <strong>Hiển thị khi chạy</strong> để chạy ngầm. Không có mục nào tên “In App” — dòng trên chính là mục đó.</div>
         </div>
