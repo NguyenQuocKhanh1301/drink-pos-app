@@ -5008,14 +5008,12 @@
       }
       const name = String(shortcutName || 'POSprint').trim() || 'POSprint';
       // The Shortcut runs the clipboard text as the Execute Command itself, so the
-      // command line is built here. That removes the need to type anything into the
-      // Shortcuts Command field, which is the step users get stuck on.
-      // $HOME (not a relative path): a-Shell starts Shortcut commands in the
-      // a-Shell starts Shortcut commands in the AppGroup sandbox and does not allow
-      // creating files in $HOME, so call the script by its Documents path.
-      // ${HOME} is expanded by the a-Shell shell; literal $HOME is not writable.
+      // command line is built here — nothing is typed into the Shortcuts UI. The
+      // Python program travels inside the command as base64, so no file has to be
+      // created in a-Shell (it refuses to write in $HOME, and Shortcut commands
+      // start in the AppGroup sandbox).
       const b64 = uint8ArrayToBase64(packetBytes);
-      await navigator.clipboard.writeText(`python3 "${HOME}/Documents/pos_print.py" "POSPRINT|${ip}|${port}|${b64}"`);
+      await navigator.clipboard.writeText(buildIosPrintCommand(`POSPRINT|${ip}|${port}|${b64}`));
       window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
     }
 
@@ -5089,35 +5087,37 @@
     // Script is created ONCE inside a-Shell (terminal accepts long pastes); the
     // Shortcut only runs a short command, because the Execute Command text field
     // on iOS is awkward to paste 300+ characters into.
-    const IOS_SHORTCUT_SCRIPT = [
-      'import sys, os, socket, base64',
-      "t = ' '.join(sys.argv[1:]).strip()",
-      "if not t and not sys.stdin.isatty():",
-      "    t = sys.stdin.read().strip()",
+    // No script file, no $HOME: a-Shell runs the clipboard text as the command, so
+    // the whole Python program is embedded here as base64. If we interpolated
+    // ${HOME} inside a JS template literal it would expand to "undefined" and the
+    // page would throw a ReferenceError while building the guide dialog.
+    const IOS_PY_SOURCE = [
+      'import sys, socket, base64',
+      "t = sys.argv[1] if len(sys.argv) > 1 else ''",
       "if not t:",
-      "    f = os.path.join(os.path.expanduser('~'), 'print_job.txt')",
-      "    if os.path.exists(f):",
-      "        t = open(f, encoding='utf-8').read().strip()",
-      "if not t:",
-      "    sys.exit('No data: Put File did not write print_job.txt')",
+      "    sys.exit('No data: the Shortcut did not pass the clipboard text')",
       "t = t[9:] if t.startswith('POSPRINT|') else t",
       "p = t.split('|', 2)",
       "if len(p) != 3:",
       "    sys.exit('Bad payload: expected POSPRINT|ip|port|base64')",
       "try:",
-      "    s = socket.create_connection((p[0], int(p[1])), timeout=5)",
-      "    s.sendall(base64.b64decode(p[2]))",
-      "    s.close()",
+      "    sock = socket.create_connection((p[0], int(p[1])), timeout=5)",
+      "    sock.sendall(base64.b64decode(p[2]))",
+      "    sock.close()",
       "except Exception as e:",
       "    sys.exit('Print failed: ' + str(e))",
       "print('POSPRINT OK')",
-    ].join('\n');
-    const IOS_SHORTCUT_COMMAND = 'python3 "${HOME}/Documents/pos_print.py"';
+    ].join(String.fromCharCode(10));
+
+    function buildIosPrintCommand(payloadText) {
+      const src64 = btoa(unescape(encodeURIComponent(IOS_PY_SOURCE)));
+      return `python3 -c "import base64;exec(base64.b64decode('${src64}').decode())" "${payloadText}"`;
+    }
 
     async function copyIosShortcutScript() {
       try {
-        await navigator.clipboard.writeText(IOS_SHORTCUT_SCRIPT);
-        showSnackbar('Đã sao chép script — dán vào a-Shell (không phải ô Command)');
+        await navigator.clipboard.writeText(IOS_PY_SOURCE);
+        showSnackbar('Đã sao chép mã Python (chỉ để tham khảo)');
       } catch (err) {
         showSnackbar('Hãy copy đoạn code thủ công trong hướng dẫn');
       }
@@ -5125,10 +5125,10 @@
 
     async function copyIosShortcutCommand() {
       try {
-        await navigator.clipboard.writeText(IOS_SHORTCUT_COMMAND);
-        showSnackbar('Đã sao chép lệnh ngắn — dán vào ô Command của Shortcut');
+        await navigator.clipboard.writeText(buildIosPrintCommand('POSPRINT|192.168.1.111|9100|AAAA'));
+        showSnackbar('Đã sao chép câu lệnh mẫu (xem cấu trúc)');
       } catch (err) {
-        showSnackbar(`Gõ tay lệnh này vào ô Command: ${IOS_SHORTCUT_COMMAND}`);
+        showSnackbar('Hãy bấm nút in thử để POS tự chép lệnh');
       }
     }
 
@@ -5151,18 +5151,15 @@
             <li>Bên trong nhánh Nếu: tác vụ <strong>Execute</strong> của <em>a-Shell mini</em>.</li>
           </ol>
         </div>
-        <div class="guide-step"><strong>Bước 4 — Tạo script trong a-Shell (làm 1 lần).</strong> Mở <strong>a-Shell mini</strong>, gõ dòng dưới rồi Enter:
-          <pre style="margin-top:6px;font-size:11px;background:#eef5f3;border-radius:6px;padding:6px">mkdir -p ~/Documents &amp;&amp; cat &gt; ~/Documents/pos_print.py</pre>
-          Bấm <strong>Sao chép script</strong>, quay lại a-Shell, chạm giữ → <em>Dán</em>, rồi nhấn <strong>Ctrl-D</strong> để lưu. Kiểm tra bằng lệnh <code>ls ~/Documents</code> (phải thấy <code>pos_print.py</code>).
-          <button type="button" class="btn-primary" style="width:100%;margin-top:6px" onclick="copyIosShortcutScript()">Sao chép script Python</button>
-          <pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;font-size:10px;background:#eef5f3;border-radius:6px;padding:6px">${escapeHtml(IOS_SHORTCUT_SCRIPT)}</pre>
+        <div class="guide-step"><strong>Bước 4 — Không cài gì thêm.</strong> Không cần tạo file, không cần thư mục. POS đã nhúng sẵn toàn bộ code Python vào câu lệnh và chép vào bảng ghi nhớ mỗi lần in.
         </div>
-        <div class="guide-step"><strong>Bước 5 — Không phải gõ gì vào ô Command.</strong> Giữ nguyên tác vụ <em>Execute</em> như trong ảnh: ô trên cùng đặt biến <strong>Bảng ghi nhớ</strong>. POS đã chép sẵn cả câu lệnh vào bảng ghi nhớ, nên a-Shell chỉ việc chạy nó.
-          <div style="margin-top:6px"><strong>Open the app to execute the commands?</strong> → đổi <em>default</em> thành <strong>Yes</strong> (bắt buộc, để a-Shell có Python).<br/>
-          Tắt <strong>Keep going after an error</strong> và <strong>Hiển thị khi chạy</strong>.</div>
+        <div class="guide-step"><strong>Bước 5 — Kiểm tra 2 thiết lập trong tác vụ Execute:</strong>
+          <ol style="margin:6px 0 0 16px;padding:0;line-height:1.6">
+            <li>Ô trên cùng: biến <strong>Bảng ghi nhớ</strong> (đúng như ảnh bạn gửi).</li>
+            <li><strong>Open the app to execute the commands?</strong> → <strong>Yes</strong>. Tắt <strong>Keep going after an error</strong> và <strong>Hiển thị khi chạy</strong>.</li>
+          </ol>
           <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff3e0;font-size:11px">
-            Ô <strong>Nếu</strong> phải so với <code>python3</code> (không phải <code>POSPRINT|</code>), vì bảng ghi nhớ giờ chứa cả câu lệnh.
-            Script được gọi bằng <code>"${HOME}/Documents/pos_print.py"</code> nên không phụ thuộc thư mục làm việc.
+            Ô <strong>Nếu</strong> so với <code>python3</code> (không phải <code>POSPRINT|</code>).
           </div>
         </div>
         <div class="guide-step"><strong>Bước 6.</strong> Quay lại POS, bấm nút lớn <strong>“Kết nối &amp; In thử 1 tem”</strong>. iPhone sẽ hỏi 2 lần → chọn <strong>Cho phép</strong> cả hai (bảng nhớ tạm + mạng cục bộ).</div>
