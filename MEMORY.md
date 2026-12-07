@@ -13,17 +13,17 @@
 4. **In tem = TSPL, in hóa đơn = ESC/POS.** Người dùng đã xác nhận: TSPL dùng cho tem (ANTECH), ESC/POS dùng cho hóa đơn. Mọi thay đổi bố cục tem phải kiểm tra **cả 2 bộ render** (canvas client + GDI server) cho khớp nhau.
 5. **Trước khi commit**: `python -m py_compile web_preview/usb_print_server.py` và trích `<script>` từ `index.html` chạy `node --check`.
 6. **Đổi thông số in mặc định → tăng `SPEC_SCHEMA_VERSION`** (hiện `24`) ở **cả** `index.html` và `usb_print_server.py`, nếu không `customSpecs` cũ trong `localStorage` của máy sẽ ghi đè preset mới.
-7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-10`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
+7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-23`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
 8. **Môi trường**: máy Windows, shell chính PowerShell; `claude` CLI **không có trên PATH** (sửa `.claude.json` trực tiếp nếu cần MCP). MCP `playwright` và `chrome-devtools` có cấu hình nhưng hay `CONNECT_TIMEOUT` khi khởi động — dùng ToolSearch để nạp lại, không kết luận là "không có".
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v24.21`)
+## 1. Tổng quan & Trạng thái hiện tại (`v24.23`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
 - **Máy in thật:** ANTECH AP3120USE, cấu hình mặc định `LAN_DIRECT` `192.168.1.111:9100`, `command: TSPL` (tem). Nếu PC đổi dải mạng (vd. `192.168.0.x`) mà máy in ở `192.168.1.x` thì `/api/printer/status` trả `tcpError: timed out` → cần chỉnh IP/mạng trước khi test in thật.
 - **GitHub & Live Web:** `https://github.com/NguyenQuocKhanh1301/drink-pos-app` → `https://nguyenquockhanh1301.github.io/drink-pos-app/` (nhánh `gh-pages`, deploy từ `web_preview/`)
-- **Trạng thái v24.3:** sửa `web_preview/index.html`, `web_preview/usb_print_server.py`, `web_preview/sw.js` (template tem CÀ CÊ, 44×24mm canh giữa, TSPL đúng toạ độ tem, `SPEC_SCHEMA_VERSION = 24`). **`android_apk_src/assets/index.html` CHƯA được copy** → APK đang phát hành vẫn dùng bộ render cũ cho tới khi build lại.
+- **Trạng thái v24.23:** Cấu hình máy in (bao gồm `command` `ESC/POS` / `TSPL`, `tsplInvert`, chế độ kết nối, khổ giấy, `autoPrint`, IP:Port) tự động lưu & đồng bộ riêng theo từng tài khoản (`@username`) qua `localStorage` (`web_pos_account_settings_v1`) + `/api/account/settings` + `/api/db/sync` + Google Drive; tài khoản mới mặc định `NONE` (hoặc `LAN_DIRECT` trên APK) + `TSPL` + `tsplInvert: true`; đã xóa bỏ hoàn toàn nút/chức năng `Đẩy 1 tem / Căn mép` (`/api/printer/feed`, `feedOneLabel`, `buildClientFeedPacket`); giữ 2 nút `In Test ESC/POS` & `In Test TSPL` (làm nổi nút theo lệnh đang chọn); đã đồng bộ `android_apk_src/assets/index.html` & build lại `POS_Ban_Nuoc.apk` (`v2.3.0`).
 - **Kiến trúc Google Drive Cloud Server 24/7 + In Wi-Fi Trực tiếp:**
   - **Google Apps Script Server 24/7 ([`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)):**
     - Web App `/exec`: `https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec`
@@ -105,8 +105,9 @@
      2. Đẩy toàn bộ snapshot (`fullMigration: true`, `replaceMenu: true`, `replaceUsers: true`) sang Google Drive mới, xác minh số đơn trùng khớp, tự tạo `pos_shared_db.json` + Google Sheets mới.
      3. Gửi `{ action: 'set_redirect', redirectGdriveUrl: newUrl }` về Google Drive cũ để mọi điện thoại khác tự chuyển theo.
      4. Cập nhật `/api/gdrive/config` trên PC (`bridge_config.json` + tự đẩy `origin/gh-pages`).
-3. **Cài đặt máy in độc lập từng thiết bị (`v24.0`, `web_preview/index.html` & `android_apk_src/`):**
-   - Cấu hình máy in lưu **cố định trên từng thiết bị** (`localStorage` key `web_pos_device_printer_cfg_v2`), **không đồng bộ** qua tài khoản, Google Drive hay PC Server; cả Admin và Nhân viên đều tự chọn chế độ trên máy của mình.
+3. **Cài đặt máy in lưu & đồng bộ riêng theo từng tài khoản (`v24.23`, `web_preview/index.html` & `android_apk_src/`):**
+   - Toàn bộ cấu hình máy in (`connectionMode`, `lanIp`, `lanPort`, `command` `ESCPOS`/`TSPL`, `tsplInvert`, `paperSize`, `autoPrint`, `iosPrintMethod`, `iosShortcutName`, `androidWebMethod`, `customSpecs`) lưu riêng theo `@username` (`web_pos_account_settings_v1` / `db.accounts[username]`) và **tự động lưu + đồng bộ 2 chiều** lên Cloud Google Drive & PC Server mỗi khi thay đổi; tài khoản mới mặc định **`NONE` (`Không in`) trên Web/iOS/Desktop**, **`LAN_DIRECT` trên Android APK**, chuẩn **`TSPL` + `tsplInvert: true` + `50x30`**. Đã xóa hoàn toàn nút/chức năng `Đẩy 1 tem / Căn mép`.
+   - Khi đăng xuất (`logoutUser`), `flushPendingAccountPrinterSync()` đẩy nốt thay đổi còn chờ rồi reset state về mặc định sạch; khi đăng nhập (`handleLoginSubmit`), nạp cấu hình riêng của tài khoản đó mà không ảnh hưởng các tài khoản khác (kể cả `admin`).
    - Chỉ gồm 3 chế độ chọn thủ công: **`NONE` (`Không in` — mặc định trên Web/iOS/Desktop mới mở)**, **`LAN_DIRECT` (`Wi-Fi / LAN (:9100)` — mặc định trên Android APK)**, **`USB` (`Cáp USB`)** — đã bỏ hoàn toàn chế độ trung gian `LAN_BRIDGE` (`:8090`) và nút/link chuyển hướng PC.
    - **Trên Android APK (`POS_Ban_Nuoc.apk`):** `LAN_DIRECT` gọi `window.AndroidPosNative` (`checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64` TCP `9100`); `USB` gọi `window.AndroidPosNative` (`checkUsbPrinter`, `sendRawUsbBase64` USB Host OTG `UsbManager`); đồng thời hỗ trợ URL scheme `drinkpos://print` khi người dùng mở POS bằng trình duyệt Chrome / Tab ẩn danh trên điện thoại Android (`IS_ANDROID_WEB`).
    - **Trên iPhone / iPad (`IS_IOS_DEVICE`, kể cả Chrome `CriOS`):** Chế độ `Wi-Fi / LAN (:9100)` hỗ trợ `SHORTCUT` (`shortcuts://x-callback-url/run-shortcut?name=POSPrint` + `a-Shell mini` bắn thẳng TCP `9100`, kèm `openIosShortcutGuideDialog`) và `AIRPRINT` (`printTicketsViaSystemDialog` qua `@page` đúng kích thước tem).
@@ -185,7 +186,7 @@
    - `L1347`: `_merge_shared_db_locked()`; `L1449`: `class PosPrintRequestHandler`; `L1942`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-10'`; network-first + `cache:'no-store'` cho document; bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-23'`; network-first + `cache:'no-store'` cho document; bypass `/api/` & `bridge_config.json`)
    - [`web_preview/Cai_Quyen_May_In_Windows.bat`](web_preview/Cai_Quyen_May_In_Windows.bat): Bộ kích hoạt máy in 1 chạm cho máy Windows mới không cần cài Python (`127.0.0.1:8090`, gửi `rawBase64` tới `:9100`, tự bật cùng Windows)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
@@ -204,7 +205,7 @@
 | `GET` | `/api/printer/status?mode=...&lanIp=...&lanPort=...` | Kiểm tra USB / TCP `9100`, trả `localLanIps`, `lanUrl`, `gdriveServerUrl`, `hardwareSpecs`, `paperPresets` |
 | `GET` | `/api/printer/scan?port=9100` | Quét mạng Wi-Fi `/24` tìm máy in mở cổng `9100` |
 | `POST` | `/api/printer/print` | Render tem bitmap theo `paperSize`/`customSpecs` & gửi gói ESC/POS hoặc TSPL tới máy in |
-| `POST` | `/api/printer/feed` | Đẩy 1 tem căn mép (`GS FF` hoặc TSPL `FORMFEED`) |
+| `POST` | `/api/printer/raw` | Chuyển tiếp trực tiếp gói byte `rawBase64` tới máy in Wi-Fi `:9100` hoặc USB |
 | `GET/POST` | `/api/account/settings` | Đọc / lưu cấu hình máy in riêng cho từng tài khoản (`@admin`, `@nv...`) & sync `users` |
 | `GET/POST` | `/api/db/sync` | Đồng bộ 2 chiều DB & tự mirror ngầm lên Google Drive |
 | `GET/POST` | `/api/gdrive/config` | Đọc / lưu `gdriveServerUrl`, `gdriveFolderUrl`, đẩy `bridge_config.json` lên `gh-pages` & sync ngay với Drive |

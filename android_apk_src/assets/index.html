@@ -1031,11 +1031,14 @@
       deletedSaleIds: 'web_pos_deleted_sale_ids_v1',
     };
     const DEFAULT_GDRIVE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec';
-    const SPEC_SCHEMA_VERSION = 23;
+    const SPEC_SCHEMA_VERSION = 24;
     const IS_NATIVE_APK = window.location.protocol === 'file:';
     const GITHUB_PAGES_URL = 'https://nguyenquockhanh1301.github.io/drink-pos-app';
     const IS_IOS_DEVICE = /iPad|iPhone|iPod|CriOS|FxiOS/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
     const IS_ANDROID_WEB = !IS_NATIVE_APK && /Android/i.test(navigator.userAgent || '');
+    // In-app browsers (Zalo, Facebook, Messenger, TikTok, Instagram...) block Web Share
+    // and intent:// links, so no print app can be reached from inside them.
+    const IS_IN_APP_BROWSER = /Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|TikTok|Line\/|Twitter/i.test(navigator.userAgent || '');
 
     const MENU_CATEGORIES = [
       'Cà Phê',
@@ -1232,7 +1235,7 @@
         lanIp: '192.168.1.111',
         lanPort: 9100,
         iosPrintMethod: 'SHORTCUT', // SHORTCUT | AIRPRINT
-        iosShortcutName: 'POSPrint',
+        iosShortcutName: 'POSprint',
         androidWebMethod: 'APK_BRIDGE', // APK_BRIDGE | SYSTEM_PRINT
         webUsbName: '',
         _webUsbDevice: null,
@@ -1243,9 +1246,10 @@
         devicePath: '',
         printerModel: 'ANTECH AP3120USE',
         autoPrint: true,
-        command: 'ESCPOS',
+        command: 'TSPL',
         paperSize: '50x30',
         customSpecs: null, // { dpi, headWidthMm, contentWMm, contentHMm, leftOffsetMm, feedMm, useDefaultFeed, gapMm, maxSpeed }
+        tsplInvert: true, // TSPL bit polarity: flip if the label prints blank
         _editorUseDefaultFeed: true,
         lastStatus: '',
         lastBytes: 0,
@@ -1265,7 +1269,7 @@
     };
 
     const PAPER_PRESETS = {
-      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn Sapo trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 14, leftOffsetMm: 22, feedMm: 18, gapMm: 2, isLabel: true },
+      '50x30': { label: 'Tem 50 x 30 mm (Chuẩn Sapo trà sữa)', widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 8, gapMm: 2, isLabel: true },
       '40x30': { label: 'Tem 40 x 30 mm (Tem nhỏ)', widthMm: 40, heightMm: 30, contentWMm: 34, contentHMm: 14, leftOffsetMm: 27, feedMm: 18, gapMm: 2, isLabel: true },
       '50x40': { label: 'Tem 50 x 40 mm (Tem lớn)', widthMm: 50, heightMm: 40, contentWMm: 44, contentHMm: 24, leftOffsetMm: 22, feedMm: 18, gapMm: 2, isLabel: true },
       '35x22': { label: 'Tem 35 x 22 mm (Tem giá/mã)', widthMm: 35, heightMm: 22, contentWMm: 30, contentHMm: 10, leftOffsetMm: 29, feedMm: 14, gapMm: 2, isLabel: true },
@@ -1330,8 +1334,15 @@
         ? String(customSpecs.maxSpeed).trim()
         : (state.printer.hardwareSpecs.maxSpeed || '125 - 150 mm/s');
 
+      // The customSpecs block above only takes effect when its schemaVersion matches;
+      // expose it so callers (e.g. the on-screen warning) can tell specs are overridden.
+      const specsActive = Boolean(customSpecs && customSpecs.schemaVersion === SPEC_SCHEMA_VERSION);
       return {
         preset,
+        paperKey: PAPER_PRESETS[paperKey] ? paperKey : '50x30',
+        specsActive,
+        widthMm: roundMm(preset.widthMm),
+        heightMm: roundMm(preset.heightMm),
         dpi,
         dpm,
         headWidthMm: roundMm(headWidthMm),
@@ -1369,29 +1380,46 @@
       return IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE';
     }
 
-    function serializePrinterConfig() {
+    function getDefaultAccountPrinterConfig() {
+      return {
+        connectionMode: IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE',
+        lanIp: '192.168.1.111',
+        lanPort: 9100,
+        iosPrintMethod: 'SHORTCUT',
+        iosShortcutName: 'POSprint',
+        androidWebMethod: 'APK_BRIDGE',
+        autoPrint: true,
+        command: 'TSPL',
+        paperSize: '50x30',
+        tsplInvert: true,
+        customSpecs: null,
+      };
+    }
+
+    function serializePrinterConfig(updatedAtOverride = '') {
       const mode = normalizeDeviceConnectionMode(state.printer.connectionMode);
       return {
         connectionMode: mode,
         lanIp: String(state.printer.lanIp || '').trim() || '192.168.1.111',
         lanPort: parseInt(state.printer.lanPort, 10) || 9100,
         iosPrintMethod: state.printer.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT',
-        iosShortcutName: String(state.printer.iosShortcutName || 'POSPrint').trim() || 'POSPrint',
-        androidWebMethod: state.printer.androidWebMethod === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE',
+        iosShortcutName: String(state.printer.iosShortcutName || 'POSprint').trim() || 'POSprint',
+        androidWebMethod: normalizeAndroidWebMethod(state.printer.androidWebMethod),
         autoPrint: state.printer.autoPrint !== false,
-        command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
+        command: state.printer.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL',
         paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
+        tsplInvert: state.printer.tsplInvert !== false,
         customSpecs: state.printer.customSpecs && state.printer.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION
           ? state.printer.customSpecs
           : null,
-        updatedAt: new Date().toISOString(),
+        updatedAt: updatedAtOverride || new Date().toISOString(),
       };
     }
 
-    function applyPrinterConfigObject(parsedP, { persistLocal = true } = {}) {
+    function applyPrinterConfigObject(parsedP, { persistLocal = false } = {}) {
       if (!parsedP || typeof parsedP !== 'object') return;
       state.printer.autoPrint = parsedP.autoPrint !== false;
-      state.printer.command = parsedP.command === 'TSPL' ? 'TSPL' : 'ESCPOS';
+      state.printer.command = parsedP.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL';
       state.printer.paperSize = PAPER_PRESETS[parsedP.paperSize] ? parsedP.paperSize : '50x30';
       state.printer.connectionMode = normalizeDeviceConnectionMode(parsedP.connectionMode);
       if (typeof parsedP.lanIp === 'string' && parsedP.lanIp.trim()) {
@@ -1408,24 +1436,69 @@
       state.printer.iosPrintMethod = parsedP.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT';
       if (typeof parsedP.iosShortcutName === 'string' && parsedP.iosShortcutName.trim()) {
         state.printer.iosShortcutName = parsedP.iosShortcutName.trim();
+      } else {
+        state.printer.iosShortcutName = 'POSprint';
       }
-      state.printer.androidWebMethod = parsedP.androidWebMethod === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE';
+      state.printer.androidWebMethod = normalizeAndroidWebMethod(parsedP.androidWebMethod);
+      state.printer.tsplInvert = parsedP.tsplInvert !== false;
       if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION) {
         state.printer.customSpecs = parsedP.customSpecs;
       } else {
         state.printer.customSpecs = null;
       }
       if (persistLocal) {
-        persistDevicePrinterConfig();
+        savePrinterConfig();
       }
       updatePrinterPillDom();
     }
 
-    // Cấu hình máy in lưu RIÊNG trên từng thiết bị (không đồng bộ theo tài khoản / Drive / PC)
+    function applyAccountPrinterToState(username) {
+      const uname = username ? String(username).trim().toLowerCase() : '';
+      const entry = uname && state.accountSettings && state.accountSettings[uname];
+      const cfg = (entry && typeof entry === 'object')
+        ? (entry.printer && typeof entry.printer === 'object' ? entry.printer : entry)
+        : getDefaultAccountPrinterConfig();
+      state.printer.connected = false;
+      state.printer.usbConnected = false;
+      state.printer.tcpConnected = false;
+      state.printer.lastStatus = '';
+      state.printer.previewDataUrl = '';
+      state.printer.expandedMode = null;
+      state.printer.isEditingSpecs = false;
+      applyPrinterConfigObject(cfg, { persistLocal: false });
+    }
+
+    let _accountPrinterSyncTimer = null;
+    let _pendingAccountSyncUsername = '';
+
+    // Cấu hình máy in lưu & tự động đồng bộ riêng theo từng tài khoản (@username)
     function persistDevicePrinterConfig() {
-      const cfgJson = JSON.stringify(serializePrinterConfig());
-      localStorage.setItem(STORAGE_KEYS.devicePrinterCfg, cfgJson);
+      if (!state.currentUser || !state.currentUser.username) return null;
+      const uname = getActiveAccountKey();
+      const nowIso = new Date().toISOString();
+      const snap = serializePrinterConfig(nowIso);
+      if (!state.accountSettings || typeof state.accountSettings !== 'object') {
+        state.accountSettings = {};
+      }
+      state.accountSettings[uname] = {
+        printer: snap,
+        updatedAt: nowIso,
+      };
+      localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
       state.devicePrinterSeeded = true;
+      return uname;
+    }
+
+    function flushPendingAccountPrinterSync() {
+      if (_accountPrinterSyncTimer) {
+        clearTimeout(_accountPrinterSyncTimer);
+        _accountPrinterSyncTimer = null;
+      }
+      if (_pendingAccountSyncUsername) {
+        const uname = _pendingAccountSyncUsername;
+        _pendingAccountSyncUsername = '';
+        syncAccountSettingsToServer(false, uname);
+      }
     }
 
     function _applyBridgeConfigMetadata(cfg) {
@@ -1515,7 +1588,6 @@
 
     function absorbRemoteAccountPayload(data, { allowUserMerge = true } = {}) {
       if (!data || !data.ok) return;
-      // Máy in độc lập trên từng thiết bị: chỉ đồng bộ danh sách tài khoản users, bỏ qua printer/accounts từ server
       if (allowUserMerge && Array.isArray(data.users) && data.users.length > 0 && !isAdmin()) {
         const merged = data.users.slice();
         if (!merged.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
@@ -1523,6 +1595,63 @@
         }
         state.users = merged;
         localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
+      }
+
+      if (!state.accountSettings || typeof state.accountSettings !== 'object') {
+        state.accountSettings = {};
+      }
+      const incomingAccounts = (data.accounts && typeof data.accounts === 'object') ? { ...data.accounts } : {};
+      if (data.hasSavedAccount && data.username && data.printer && typeof data.printer === 'object') {
+        const cleanSingleU = String(data.username).trim().toLowerCase();
+        if (cleanSingleU) {
+          incomingAccounts[cleanSingleU] = {
+            printer: data.printer,
+            updatedAt: data.updatedAt || data.printer.updatedAt || '',
+          };
+        }
+      }
+
+      let changedAccounts = false;
+      let activeUserUpdated = false;
+      const activeKey = state.currentUser ? getActiveAccountKey() : '';
+      for (const [rawU, entry] of Object.entries(incomingAccounts)) {
+        const cleanU = String(rawU || '').trim().toLowerCase();
+        if (!cleanU || !entry || typeof entry !== 'object') continue;
+        const nextPrinter = (entry.printer && typeof entry.printer === 'object') ? entry.printer : entry;
+        const inTime = String(entry.updatedAt || nextPrinter.updatedAt || '');
+        const exEntry = state.accountSettings[cleanU];
+        const exTime = String((exEntry && exEntry.updatedAt) || '');
+        if (!exEntry || (inTime && inTime > exTime)) {
+          const normalizedEntry = {
+            printer: nextPrinter,
+            updatedAt: inTime || new Date().toISOString(),
+          };
+          if (JSON.stringify(exEntry) !== JSON.stringify(normalizedEntry)) {
+            state.accountSettings[cleanU] = normalizedEntry;
+            changedAccounts = true;
+            if (activeKey && cleanU === activeKey) {
+              activeUserUpdated = true;
+            }
+          }
+        }
+      }
+
+      if (changedAccounts) {
+        localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+      }
+
+      if (activeUserUpdated && activeKey && !state.printer.isEditingSpecs) {
+        const dlgOverlay = document.getElementById('editDialogOverlay');
+        const dlgOpen = Boolean(dlgOverlay?.classList.contains('open'));
+        const activeEl = document.activeElement;
+        const typingInsideDialog = Boolean(
+          dlgOpen && activeEl && dlgOverlay?.contains(activeEl) &&
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName)
+        );
+        if (!typingInsideDialog) {
+          applyPrinterConfigObject(state.accountSettings[activeKey].printer, { persistLocal: false });
+          checkPrinterStatus(dlgOpen);
+        }
       }
     }
 
@@ -1550,18 +1679,35 @@
     }
 
     async function syncAccountSettingsToServer(includeUsers = false, usernameOverride = null) {
-      // Chỉ đồng bộ danh sách tài khoản; cấu hình máy in giữ riêng trên từng thiết bị
-      if (!(includeUsers || isAdmin())) return null;
+      const hasActor = Boolean(usernameOverride || (state.currentUser && state.currentUser.username));
+      if (!hasActor && !includeUsers) return null;
       const uname = getActiveAccountKey(usernameOverride);
+      const acctEntry = state.accountSettings && state.accountSettings[uname] ? state.accountSettings[uname] : null;
+      const canManageUsers = Boolean(includeUsers || isAdmin());
       const bodyObj = {
         username: uname,
-        users: state.users,
       };
+      if (canManageUsers) {
+        bodyObj.users = state.users;
+      }
+      if (acctEntry && acctEntry.printer) {
+        bodyObj.printer = acctEntry.printer;
+        bodyObj.updatedAt = acctEntry.updatedAt || '';
+      }
+
       const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
-      if (gUrl.startsWith('https://script.google.com/')) {
-        syncWithGoogleDriveServer({
-          users: state.users,
-          replaceUsers: Boolean(includeUsers),
+      const hasGdrive = gUrl.startsWith('https://script.google.com/');
+      if (hasGdrive) {
+        bodyObj.clientSyncedGdrive = true;
+        const gPayload = {
+          accounts: acctEntry ? { [uname]: acctEntry } : {},
+        };
+        if (canManageUsers) {
+          gPayload.users = state.users;
+          gPayload.replaceUsers = Boolean(includeUsers);
+        }
+        syncWithGoogleDriveServer(gPayload).then((gData) => {
+          if (gData && gData.ok) absorbRemoteAccountPayload(gData, { allowUserMerge: false });
         }).catch(() => {});
       }
       try {
@@ -1781,6 +1927,11 @@
           if (opts.fullMigration || opts.pushAccounts) {
             payload.accounts = state.accountSettings;
             payload.defaultPrinter = serializePrinterConfig();
+          } else if (state.currentUser && state.currentUser.username) {
+            const activeU = getActiveAccountKey();
+            if (state.accountSettings && state.accountSettings[activeU]) {
+              payload.accounts = { [activeU]: state.accountSettings[activeU] };
+            }
           }
 
           const syncLanPromise = (async () => {
@@ -1851,7 +2002,10 @@
     }
 
     async function applyAccountSettingsForUser(username, { syncRemote = true } = {}) {
-      // Cấu hình máy in lưu cố định trên thiết bị, không thay đổi khi đổi tài khoản
+      if (syncRemote && username) {
+        await fetchAccountSettingsFromServer(username);
+      }
+      applyAccountPrinterToState(username);
       checkPrinterStatus(false);
     }
 
@@ -1870,6 +2024,7 @@
       const t = localStorage.getItem(STORAGE_KEYS.toppings);
       const s = localStorage.getItem(STORAGE_KEYS.sales);
       const a = localStorage.getItem(STORAGE_KEYS.auditLogs);
+      const acctRaw = localStorage.getItem(STORAGE_KEYS.accountSettings);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
       const savedCloud = localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl);
       const savedLan = localStorage.getItem(STORAGE_KEYS.lanBridgeUrl);
@@ -1906,12 +2061,13 @@
         } catch (_) {}
       }
 
-      // Chỉ đọc cấu hình máy in riêng của thiết bị (devicePrinterCfg); thiết bị mới mặc định APK=LAN_DIRECT, Web/iOS=NONE
-      const devRaw = localStorage.getItem(STORAGE_KEYS.devicePrinterCfg);
-      if (devRaw) {
+      state.accountSettings = {};
+      if (acctRaw) {
         try {
-          applyPrinterConfigObject(JSON.parse(devRaw), { persistLocal: false });
-          state.devicePrinterSeeded = true;
+          const parsedAccts = JSON.parse(acctRaw);
+          if (parsedAccts && typeof parsedAccts === 'object' && !Array.isArray(parsedAccts)) {
+            state.accountSettings = parsedAccts;
+          }
         } catch (_) {}
       }
 
@@ -1932,6 +2088,30 @@
           }
         } catch (_) {}
       }
+
+      // Di chuyển một lần cấu hình cũ theo thiết bị sang tài khoản đang đăng nhập rồi xoá key cũ
+      const devRaw = localStorage.getItem(STORAGE_KEYS.devicePrinterCfg);
+      if (devRaw) {
+        try {
+          if (state.currentUser && state.currentUser.username) {
+            const devCfg = JSON.parse(devRaw);
+            if (devCfg && typeof devCfg === 'object') {
+              const uname = getActiveAccountKey();
+              const ex = state.accountSettings[uname];
+              if (!ex || String(devCfg.updatedAt || '') > String(ex.updatedAt || '')) {
+                state.accountSettings[uname] = {
+                  printer: devCfg,
+                  updatedAt: devCfg.updatedAt || new Date().toISOString(),
+                };
+                localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+              }
+            }
+          }
+        } catch (_) {}
+        localStorage.removeItem(STORAGE_KEYS.devicePrinterCfg);
+      }
+
+      applyAccountPrinterToState(state.currentUser ? state.currentUser.username : '');
 
       const parsedDrinks = d ? JSON.parse(d) : [];
       state.drinks = (Array.isArray(parsedDrinks) && parsedDrinks.length > 0
@@ -2019,12 +2199,12 @@
         .replace(/"/g, '&quot;');
     }
 
-    function showSnackbar(message) {
+    function showSnackbar(message, durationMs = 2800) {
       const el = document.getElementById('snackbar');
       el.textContent = message;
       el.classList.add('show');
       clearTimeout(window._snackTimer);
-      window._snackTimer = setTimeout(() => el.classList.remove('show'), 2800);
+      window._snackTimer = setTimeout(() => el.classList.remove('show'), durationMs);
     }
 
     // ==========================================
@@ -2058,21 +2238,29 @@
       state.sessionOrderIds = [];
       state.cart = [];
       localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: found.username }));
-      await syncFullDatabaseWithServer({ initial: false });
+      applyAccountPrinterToState(found.username);
+      render();
+      await Promise.all([
+        syncFullDatabaseWithServer({ initial: false }),
+        fetchAccountSettingsFromServer(found.username),
+      ]);
+      applyAccountPrinterToState(found.username);
       checkPrinterStatus(false);
       if (found.role === 'admin') {
         syncAccountSettingsToServer(true, found.username);
       }
       render();
-      showSnackbar(`Xin chào ${found.displayName} • Đã đồng bộ DB (máy in riêng trên thiết bị này)`);
+      showSnackbar(`Xin chào ${found.displayName} • Đã nạp cấu hình máy in riêng của @${found.username}`);
     }
 
     function logoutUser() {
+      flushPendingAccountPrinterSync();
       state.currentUser = null;
       state.currentTab = 0;
       state.sessionOrderIds = [];
       state.cart = [];
       localStorage.removeItem(STORAGE_KEYS.currentUser);
+      applyAccountPrinterToState('');
       closeCustomizeSheet();
       closeEditDialog();
       render();
@@ -4497,8 +4685,39 @@
     });
 
     if (!IS_NATIVE_APK && 'serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      // Auto-update flow: a new sw.js is fetched on load / focus / every 5 min.
+      // When it activates, the page reloads once so the user always gets the
+      // newest build after a normal reload — no uninstall or cache clearing.
+      let _swReloading = false;
+      const reloadForNewVersion = () => {
+        if (_swReloading) return;
+        _swReloading = true;
+        window.location.reload();
+      };
+
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'POS_SW_ACTIVATED') {
+          // Only reload if this page was already controlled by an old worker;
+          // the very first install must not trigger a reload.
+          if (navigator.serviceWorker.controller) reloadForNewVersion();
+          else showSnackbar('Đã cài bản mới — tải lại trang để dùng', 3000);
+        }
+      });
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (navigator.serviceWorker.controller) reloadForNewVersion();
+      });
+
+      window.addEventListener('load', async () => {
+        try {
+          const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+          const checkForUpdate = () => { reg.update().catch(() => {}); };
+          checkForUpdate();
+          setInterval(checkForUpdate, 5 * 60 * 1000);
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkForUpdate();
+          });
+        } catch (_) {}
       });
     }
 
@@ -4756,8 +4975,18 @@
     }
 
     function savePrinterConfig() {
-      // Lưu riêng trên thiết bị này, không đồng bộ lên Google Drive / PC / tài khoản
-      persistDevicePrinterConfig();
+      // Tự động lưu & đồng bộ riêng theo tài khoản đang đăng nhập
+      const uname = persistDevicePrinterConfig();
+      if (!uname) return;
+      state._localMutationSeq = (state._localMutationSeq || 0) + 1;
+      _pendingAccountSyncUsername = uname;
+      if (_accountPrinterSyncTimer) clearTimeout(_accountPrinterSyncTimer);
+      _accountPrinterSyncTimer = setTimeout(() => {
+        _accountPrinterSyncTimer = null;
+        const targetU = _pendingAccountSyncUsername || uname;
+        _pendingAccountSyncUsername = '';
+        syncAccountSettingsToServer(false, targetU);
+      }, 250);
     }
 
     function concatUint8Arrays(arrays) {
@@ -4958,23 +5187,53 @@
       savePrinterConfig();
     }
 
-    function triggerIosShortcutPrint(ip, port, packetBytes, shortcutName = 'POSPrint') {
-      const cleanIp = String(ip || '').trim();
-      const effPort = parseInt(port, 10) || 9100;
-      const name = String(shortcutName || 'POSPrint').trim() || 'POSPrint';
+    async function triggerIosShortcutPrint(ip, port, packetBytes, shortcutName) {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Hãy mở POS bằng Safari qua HTTPS để chép lệnh in.');
+      }
+      const name = String(shortcutName || 'POSprint').trim() || 'POSprint';
+      // The Shortcut runs the clipboard text as the Execute Command itself, so the
+      // command line is built here — nothing is typed into the Shortcuts UI. The
+      // Python program travels inside the command as base64, so no file has to be
+      // created in a-Shell (it refuses to write in $HOME, and Shortcut commands
+      // start in the AppGroup sandbox).
       const b64 = uint8ArrayToBase64(packetBytes);
-      const payloadText = `${cleanIp}|${effPort}|${b64}`;
-      const backUrl = window.location.href.split('#')[0];
-      const url = `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(payloadText)}&x-success=${encodeURIComponent(backUrl)}`;
-      window.location.href = url;
-      return packetBytes.length;
+      await navigator.clipboard.writeText(buildIosPrintCommand(`POSPRINT|${ip}|${port}|${b64}`));
+      // Safari always asks "Open in Shortcuts?" — a web page cannot skip that
+      // confirmation. Use the x-callback form so the Shortcut hands control back
+      // to POS when it finishes, instead of leaving the user in Shortcuts.
+      const back = window.location.href.split('#')[0];
+      const base = `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}`;
+      window.location.href = `${base}&x-success=${encodeURIComponent(back)}&x-cancel=${encodeURIComponent(back)}&x-error=${encodeURIComponent(back)}`;
+    }
+
+    function normalizeAndroidWebMethod(v) {
+      if (v === 'SYSTEM_PRINT') return v;
+      return 'APK_BRIDGE';
+    }
+
+    function setTsplInvert(enabled) {
+      state.printer.tsplInvert = Boolean(enabled);
+      savePrinterConfig();
+      renderPrinterDialogContent();
+      showSnackbar(enabled ? 'Đã bật đảo bit TSPL (mặc định)' : 'Đã tắt đảo bit TSPL — thử in lại');
     }
 
     function setAndroidWebMethod(method) {
-      state.printer.androidWebMethod = method === 'SYSTEM_PRINT' ? 'SYSTEM_PRINT' : 'APK_BRIDGE';
+      state.printer.androidWebMethod = normalizeAndroidWebMethod(method);
       savePrinterConfig();
       renderPrinterDialogContent();
       checkPrinterStatus(true);
+    }
+
+    function openInChrome() {
+      // Must start with https://, otherwise Chrome treats the path as a relative URL
+      // (a bare "nguyenquockhanh1301.github.io/..." search hit was the old bug).
+      const noProto = window.location.href.split('#')[0].replace(/^https?:\/\//, '');
+      window.location.href =
+        'intent://' + noProto +
+        '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' +
+        encodeURIComponent('https://' + noProto) + ';end';
     }
 
     function triggerAndroidApkSchemePrint(mode, ip, port, packetBytes) {
@@ -4986,7 +5245,7 @@
       return packetBytes.length;
     }
 
-    function buildCombinedRawBase64(records, geom, command = 'ESCPOS') {
+    function buildCombinedRawBase64(records, geom, command = 'TSPL') {
       const packets = [];
       let lastPreview = '';
       for (let idx = 0; idx < records.length; idx++) {
@@ -5011,14 +5270,55 @@
       }
     }
 
-    const IOS_SHORTCUT_PYTHON_CODE = `import sys, socket, base64\np = sys.stdin.read().strip().split('|')\ns = socket.create_connection((p[0], int(p[1])), timeout=5)\ns.sendall(base64.b64decode(p[2]))\ns.close()`;
+    // The prefix is stripped inside Python so the Shortcut needs no Match Text
+    // action (not every iOS build localises/exposes it).
+    // MUST stay a single line: a-Shell's Execute Command splits on newlines, so a
+    // multi-line -c script breaks with "unterminated string literal".
+    // Script is created ONCE inside a-Shell (terminal accepts long pastes); the
+    // Shortcut only runs a short command, because the Execute Command text field
+    // on iOS is awkward to paste 300+ characters into.
+    // No script file, no $HOME: a-Shell runs the clipboard text as the command, so
+    // the whole Python program is embedded here as base64. If we interpolated
+    // ${HOME} inside a JS template literal it would expand to "undefined" and the
+    // page would throw a ReferenceError while building the guide dialog.
+    const IOS_PY_SOURCE = [
+      'import sys, socket, base64',
+      "t = sys.argv[1] if len(sys.argv) > 1 else ''",
+      "if not t:",
+      "    sys.exit('No data: the Shortcut did not pass the clipboard text')",
+      "t = t[9:] if t.startswith('POSPRINT|') else t",
+      "p = t.split('|', 2)",
+      "if len(p) != 3:",
+      "    sys.exit('Bad payload: expected POSPRINT|ip|port|base64')",
+      "try:",
+      "    sock = socket.create_connection((p[0], int(p[1])), timeout=5)",
+      "    sock.sendall(base64.b64decode(p[2]))",
+      "    sock.close()",
+      "except Exception as e:",
+      "    sys.exit('Print failed: ' + str(e))",
+      "print('POSPRINT OK')",
+    ].join(String.fromCharCode(10));
+
+    function buildIosPrintCommand(payloadText) {
+      const src64 = btoa(unescape(encodeURIComponent(IOS_PY_SOURCE)));
+      return `python3 -c "import base64;exec(base64.b64decode('${src64}').decode())" "${payloadText}"`;
+    }
 
     async function copyIosShortcutScript() {
       try {
-        await navigator.clipboard.writeText(IOS_SHORTCUT_PYTHON_CODE);
-        showSnackbar('Đã sao chép script Python cho a-Shell mini!');
+        await navigator.clipboard.writeText(IOS_PY_SOURCE);
+        showSnackbar('Đã sao chép mã Python (chỉ để tham khảo)');
       } catch (err) {
         showSnackbar('Hãy copy đoạn code thủ công trong hướng dẫn');
+      }
+    }
+
+    async function copyIosShortcutCommand() {
+      try {
+        await navigator.clipboard.writeText(buildIosPrintCommand('POSPRINT|192.168.1.111|9100|AAAA'));
+        showSnackbar('Đã sao chép câu lệnh mẫu (xem cấu trúc)');
+      } catch (err) {
+        showSnackbar('Hãy bấm nút in thử để POS tự chép lệnh');
       }
     }
 
@@ -5030,22 +5330,88 @@
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
           </button>
         </div>
-        <div class="guide-step"><strong>Bước 1:</strong> Tải app miễn phí <strong>a-Shell mini</strong> trên App Store về iPhone/iPad (chỉ cần cài 1 lần, không cần máy tính).</div>
-        <div class="guide-step"><strong>Bước 2:</strong> Mở a-Shell mini, tạo file <code>pos_print.py</code> (lệnh <code>cat &gt; pos_print.py</code> rồi dán code bên dưới và bấm Enter + Ctrl-D):
-          <pre style="margin-top:5px;padding:6px;background:#eef5f3;border-radius:6px;font-size:10px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(IOS_SHORTCUT_PYTHON_CODE)}</pre>
-          <button type="button" class="btn-primary" style="width:100%;margin-top:6px;padding:7px 10px;font-size:11.5px" onclick="copyIosShortcutScript()">Sao chép code pos_print.py</button>
+        <div class="guide-step"><strong>Bước 1.</strong> Mở app <strong>a-Shell mini</strong> một lần rồi tắt đi (để iPhone nhận app này).<br/>
+          <em>Nếu lệnh báo <code>python3: command not found</code>, cài <strong>a-Shell</strong> bản đầy đủ thay cho bản mini.</em>
         </div>
-        <div class="guide-step"><strong>Bước 3:</strong> Mở app <strong>Phím tắt (Shortcuts)</strong> có sẵn trên iPhone → bấm <strong>+</strong> tạo phím tắt tên đúng <code>${escapeHtml(state.printer.iosShortcutName || 'POSPrint')}</code>:
-          <br/>• Bấm nút <strong>(i)</strong> → bật Nhận từ Bảng chia sẻ nếu cần; Input lấy từ <strong>Shortcut Input</strong>.
-          <br/>• Thêm tác vụ <strong>Execute Command</strong> (của a-Shell mini): lệnh <code>python3 pos_print.py</code>, truyền dữ liệu đầu vào là <strong>Shortcut Input</strong> (khuyên tắt Show When Run nếu iOS cho phép).
+        <div class="guide-step"><strong>Bước 2.</strong> Mở app <strong>Phím tắt</strong> → chạm <strong>+</strong> → chạm vào tên phím tắt để đổi thành đúng chữ: <code>${escapeHtml(state.printer.iosShortcutName || 'POSprint')}</code> (phân biệt hoa/thường).</div>
+        <div class="guide-step"><strong>Bước 3.</strong> Trong phím tắt vừa tạo, thêm 3 tác vụ theo đúng thứ tự:
+          <ol style="margin:6px 0 0 16px;padding:0;line-height:1.6">
+            <li><strong>Bảng nhớ tạm</strong> / <em>Bảng ghi nhớ</em> (Get Clipboard) — nhóm <em>Chia sẻ</em>.</li>
+            <li><strong>Nếu</strong> (If) → <em>Bảng ghi nhớ</em> <strong>bắt đầu bằng</strong> <code>POSPRINT|</code></li>
+            <li>Bên trong nhánh Nếu: tác vụ <strong>Execute</strong> của <em>a-Shell mini</em>.</li>
+          </ol>
         </div>
-        <div class="guide-step"><strong>Bước 4:</strong> Quay lại POS và bấm <strong>In Test ESC/POS</strong> hoặc <strong>Lưu đơn</strong> — iPhone sẽ bắn thẳng byte TCP :9100 tới máy in cùng Wi-Fi!</div>
+        <div class="guide-step"><strong>Bước 4 — Không cài gì thêm.</strong> Không cần tạo file, không cần thư mục. POS đã nhúng sẵn toàn bộ code Python vào câu lệnh và chép vào bảng ghi nhớ mỗi lần in.
+        </div>
+        <div class="guide-step"><strong>Bước 5 — Kiểm tra 2 thiết lập trong tác vụ Execute:</strong>
+          <ol style="margin:6px 0 0 16px;padding:0;line-height:1.6">
+            <li>Ô trên cùng: biến <strong>Bảng ghi nhớ</strong> (đúng như ảnh bạn gửi).</li>
+            <li><strong>Open the app to execute the commands?</strong> → <strong>Yes</strong>. Tắt <strong>Keep going after an error</strong> và <strong>Hiển thị khi chạy</strong>.</li>
+          </ol>
+          <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff3e0;font-size:11px">
+            Ô <strong>Nếu</strong> so với <code>python3</code> (không phải <code>POSPRINT|</code>).
+          </div>
+        </div>
+        <div class="guide-step"><strong>Bước 6.</strong> Quay lại POS, bấm nút lớn <strong>“Kết nối &amp; In thử 1 tem”</strong>. iPhone sẽ hỏi 2 lần → chọn <strong>Cho phép</strong> cả hai (bảng nhớ tạm + mạng cục bộ).</div>
         <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()">
           Quay lại Cài Đặt Máy In
         </button>`;
     }
 
-    function printTicketsViaSystemDialog(records, geom, command = 'ESCPOS') {
+    // Detect the device's own LAN IP(s) via WebRTC. Browsers cannot open raw TCP
+    // sockets, so this is the only way a web page can verify it shares a subnet
+    // with the printer (e.g. phone on 192.168.0.x while printer is 192.168.1.111).
+    async function detectLocalIps() {
+      const ips = new Set();
+      if (typeof RTCPeerConnection === 'undefined') return [];
+      try {
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        pc.createDataChannel('pos');
+        const done = new Promise((resolve) => {
+          const finish = () => { try { pc.close(); } catch (_) {} resolve(); };
+          pc.onicecandidate = (e) => {
+            const cand = e && e.candidate && e.candidate.candidate;
+            if (cand) {
+              const m = cand.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+              if (m && !m[1].startsWith('0.')) ips.add(m[1]);
+            } else {
+              finish();
+            }
+          };
+          setTimeout(finish, 2500);
+        });
+        await pc.createOffer().then((o) => pc.setLocalDescription(o));
+        await done;
+      } catch (_) {}
+      return [...ips].filter((ip) => ip !== '127.0.0.1');
+    }
+
+    async function runNetworkDiagnostics() {
+      const printerIp = String(state.printer.lanIp || '').trim();
+      const printerSubnet = printerIp.split('.').slice(0, 3).join('.');
+      const ips = await detectLocalIps();
+      const sameSubnet = ips.some((ip) => ip.split('.').slice(0, 3).join('.') === printerSubnet);
+      const lines = [];
+      lines.push(`IP máy in: <strong>${escapeHtml(printerIp || 'chưa nhập')}</strong>`);
+      lines.push(`IP thiết bị này: <strong>${ips.length ? ips.map(escapeHtml).join(', ') : 'không đọc được'}</strong>`);
+      if (!printerIp) {
+        lines.push('<span style="color:#b3261e">Hãy nhập IP máy in trước.</span>');
+      } else if (!ips.length) {
+        lines.push('<span style="color:#b3261e">Trình duyệt không cho đọc IP (thường gặp trên iOS). Hãy kiểm tra thủ công trong Cài đặt Wi-Fi của máy.</span>');
+      } else if (sameSubnet) {
+        lines.push('<span style="color:#1b5e20">✓ Cùng dải mạng với máy in — thiết bị có thể kết nối tới máy in.</span>');
+      } else {
+        lines.push('<span style="color:#b3261e">✗ KHÁC dải mạng (máy in ở ' + escapeHtml(printerSubnet) + '.x). Không app nào in được cho tới khi điện thoại vào đúng Wi-Fi của máy in.</span>');
+      }
+      showSnackbar(lines.map((l) => l.replace(/<[^>]+>/g, '')).join(' • '), 9000);
+      const box = document.getElementById('posNetDiagBox');
+      if (box) {
+        box.style.display = 'block';
+        box.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
+      }
+    }
+
+    function printTicketsViaSystemDialog(records, geom, command = 'TSPL') {
       const area = document.getElementById('browserPrintArea');
       const styleTag = document.getElementById('dynamicPrintPageStyle');
       if (!area || !styleTag) return false;
@@ -5060,7 +5426,7 @@
           const rendered = renderClientTicketAndPacket({ ...rec, quantity: 1 }, geom, command, cupIdx, totalCups);
           pagesHtml.push(
             `<div class="print-ticket-page" style="width:${geom.widthMm}mm;height:${geom.heightMm}mm">` +
-            `<img src="${rendered.previewDataUrl}" style="width:${geom.contentWMm}mm;height:${geom.contentHMm}mm;margin-left:${geom.leftOffsetMm}mm" alt="Tem in"/>` +
+            `<img src="${rendered.previewDataUrl}" style="width:${geom.contentWMm}mm;height:${geom.contentHMm}mm" alt="Tem in"/>` +
             `</div>`
           );
         }
@@ -5142,7 +5508,7 @@
       return lines.slice(0, maxLines);
     }
 
-    function renderClientTicketAndPacket(order, geom, command = 'ESCPOS', cupIndex = 1, cupTotal = 1) {
+    function renderClientTicketAndPacket(order, geom, command = 'TSPL', cupIndex = 1, cupTotal = 1) {
       const dotsPerMm = geom.dotsPerMm || Math.max(4, Math.round((geom.dpi || 203) / 25.4));
       const width = Math.max(120, Math.round((geom.contentWMm || 44) * dotsPerMm));
       const height = Math.max(80, Math.round((geom.contentHMm || 14) * dotsPerMm));
@@ -5167,38 +5533,81 @@
       const pmLabel = (order && order.paymentMethod) === 'TRANSFER' ? 'CK' : 'TM';
       const cust = (order && order.customerName) ? `${order.customerName} • ${pmLabel}` : `Khách lẻ • ${pmLabel}`;
 
-      ctx.font = 'bold 14px sans-serif';
-      const rightText = `${cupTag}${timeStr}`;
-      const rightW = ctx.measureText(rightText).width;
-      ctx.fillText(rightText, Math.max(0, width - rightW - 2), 0);
-      ctx.fillText(cust.slice(0, 22), 2, 0, Math.max(80, width - rightW - 10));
+      // Standard Sapo label template (matches the GDI server renderer):
+      //   CÀ CÊ ................ HH:MM dd/mm   (header, rule)
+      //   Khách: <name> .............. [TM/CK]
+      //   1x Drink (M)
+      //   Đường .. • ..đá
+      //   + Topping
+      //   ---------------------------------------
+      //   TỔNG (50x30): ............. 34.000 đ
+      const F = {
+        hdr: Math.max(11, Math.round(height * 0.073)),
+        cust: Math.max(12, Math.round(height * 0.078)),
+        drink: Math.max(13, Math.round(height * 0.107)),
+        body: Math.max(10, Math.round(height * 0.078)),
+        total: Math.max(12, Math.round(height * 0.089)),
+        totalVal: Math.max(13, Math.round(height * 0.12)),
+      };
+      const padX = Math.max(4, Math.round(dotsPerMm)); // ~1mm inner margin inside the 44mm area
+      const hdrH = Math.max(18, Math.round(height * 0.11));
+      const rule1H = 2;
+      const custH = Math.max(14, Math.round(F.cust * 1.35));
+      const optLineH = Math.max(15, Math.round(height * 0.098));
+      const footerH = Math.max(28, Math.round(height * 0.18));
+      const rule2Y = height - footerH;
+      const bodyTop = hdrH + 1 + 3 + custH + Math.round(optLineH / 2);
+      const bodyW = width - padX * 2;
 
-      ctx.fillRect(2, 18, width - 4, 2);
+      const rightText = `${cupTag}${timeStr}`;
+      ctx.font = `bold ${F.hdr}px sans-serif`;
+      const rightW = ctx.measureText(rightText).width;
+      ctx.fillText(rightText, Math.max(padX, width - rightW - padX), 2);
+      ctx.fillText('CÀ CÊ', padX, 1, Math.max(80, width - rightW - padX * 2));
+      ctx.fillRect(padX, hdrH, width - padX * 2, rule1H);
+
+      const pmTag = pmLabel === 'CK' ? '[CK]' : '[TM]';
+      const custTop = hdrH + 1 + 3;
+      const pmW = Math.max(46, Math.round(width * 0.15));
+      ctx.font = `bold ${F.cust}px sans-serif`;
+      ctx.fillText(`Khách: ${(order && order.customerName) || 'Khách lẻ'}`, padX, custTop, Math.max(80, width - padX * 2 - pmW));
+      const tagW = ctx.measureText(pmTag).width;
+      ctx.fillText(pmTag, width - padX - tagW, custTop);
 
       const drinkTitle = `${(order && order.quantity) || 1}x ${(order && order.drinkName) || 'Món'} (${(order && order.size) || 'M'})`;
-      ctx.font = 'bold 18px sans-serif';
-      const drinkLines = _wrapCanvasLines(ctx, drinkTitle, width - 4, 2);
-      let yPos = 22;
-      for (const ln of drinkLines) {
-        ctx.fillText(ln, 2, yPos);
-        yPos += 20;
-      }
-
-      ctx.font = '13px sans-serif';
-      const tops = Array.isArray(order && order.toppings) && order.toppings.length ? `Top: ${order.toppings.join(', ')}` : 'Không topping';
+      const tops = Array.isArray(order && order.toppings) && order.toppings.length ? `+ ${order.toppings.join(', ')}` : 'Không topping';
       const optText = `Đường ${(order && order.sugarLevel) || '100%'} • ${(order && order.iceLevel) || 'BT'}`;
-      if (yPos + 15 <= height - 16) {
-        ctx.fillText(optText, 2, yPos, width - 4);
-        yPos += 15;
-      }
-      if (yPos + 15 <= height - 16) {
-        ctx.fillText(tops, 2, yPos, Math.max(80, width - 85));
-      }
 
-      ctx.font = 'bold 16px sans-serif';
+      // Shrink the drink title until it fits in at most 2 lines inside the body.
+      const availDrink = rule2Y - (optLineH * 2 + 2) - bodyTop;
+      let fDrink = F.drink;
+      let drinkLines = [];
+      while (fDrink >= 11) {
+        ctx.font = `bold ${fDrink}px sans-serif`;
+        const lines = _wrapCanvasLines(ctx, drinkTitle, bodyW, 2);
+        const widest = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
+        if (widest <= bodyW && lines.length * (fDrink + 3) <= availDrink) { drinkLines = lines; break; }
+        fDrink -= 1;
+      }
+      if (!drinkLines.length) { ctx.font = `bold ${fDrink}px sans-serif`; drinkLines = _wrapCanvasLines(ctx, drinkTitle, bodyW, 2); }
+
+      ctx.font = `bold ${fDrink}px sans-serif`;
+      let yPos = bodyTop;
+      for (const ln of drinkLines) { ctx.fillText(ln, padX, yPos, bodyW); yPos += fDrink + 3; }
+
+      ctx.font = `${F.body}px sans-serif`;
+      yPos += 2;
+      if (yPos + F.body <= rule2Y) { ctx.fillText(optText, padX, yPos, bodyW); yPos += optLineH; }
+      if (yPos + F.body <= rule2Y) { ctx.fillText(tops, padX, yPos, bodyW); }
+
+      ctx.fillRect(padX, rule2Y, width - padX * 2, 2);
+      ctx.font = `bold ${F.total}px sans-serif`;
+      const footerBaseline = rule2Y + Math.max(4, Math.round((height - rule2Y - F.totalVal) / 2));
+      ctx.fillText(`TỔNG (${geom.paperKey || '50x30'}):`, padX, footerBaseline);
+      ctx.font = `bold ${F.totalVal}px sans-serif`;
       const priceText = formatVnd(Number((order && order.totalAmount) || 0));
       const priceW = ctx.measureText(priceText).width;
-      ctx.fillText(priceText, Math.max(0, width - priceW - 2), Math.max(22, height - 18));
+      ctx.fillText(priceText, Math.max(padX, width - priceW - padX), rule2Y + 3);
 
       const img = ctx.getImageData(0, 0, width, height);
       const px = img.data;
@@ -5209,7 +5618,7 @@
         return px[idx + 3] > 128 && lum < 168;
       };
 
-      const cmdUpper = String(command || 'ESCPOS').toUpperCase();
+      const cmdUpper = String(command || 'TSPL').toUpperCase();
       let packetBytes;
       if (cmdUpper === 'TSPL') {
         const byteW = Math.ceil(width / 8);
@@ -5221,15 +5630,26 @@
               const x = bx * 8 + bit;
               if (x < width && isBlack(x, y)) b |= (1 << (7 - bit));
             }
-            bitmap[y * byteW + bx] = b ^ 0xff;
+            // TSPL raster polarity differs between printer clones. Canvas uses bit 1
+            // = black; ANTECH needs the inverted form, but expose the flag so a
+            // printer that outputs blank labels can be flipped from settings.
+            bitmap[y * byteW + bx] = state.printer.tsplInvert === false ? b : (b ^ 0xff);
           }
         }
         const enc = new TextEncoder();
+        // TSPL coordinates are relative to the LABEL origin (not the 80mm head),
+        // so center the content block inside the label instead of
+        // applying the ESC/POS head-relative left offset (which pushed content off-label).
+        const labelWidthMm = geom.widthMm || (geom.preset && geom.preset.widthMm) || 50;
+        const labelHeightMm = geom.heightMm || (geom.preset && geom.preset.heightMm) || 30;
+        const bmpX = Math.max(0, Math.floor((Math.round(labelWidthMm * dotsPerMm) - width) / 2));
+        const bmpY = Math.max(0, Math.floor((Math.round(labelHeightMm * dotsPerMm) - height) / 2));
         const head = enc.encode(
-          `SIZE ${geom.widthMm} mm,${geom.heightMm} mm\r\n` +
+          `SIZE ${labelWidthMm} mm,${labelHeightMm} mm\r\n` +
           `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\n` +
-          `DIRECTION 1\r\nCLS\r\n` +
-          `BITMAP ${offsetDots},0,${byteW},${height},0,`
+          (geom.preset.isLabel && geom.gapMm > 0 ? 'SET TEAR ON\r\n' : '') +
+          `DIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\n` +
+          `BITMAP ${bmpX},${bmpY},${byteW},${height},0,`
         );
         const tail = enc.encode('\r\nPRINT 1,1\r\n');
         packetBytes = new Uint8Array(head.length + bitmap.length + tail.length);
@@ -5280,39 +5700,6 @@
         byteCount: packetBytes.length,
         previewDataUrl: canvas.toDataURL('image/png'),
       };
-    }
-
-    function buildClientFeedPacket(geom, command = 'ESCPOS') {
-      const cmdUpper = String(command || 'ESCPOS').toUpperCase();
-      if (cmdUpper === 'TSPL') {
-        const enc = new TextEncoder();
-        return enc.encode(
-          `SIZE ${geom.widthMm} mm,${geom.heightMm} mm\r\n` +
-          `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\nFORMFEED\r\n`
-        );
-      }
-      const dotsPerMm = geom.dotsPerMm || 8;
-      const contentH = Math.round((geom.contentHMm || 14) * dotsPerMm);
-      const feedDots = Math.round((geom.feedMm || 18) * dotsPerMm);
-      const defFeedDots = Math.round((geom.defaultFeedMm || 18) * dotsPerMm);
-      const out = [0x1b, 0x40];
-      if (geom.isLabel) {
-        out.push(0x1d, 0x0c);
-        let rem = !geom.useDefaultFeed ? Math.max(0, feedDots - defFeedDots) : 0;
-        while (rem > 0) {
-          const step = Math.min(255, rem);
-          out.push(0x1b, 0x4a, step);
-          rem -= step;
-        }
-      } else {
-        let rem = contentH + feedDots;
-        while (rem > 0) {
-          const step = Math.min(255, rem);
-          out.push(0x1b, 0x4a, step);
-          rem -= step;
-        }
-      }
-      return new Uint8Array(out);
     }
 
     let _printerStatusSeq = 0;
@@ -5451,7 +5838,7 @@
         p.lastStatus = validIp
           ? (p.iosPrintMethod === 'AIRPRINT'
             ? `Sẵn sàng in qua AirPrint iOS (${cleanIp})`
-            : `Sẵn sàng in thẳng TCP :9100 qua Shortcut "${p.iosShortcutName || 'POSPrint'}" -> ${cleanIp}:${p.lanPort || 9100}`)
+            : `Sẵn sàng in thẳng TCP :9100 qua Shortcut "${p.iosShortcutName || 'POSprint'}" -> ${cleanIp}:${p.lanPort || 9100}`)
           : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in trực tiếp từ iPhone';
         updatePrinterPillDom();
         if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
@@ -5466,11 +5853,10 @@
         p.connected = validIp;
         p.tcpConnected = validIp;
         p.usbConnected = false;
-        p.lastStatus = validIp
-          ? (p.androidWebMethod === 'SYSTEM_PRINT'
-            ? `Sẵn sàng in qua hộp thoại In Android (${cleanIp})`
-            : `Sẵn sàng in thẳng TCP :9100 từ trình duyệt qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`)
-          : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in từ trình duyệt Android';
+        const androidLabel = p.androidWebMethod === 'SYSTEM_PRINT'
+          ? `Sẵn sàng in qua hộp thoại In Android (${cleanIp})`
+          : `Sẵn sàng in thẳng TCP :9100 qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`;
+        p.lastStatus = validIp ? androidLabel : 'Nhập địa chỉ IP máy in (VD: 192.168.1.111) để in từ trình duyệt Android';
         updatePrinterPillDom();
         if (refreshDialog && document.getElementById('editDialogOverlay')?.classList.contains('open')) {
           renderPrinterDialogContent();
@@ -5528,7 +5914,7 @@
         return false;
       }
 
-      const command = forceCommand || p.command || 'ESCPOS';
+      const command = forceCommand || (p.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL');
       const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
 
       if (mode === 'USB') {
@@ -5595,6 +5981,7 @@
               command,
               paperSize: p.paperSize,
               customSpecs: p.customSpecs,
+              tsplInvert: p.tsplInvert !== false,
               orders: records,
               rawBase64: uint8ArrayToBase64(combined),
               isTest: false,
@@ -5664,21 +6051,17 @@
           if (!silent) showSnackbar('Hãy nhập IP máy in Wi-Fi (VD: 192.168.1.111) trước khi in');
           return false;
         }
-        const packets = [];
-        for (let idx = 0; idx < records.length; idx++) {
-          const rendered = renderClientTicketAndPacket(records[idx], geom, command, idx + 1, records.length);
-          const enc = atob(rendered.base64);
-          const arr = new Uint8Array(enc.length);
-          for (let i = 0; i < enc.length; i++) arr[i] = enc.charCodeAt(i);
-          packets.push(arr);
+        const { combined } = buildCombinedRawBase64(records, geom, command);
+        try {
+          await triggerIosShortcutPrint(cleanIp, parseInt(p.lanPort, 10) || 9100, combined, p.iosShortcutName);
+          p.lastStatus = 'Đã chép lệnh in và yêu cầu mở Phím tắt iPhone.';
+          updatePrinterPillDom();
+          return true;
+        } catch (err) {
+          p.lastStatus = `Không mở được luồng in iPhone: ${err.message || err}`;
+          showSnackbar(p.lastStatus);
+          return false;
         }
-        const combined = concatUint8Arrays(packets);
-        triggerIosShortcutPrint(cleanIp, parseInt(p.lanPort, 10) || 9100, combined, p.iosShortcutName);
-        p.lastBytes = combined.length;
-        p.lastStatus = `Đã gửi ${combined.length} bytes tới Shortcut "${p.iosShortcutName || 'POSPrint'}" -> ${cleanIp}:${p.lanPort || 9100}`;
-        updatePrinterPillDom();
-        showSnackbar(`Đã chuyển ${records.length} tem sang Shortcut iPhone -> ${cleanIp}`);
-        return true;
       }
 
       if (IS_ANDROID_WEB) {
@@ -5694,9 +6077,10 @@
           return false;
         }
         const { combined } = buildCombinedRawBase64(records, geom, command);
-        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, combined);
+        const port = parseInt(p.lanPort, 10) || 9100;
+        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, port, combined);
         p.lastBytes = combined.length;
-        p.lastStatus = `Đã chuyển ${combined.length} bytes qua POS_Ban_Nuoc.apk -> ${cleanIp}:${p.lanPort || 9100}`;
+        p.lastStatus = `Đã chuyển ${combined.length} bytes qua POS_Ban_Nuoc.apk -> ${cleanIp}:${port}`;
         updatePrinterPillDom();
         showSnackbar(`Đã gửi lệnh in qua POS_Ban_Nuoc.apk -> ${cleanIp}`);
         return true;
@@ -5714,6 +6098,7 @@
             command,
             paperSize: p.paperSize,
             customSpecs: p.customSpecs,
+            tsplInvert: p.tsplInvert !== false,
             orders: records,
             rawBase64,
             isTest: false,
@@ -5747,108 +6132,6 @@
       const rec = state.salesRecords.find((r) => r.id === recordId);
       if (!rec) return;
       printOrderRecords([rec], false);
-    }
-
-    async function feedOneLabel() {
-      const p = state.printer;
-      const mode = normalizeDeviceConnectionMode(p.connectionMode);
-      if (mode === 'NONE') {
-        showSnackbar('Thiết bị đang ở chế độ Không in.');
-        return;
-      }
-      const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
-      const pkt = buildClientFeedPacket(geom, p.command);
-
-      if (mode === 'USB') {
-        if (hasNativeAndroidUsb()) {
-          try {
-            const resObj = JSON.parse(window.AndroidPosNative.sendRawUsbBase64(uint8ArrayToBase64(pkt), 3000) || '{}');
-            if (!resObj.ok) throw new Error(resObj.error || 'Lỗi đẩy giấy USB OTG');
-            p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} qua USB OTG`;
-            if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
-            showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
-            return;
-          } catch (err) {
-            showSnackbar(`Lỗi đẩy giấy USB: ${err.message || err}`);
-            return;
-          }
-        }
-        const usbDev = await getAuthorizedWebUsbDevice();
-        if (usbDev) {
-          try {
-            await sendWebUsbBytes(pkt);
-            p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} qua WebUSB`;
-            if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
-            showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
-            return;
-          } catch (err) {
-            showSnackbar(`Lỗi đẩy giấy WebUSB: ${err.message || err}`);
-            return;
-          }
-        }
-      }
-
-      if (mode === 'LAN_DIRECT' && hasNativeAndroidPrinter()) {
-        try {
-          const b64 = uint8ArrayToBase64(pkt);
-          const resObj = JSON.parse(
-            window.AndroidPosNative.sendRawTcpBase64((p.lanIp || '').trim(), parseInt(p.lanPort, 10) || 9100, b64, 3000) || '{}'
-          );
-          if (!resObj.ok) throw new Error(resObj.error || 'Lỗi đẩy giấy TCP');
-          p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} (${resObj.bytesWritten || pkt.length} bytes)`;
-          if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
-          showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
-          return;
-        } catch (err) {
-          showSnackbar(`Lỗi đẩy giấy: ${err.message || err}`);
-          return;
-        }
-      }
-
-      if (mode === 'LAN_DIRECT' && IS_IOS_DEVICE && p.iosPrintMethod !== 'AIRPRINT') {
-        const cleanIp = String(p.lanIp || '').trim();
-        if (!isValidIpv4(cleanIp)) {
-          showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
-          return;
-        }
-        triggerIosShortcutPrint(cleanIp, parseInt(p.lanPort, 10) || 9100, pkt, p.iosShortcutName);
-        return;
-      }
-
-      if (mode === 'LAN_DIRECT' && IS_ANDROID_WEB && p.androidWebMethod !== 'SYSTEM_PRINT') {
-        const cleanIp = String(p.lanIp || '').trim();
-        if (!isValidIpv4(cleanIp)) {
-          showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
-          return;
-        }
-        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, pkt);
-        return;
-      }
-
-      try {
-        const { res } = await fetchLocalLoopbackHelper('/api/printer/feed', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            connectionMode: mode,
-            lanIp: p.lanIp,
-            lanPort: p.lanPort,
-            command: p.command,
-            paperSize: p.paperSize,
-            customSpecs: p.customSpecs,
-            rawBase64: uint8ArrayToBase64(pkt),
-          }),
-        }, 4000);
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        p.lastStatus = `Đã đẩy 1 bước giấy ${data.paperSize} (${data.bytesWritten} bytes)`;
-        if (document.getElementById('editDialogOverlay').classList.contains('open')) {
-          renderPrinterDialogContent();
-        }
-        showSnackbar(`Đã đẩy 1 tem ${data.paperSize} để căn mép`);
-      } catch (err) {
-        showSnackbar(`Chưa đẩy giấy được trực tiếp trên trình duyệt: ${(err && err.message) || err}`);
-      }
     }
 
     async function testPrint50x30(cmd) {
@@ -5963,6 +6246,70 @@
       if (isNaN(p) || p <= 0 || p > 65535) return;
       state.printer.lanPort = p;
       savePrinterConfig();
+    }
+
+    // Single big button for non-technical staff (iOS): check the network, then send
+    // one test label. Every failure is translated into one plain Vietnamese sentence
+    // with the next action, never a raw error code.
+    async function runIosOneTapPrint() {
+      const btn = document.getElementById('btnIosPrintOneTap');
+      const hint = document.getElementById('iosOneTapHint');
+      const say = (msg, color) => {
+        if (!hint) return;
+        hint.innerHTML = msg;
+        hint.style.color = color || 'var(--text-muted)';
+      };
+      const ip = String(state.printer.lanIp || '').trim();
+      if (!isValidIpv4(ip)) {
+        say('Chưa có địa chỉ máy in. Nhờ quản lý nhập IP máy in (dạng 192.168.1.111) rồi bấm lại.', '#b3261e');
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        say('Đang kiểm tra mạng...', 'var(--text-main)');
+        const ips = await detectLocalIps();
+        const subnet = ip.split('.').slice(0, 3).join('.');
+        const sameSubnet = ips.some((x) => x.split('.').slice(0, 3).join('.') === subnet);
+        if (ips.length && !sameSubnet) {
+          say(`Điện thoại (${ips[0]}) không cùng mạng với máy in (${ip}). Nhờ quản lý đổi sang Wi-Fi của cửa hàng rồi bấm lại.`, '#b3261e');
+          return;
+        }
+
+        say('Đang gửi tem thử tới máy in...', 'var(--text-main)');
+        const geom = computeDefaultGeometry(state.printer.paperSize, state.printer.customSpecs);
+        const testOrder = {
+          drinkName: 'TEM THU',
+          size: 'M',
+          sugarLevel: '100%',
+          iceLevel: 'Không đá',
+          toppings: [],
+          quantity: 1,
+          totalAmount: 0,
+          customerName: 'KIỂM TRA',
+          paymentMethod: 'CASH',
+          createdAt: new Date().toISOString(),
+        };
+        const rendered = renderClientTicketAndPacket(testOrder, geom, state.printer.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL');
+        const bin = atob(rendered.base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+        await triggerIosShortcutPrint(ip, parseInt(state.printer.lanPort, 10) || 9100, bytes, state.printer.iosShortcutName);
+        state.printer.lastStatus = `Đã gửi tem thử tới ${ip}`;
+        updatePrinterPillDom();
+        say('Đã gửi tem thử. Nếu máy in nhả tem là kết nối thành công — từ giờ bấm In là in được.', '#1b5e20');
+      } catch (err) {
+        const m = String((err && err.message) || err);
+        if (/clipboard|not allowed|denied|permission/i.test(m)) {
+          say('iPhone đang chặn đọc bảng nhớ tạm. Vào Cài đặt → Phím tắt → bật "Cho phép chia sẻ bảng nhớ tạm" rồi bấm lại.', '#b3261e');
+        } else if (/not found|could not|không tìm thấy/i.test(m)) {
+          say(`Không tìm thấy Phím tắt tên "${state.printer.iosShortcutName || 'POSprint'}". Nhờ quản lý kiểm tra mục Cài đặt lần đầu.`, '#b3261e');
+        } else {
+          say(`Chưa in được: ${m}. Nhờ quản lý kiểm tra máy in đang bật và cùng Wi-Fi.`, '#b3261e');
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function testAndSavePrinterConnection() {
@@ -6081,7 +6428,7 @@
     }
 
     function setPrinterCommand(cmd) {
-      state.printer.command = cmd === 'TSPL' ? 'TSPL' : 'ESCPOS';
+      state.printer.command = cmd === 'ESCPOS' ? 'ESCPOS' : 'TSPL';
       savePrinterConfig();
       renderPrinterDialogContent();
     }
@@ -6168,11 +6515,11 @@
           <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:6px">
             <div>
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Địa chỉ IP máy in</div>
-              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanIp" value="${escapeHtml(p.lanIp || '')}" placeholder="VD: 192.168.1.111" onchange="setPrinterLanIp(this.value)" />
+              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanIp" value="${escapeHtml(p.lanIp || '')}" placeholder="VD: 192.168.1.111" oninput="setPrinterLanIp(this.value)" onchange="setPrinterLanIp(this.value)" />
             </div>
             <div>
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Cổng (Port)</div>
-              <input type="number" min="1" max="65535" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanPort" value="${p.lanPort || 9100}" onchange="setPrinterLanPort(this.value)" />
+              <input type="number" min="1" max="65535" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanPort" value="${p.lanPort || 9100}" oninput="setPrinterLanPort(this.value)" onchange="setPrinterLanPort(this.value)" />
             </div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:7px">
@@ -6182,38 +6529,45 @@
             `).join('')}
           </div>
           ${IS_IOS_DEVICE ? `
-            <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
-              <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:4px">Phương thức in trên iPhone / iPad:</div>
-              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
-                <button type="button" class="chip ${p.iosPrintMethod !== 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('SHORTCUT')">Shortcut TCP :9100</button>
-                <button type="button" class="chip ${p.iosPrintMethod === 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('AIRPRINT')">AirPrint iOS</button>
+            <div style="padding:9px 10px;border-radius:10px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
+              <button type="button" id="btnIosPrintOneTap" class="btn-primary" style="width:100%;justify-content:center;gap:8px;padding:14px 12px;font-size:15px;font-weight:800" onclick="runIosOneTapPrint()">
+                <span class="material-symbols-rounded" style="font-size:22px">print</span>
+                Kết nối &amp; In thử 1 tem
+              </button>
+              <div id="iosOneTapHint" style="font-size:11.5px;color:var(--text-muted);line-height:1.45;margin-top:7px">
+                Bấm nút trên để in thử. Lần đầu iPhone sẽ hỏi 2 lần: cho phép đọc <strong>bảng nhớ tạm</strong> và cho phép <strong>mạng cục bộ</strong> — chọn <strong>Cho phép</strong> cả hai.<br/><span style="color:#b3261e">Safari luôn hỏi “Mở trong Phím tắt?” — bấm <strong>Mở</strong>, sau khi in xong app tự quay về POS.</span>
               </div>
-              ${p.iosPrintMethod !== 'AIRPRINT' ? `
-                <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px">
-                  <span style="font-size:10.5px;color:var(--text-muted);white-space:nowrap">Tên Shortcut:</span>
-                  <input type="text" class="input-field" style="padding:4px 7px;font-size:11.5px" value="${escapeHtml(p.iosShortcutName || 'POSPrint')}" onchange="setIosShortcutName(this.value)" />
+              <details style="margin-top:8px">
+                <summary style="font-size:11px;color:var(--primary-dark);font-weight:700;cursor:pointer">Cài đặt lần đầu (cần làm 1 lần)</summary>
+                <div style="margin-top:8px">
+                  <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+                    <span style="font-size:10.5px;color:var(--text-muted);white-space:nowrap">Tên Phím tắt:</span>
+                    <input type="text" class="input-field" style="padding:4px 7px;font-size:11.5px" value="${escapeHtml(p.iosShortcutName || 'POSprint')}" onchange="setIosShortcutName(this.value)" />
+                  </div>
+                  <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
+                    <button type="button" class="chip ${p.iosPrintMethod !== 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('SHORTCUT')">Shortcut TCP :9100</button>
+                    <button type="button" class="chip ${p.iosPrintMethod === 'AIRPRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setIosPrintMethod('AIRPRINT')">AirPrint iOS</button>
+                  </div>
+                  <button type="button" class="btn-outlined" style="width:100%;justify-content:center;padding:7px 8px;font-size:11.5px" onclick="openIosShortcutGuideDialog()">
+                    Xem hướng dẫn cài Phím tắt (3 tác vụ)
+                  </button>
                 </div>
-                <button type="button" class="btn-outlined" style="width:100%;justify-content:center;padding:5px 8px;font-size:11px" onclick="openIosShortcutGuideDialog()">
-                  Hướng dẫn cài Shortcut iPhone in :9100 (30 giây)
-                </button>
-              ` : `
-                <div style="font-size:10.5px;color:var(--text-muted)">Dùng hộp thoại In hệ thống của iOS (AirPrint) căn đúng kích thước tem.</div>
-              `}
+              </details>
             </div>
           ` : (IS_ANDROID_WEB ? `
             <div style="padding:7px 8px;border-radius:9px;background:#fff;border:1px solid var(--border);margin-bottom:7px">
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:4px">Phương thức in từ trình duyệt Android:</div>
-              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;margin:0 0 6px">
-                <button type="button" class="chip ${p.androidWebMethod !== 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('APK_BRIDGE')">Gọi APK in :9100</button>
+              <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0 0 6px">
+                <button type="button" class="chip ${p.androidWebMethod === 'APK_BRIDGE' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('APK_BRIDGE')">Gọi APK in :9100</button>
                 <button type="button" class="chip ${p.androidWebMethod === 'SYSTEM_PRINT' ? 'selected' : ''}" style="font-size:10.5px;padding:5px 4px" onclick="setAndroidWebMethod('SYSTEM_PRINT')">Hộp thoại In Android</button>
               </div>
-              ${p.androidWebMethod !== 'SYSTEM_PRINT' ? `
+              ${(p.androidWebMethod === 'APK_BRIDGE' ? `
                 <a href="POS_Ban_Nuoc.apk" download="POS_Ban_Nuoc.apk" class="btn-outlined" style="width:100%;justify-content:center;padding:6px 8px;font-size:11px;text-decoration:none">
-                  Tải POS_Ban_Nuoc.apk (Cài 1 lần để Chrome/Ẩn danh in thẳng :9100)
+                  Tải POS_Ban_Nuoc.apk (In thẳng :9100, không cần PC)
                 </a>
               ` : `
                 <div style="font-size:10.5px;color:var(--text-muted)">Dùng trình in của hệ thống Android căn đúng khổ tem.</div>
-              `}
+              `)}
             </div>
           ` : `
             <div style="margin-bottom:7px">
@@ -6231,6 +6585,11 @@
               ` : ''}
             </div>
           `)}
+          <button type="button" class="btn-outlined" style="width:100%;justify-content:center;gap:6px;padding:6px 10px;font-size:11.5px;margin-bottom:6px" onclick="runNetworkDiagnostics()">
+            <span class="material-symbols-rounded" style="font-size:15px">network_check</span>
+            Kiểm tra thiết bị có cùng mạng với máy in
+          </button>
+          <div id="posNetDiagBox" style="display:none;font-size:11px;line-height:1.45;background:#fff;border:1px solid var(--border);border-radius:8px;padding:7px 9px;margin-bottom:6px"></div>
           <button type="button" id="btnTestLanConn" class="btn-tonal" style="width:100%;justify-content:center;gap:6px;padding:7px 10px;font-size:12px" onclick="testAndSavePrinterConnection()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             Kiểm tra &amp; Lưu kết nối Wi-Fi :9100
@@ -6263,7 +6622,7 @@
             paymentMethod: state.currentPaymentMethod || 'CASH',
             createdAt: new Date().toISOString(),
           };
-          previewUrl = renderClientTicketAndPacket(sampleOrder, geom, p.command || 'ESCPOS').previewDataUrl;
+          previewUrl = renderClientTicketAndPacket(sampleOrder, geom, p.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL').previewDataUrl;
         } catch (_) {}
       }
 
@@ -6353,8 +6712,8 @@
       document.getElementById('editDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
           <div>
-            <h3 style="font-size:15.5px;font-weight:800">Cài Đặt Máy In (Riêng Thiết Bị Này)</h3>
-            <div style="font-size:10.5px;color:var(--text-muted)">Lưu độc lập trên máy này • Không đồng bộ sang máy hay tài khoản khác</div>
+            <h3 style="font-size:15.5px;font-weight:800">Cài Đặt Máy In (@${escapeHtml(getActiveAccountKey())})</h3>
+            <div style="font-size:10.5px;color:var(--text-muted)">Tự động lưu &amp; đồng bộ riêng theo tài khoản @${escapeHtml(getActiveAccountKey())} • Không ảnh hưởng tài khoản khác</div>
           </div>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeEditDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
@@ -6385,6 +6744,12 @@
           <div id="printerFeedExplain" style="font-size:10.3px;color:var(--text-muted);margin-top:4px;line-height:1.35">
             Bước đẩy (${geom.feedMm} mm${geom.preset.isLabel ? ` = lề dưới ${geom.bottomMarginMm} mm + Gap ${geom.gapMm} mm • GS FF` : ''}): Quãng đường motor kéo giấy tiến thêm sau khi in xong mỗi tem để đi qua khe hở giữa 2 tem (Gap) và đưa đường rãnh xé ra đúng mép dao cắt.
           </div>
+          ${geom.specsActive ? `
+            <div style="margin-top:6px;padding:7px 8px;border-radius:9px;background:#fff8e1;border:1px solid #ffb74d;font-size:10.8px;line-height:1.4;color:#6d4c00">
+              <strong>Thông số này đang được chỉnh tay</strong> (khác chuẩn 44 × 24 mm). Nếu tem in ra lệch hoặc sai cỡ, bấm nút bên dưới để về chuẩn của máy ANTECH.
+              <button type="button" class="btn-outlined" style="width:100%;justify-content:center;margin-top:5px;padding:5px 8px;font-size:11px" onclick="resetPrinterSpecsToDefault()">Đặt lại thông số máy in về chuẩn</button>
+            </div>
+          ` : ''}
           ${p.lastStatus ? `<div style="font-size:11px;margin-top:5px;font-weight:700;color:var(--primary-dark)">${escapeHtml(p.lastStatus)}</div>` : ''}
           ${(mode !== 'NONE' && !p.connected && !IS_NATIVE_APK && !IS_IOS_DEVICE && !IS_ANDROID_WEB) ? `
             <div id="browserPermissionGuideBox" style="margin-top:7px;padding:7px 8px;border-radius:9px;background:#fff;border:1px dashed #ffb74d;display:flex;flex-direction:column;gap:5px">
@@ -6431,6 +6796,12 @@
             <button type="button" class="chip ${p.command === 'ESCPOS' ? 'selected' : ''}" onclick="setPrinterCommand('ESCPOS')">ESC/POS (Theo tem)</button>
             <button type="button" class="chip ${p.command === 'TSPL' ? 'selected' : ''}" onclick="setPrinterCommand('TSPL')">TSPL (Tem decal)</button>
           </div>
+          ${p.command === 'TSPL' ? `
+            <label style="display:flex;align-items:flex-start;gap:7px;margin-top:8px;font-size:11.5px;line-height:1.35;cursor:pointer;padding:7px 8px;border:1px solid var(--border);border-radius:9px;background:#fff">
+              <input type="checkbox" ${p.tsplInvert !== false ? 'checked' : ''} onchange="setTsplInvert(this.checked)" style="margin-top:2px" />
+              <span><strong>Đảo bit TSPL</strong> (bật mặc định). Nếu tem in ra <strong>trắng trơn</strong>, bỏ chọn ô này rồi in lại; nếu tem ra <strong>đen kịt</strong>, bật lại.</span>
+            </label>
+          ` : ''}
         </div>
 
         <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:9px;cursor:pointer">
@@ -6438,20 +6809,16 @@
           Tự động in ngay khi bấm Lưu đơn
         </label>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
-          <button type="button" class="btn-primary" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('ESCPOS')">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:9px">
+          <button type="button" id="btnTestPrintEscpos" class="${p.command === 'ESCPOS' ? 'btn-primary' : 'btn-outlined'}" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('ESCPOS')">
             <span class="material-symbols-rounded" style="font-size:16px">print</span>
             In Test ESC/POS
           </button>
-          <button type="button" class="btn-outlined" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('TSPL')">
+          <button type="button" id="btnTestPrintTspl" class="${p.command !== 'ESCPOS' ? 'btn-primary' : 'btn-outlined'}" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('TSPL')">
             <span class="material-symbols-rounded" style="font-size:16px">print</span>
             In Test TSPL
           </button>
         </div>
-        <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 10px;margin-bottom:9px" onclick="feedOneLabel()">
-          <span class="material-symbols-rounded" style="font-size:16px">swap_horiz</span>
-          Đẩy 1 tem / Căn mép (${escapeHtml(p.paperSize)})
-        </button>
 
         ${isAdmin() ? `
           <div style="padding:7px 10px;border-radius:10px;margin-bottom:9px;background:#e8f6f4;border:1px solid #b2dfdb;font-size:11px;color:var(--primary-dark);line-height:1.45">
@@ -6497,9 +6864,20 @@
           </div>
         ` : ''}
 
+        ${IS_IN_APP_BROWSER ? `
+          <div style="background:#fff3e0;border:1px solid #ff9800;border-radius:10px;padding:9px;margin-bottom:8px;font-size:11.5px;line-height:1.4;color:#8a4b00">
+            <strong>Bạn đang mở trong Zalo/Facebook.</strong> Trình duyệt trong app chặn việc gửi dữ liệu sang app in, nên <strong>không thể in</strong>.
+            <button type="button" class="btn-primary" style="width:100%;justify-content:center;margin-top:6px;padding:7px 10px;font-size:12px" onclick="openInChrome()">Mở bằng Chrome để in</button>
+          </div>
+        ` : ''}
         <div style="background:#f8fbfa;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center">
-          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước bản in bitmap (${escapeHtml(p.paperSize)})</div>
-          ${previewUrl ? `<img src="${previewUrl}" alt="Mẫu tem in" style="max-width:100%;height:auto;border:1px dashed #b0c4c0;background:#fff" />` : '<div style="font-size:11px;color:var(--text-muted)">Không tạo được ảnh xem trước</div>'}
+          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:5px">Xem trước tem ${escapeHtml(p.paperSize)} — vùng in ${geom.contentWMm} x ${geom.contentHMm} mm</div>
+          ${previewUrl ? `
+            <div style="position:relative;width:100%;max-width:280px;margin:0 auto;aspect-ratio:${geom.widthMm}/${geom.heightMm};border:1px dashed #90a4ae;background:#fff">
+              <img src="${previewUrl}" alt="Mẫu tem in" style="position:absolute;left:${((geom.widthMm - geom.contentWMm) / 2 / geom.widthMm * 100).toFixed(2)}%;top:${((geom.heightMm - geom.contentHMm) / 2 / geom.heightMm * 100).toFixed(2)}%;width:${(geom.contentWMm / geom.widthMm * 100).toFixed(2)}%;height:${(geom.contentHMm / geom.heightMm * 100).toFixed(2)}%;image-rendering:pixelated" />
+            </div>
+            <div style="font-size:10px;color:var(--text-muted);margin-top:4px">Tem ${geom.widthMm} x ${geom.heightMm} mm · nội dung canh giữa</div>
+          ` : '<div style="font-size:11px;color:var(--text-muted)">Không tạo được ảnh xem trước</div>'}
         </div>`;
     }
 
@@ -6712,7 +7090,10 @@
     (async function bootSync() {
       await discoverRemoteBridgeUrl();
       await syncFullDatabaseWithServer({ initial: true });
-      if (!state.currentUser) {
+      if (state.currentUser && state.currentUser.username) {
+        await fetchAccountSettingsFromServer(state.currentUser.username);
+        applyAccountPrinterToState(state.currentUser.username);
+      } else {
         await fetchAccountSettingsFromServer('');
       }
       checkPrinterStatus(false);
