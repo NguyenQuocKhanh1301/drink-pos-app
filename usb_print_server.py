@@ -6,7 +6,7 @@ Supports standard label & receipt paper sizes (50x30, 40x30, 50x40, 35x22, K58, 
 Exposes:
   - GET  /api/printer/status
   - POST /api/printer/print
-  - POST /api/printer/feed
+  - POST /api/printer/raw
   - GET  /api/account/settings
   - POST /api/account/settings
   - GET  /api/db/sync
@@ -49,12 +49,16 @@ GDRIVE_SYNC_LOCK = threading.Lock()
 _SUBPROCESS_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
 
 DEFAULT_PRINTER_SETTINGS = {
-    'connectionMode': 'LAN_DIRECT',
+    'connectionMode': 'NONE',
     'lanIp': '192.168.1.111',
     'lanPort': 9100,
+    'iosPrintMethod': 'SHORTCUT',
+    'iosShortcutName': 'POSprint',
+    'androidWebMethod': 'APK_BRIDGE',
     'autoPrint': True,
-    'command': 'ESCPOS',
+    'command': 'TSPL',
     'paperSize': '50x30',
+    'tsplInvert': True,
     'customSpecs': None,
 }
 
@@ -881,33 +885,45 @@ def normalize_printer_settings(raw, fallback=None):
     if not isinstance(raw, dict):
         return base
 
-    mode = str(raw.get('connectionMode') or base['connectionMode']).upper()
-    if mode not in ('USB', 'LAN_BRIDGE', 'LAN_DIRECT'):
-        mode = base['connectionMode']
+    mode = str(raw.get('connectionMode') or base.get('connectionMode', 'NONE')).upper()
+    if mode == 'LAN_BRIDGE':
+        mode = 'LAN_DIRECT'
+    if mode not in ('NONE', 'USB', 'LAN_DIRECT'):
+        mode = base.get('connectionMode', 'NONE')
 
-    lan_ip = str(raw.get('lanIp') if raw.get('lanIp') is not None else base['lanIp']).strip()
+    lan_ip = str(raw.get('lanIp') if raw.get('lanIp') is not None else base.get('lanIp', '192.168.1.111')).strip()
     if not lan_ip:
-        lan_ip = '192.168.1.111' if mode == 'LAN_DIRECT' else '192.168.1.86'
+        lan_ip = '192.168.1.111'
 
-    default_port = 9100 if mode == 'LAN_DIRECT' else PORT
+    default_port = 9100
     try:
-        lan_port = int(raw.get('lanPort') if raw.get('lanPort') is not None else default_port)
-        if lan_port <= 0 or lan_port > 65535:
+        raw_port = raw.get('lanPort') if raw.get('lanPort') is not None else base.get('lanPort', default_port)
+        lan_port = int(raw_port)
+        if lan_port <= 0 or lan_port > 65535 or lan_port == PORT:
             lan_port = default_port
     except (TypeError, ValueError):
         lan_port = default_port
 
-    cmd = str(raw.get('command') or base['command']).upper()
-    if cmd not in ('ESCPOS', 'TSPL'):
-        cmd = 'ESCPOS'
+    ios_method = str(raw.get('iosPrintMethod') or base.get('iosPrintMethod', 'SHORTCUT')).upper()
+    ios_print_method = 'AIRPRINT' if ios_method == 'AIRPRINT' else 'SHORTCUT'
+    ios_shortcut_name = str(raw.get('iosShortcutName') or base.get('iosShortcutName') or 'POSprint').strip() or 'POSprint'
 
-    paper_size = str(raw.get('paperSize') or base['paperSize'])
+    android_raw = str(raw.get('androidWebMethod') or base.get('androidWebMethod', 'APK_BRIDGE')).upper()
+    android_web_method = 'SYSTEM_PRINT' if android_raw == 'SYSTEM_PRINT' else 'APK_BRIDGE'
+
+    cmd = str(raw.get('command') or base.get('command', 'TSPL')).upper()
+    if cmd not in ('ESCPOS', 'TSPL'):
+        cmd = 'TSPL'
+
+    paper_size = str(raw.get('paperSize') or base.get('paperSize', '50x30'))
     if paper_size not in PAPER_PRESETS:
         paper_size = '50x30'
 
     auto_print = raw.get('autoPrint')
     if auto_print is None:
-        auto_print = base['autoPrint']
+        auto_print = base.get('autoPrint', True)
+
+    tspl_invert = (raw.get('tsplInvert') is not False) if ('tsplInvert' in raw and raw.get('tsplInvert') is not None) else bool(base.get('tsplInvert', True))
 
     custom_specs = raw.get('customSpecs')
     if not (isinstance(custom_specs, dict) and custom_specs.get('schemaVersion') == SPEC_SCHEMA_VERSION):
@@ -917,9 +933,13 @@ def normalize_printer_settings(raw, fallback=None):
         'connectionMode': mode,
         'lanIp': lan_ip,
         'lanPort': lan_port,
+        'iosPrintMethod': ios_print_method,
+        'iosShortcutName': ios_shortcut_name,
+        'androidWebMethod': android_web_method,
         'autoPrint': bool(auto_print),
         'command': cmd,
         'paperSize': paper_size,
+        'tsplInvert': bool(tspl_invert),
         'customSpecs': custom_specs,
     }
 
@@ -992,11 +1012,11 @@ def _load_account_settings_store_locked():
                 continue
             printer_raw = entry.get('printer') if isinstance(entry, dict) else entry
             accounts[clean_u] = {
-                'printer': normalize_printer_settings(printer_raw, default_printer),
+                'printer': normalize_printer_settings(printer_raw, DEFAULT_PRINTER_SETTINGS),
                 'updatedAt': str(entry.get('updatedAt') or '') if isinstance(entry, dict) else '',
             }
     if 'admin' not in accounts:
-        accounts['admin'] = {'printer': dict(default_printer), 'updatedAt': now_iso}
+        accounts['admin'] = {'printer': dict(DEFAULT_PRINTER_SETTINGS), 'updatedAt': now_iso}
 
     users = _normalize_users_list(loaded.get('users')) or []
     return {
@@ -1084,6 +1104,34 @@ def _save_wifi_bridge_config(port=PORT, gdrive_override=None):
     return payload
 
 
+def _merge_accounts_into_store(acct_store, incoming_accounts, force=False):
+    """Merge per-account printer settings by updatedAt timestamp without cross-account leakage."""
+    if not isinstance(incoming_accounts, dict):
+        return False
+    accounts = acct_store.get('accounts')
+    if not isinstance(accounts, dict):
+        accounts = {}
+    changed = False
+    for uname, entry in incoming_accounts.items():
+        clean_u = str(uname or '').strip().lower()
+        if not clean_u or not isinstance(entry, dict):
+            continue
+        raw_printer = entry.get('printer') if isinstance(entry.get('printer'), dict) else entry
+        in_ts = str(entry.get('updatedAt') or raw_printer.get('updatedAt') or '')
+        ex_entry = accounts.get(clean_u)
+        ex_ts = str((ex_entry or {}).get('updatedAt') or '')
+        if force or not ex_entry or (in_ts and in_ts > ex_ts):
+            next_entry = {
+                'printer': normalize_printer_settings(raw_printer, DEFAULT_PRINTER_SETTINGS),
+                'updatedAt': in_ts or datetime.now().isoformat(),
+            }
+            if ex_entry != next_entry:
+                accounts[clean_u] = next_entry
+                changed = True
+    acct_store['accounts'] = accounts
+    return changed
+
+
 def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=False):
     """Mirror local pos_shared_db.json + pos_account_settings.json with Google Drive Apps Script."""
     cfg = get_bridge_config()
@@ -1109,9 +1157,9 @@ def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=Fals
                 'drinks': db.get('drinks', []),
                 'toppings': db.get('toppings', []),
                 'users': acct_store.get('users', []),
+                'accounts': acct_store.get('accounts', {}),
             }
             if full_migration:
-                body['accounts'] = acct_store.get('accounts', {})
                 body['defaultPrinter'] = acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
             req = UrlRequest(
                 target_url,
@@ -1150,17 +1198,8 @@ def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=Fals
                     if changed_acct:
                         store['users'] = list(ex_users.values())
                 if isinstance(remote.get('accounts'), dict):
-                    accts = store.get('accounts', {})
-                    for uname, entry in remote['accounts'].items():
-                        cu = str(uname or '').strip().lower()
-                        if not cu or not isinstance(entry, dict):
-                            continue
-                        ex_e = accts.get(cu) or {}
-                        if str(entry.get('updatedAt') or '') >= str(ex_e.get('updatedAt') or ''):
-                            p_cfg = normalize_printer_settings(entry.get('printer') or entry, store.get('defaultPrinter'))
-                            accts[cu] = {'printer': p_cfg, 'updatedAt': entry.get('updatedAt') or ''}
-                            changed_acct = True
-                    store['accounts'] = accts
+                    if _merge_accounts_into_store(store, remote['accounts'], force=False):
+                        changed_acct = True
                 if changed_acct:
                     _save_account_settings_store_locked(store)
 
@@ -1509,9 +1548,8 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             with SETTINGS_LOCK:
                 store = _load_account_settings_store_locked()
             accounts = store.get('accounts', {})
-            default_printer = store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
             entry = accounts.get(username) if username else None
-            printer_cfg = entry['printer'] if isinstance(entry, dict) else dict(default_printer)
+            printer_cfg = entry['printer'] if isinstance(entry, dict) else dict(DEFAULT_PRINTER_SETTINGS)
             updated_at = entry.get('updatedAt', '') if isinstance(entry, dict) else ''
             self._send_json(200, {
                 'ok': True,
@@ -1519,7 +1557,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'hasSavedAccount': bool(username and username in accounts),
                 'printer': printer_cfg,
                 'updatedAt': updated_at,
-                'defaultPrinter': default_printer,
+                'defaultPrinter': DEFAULT_PRINTER_SETTINGS,
                 'accounts': accounts,
                 'users': store.get('users', []),
             })
@@ -1621,7 +1659,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'hardwareSpecs': HARDWARE_SPECS,
                 'paperPresets': PAPER_PRESETS,
                 'paperSize': '50x30',
-                'defaultCommand': 'ESCPOS',
+                'defaultCommand': 'TSPL',
             })
             return
         super().do_GET()
@@ -1672,6 +1710,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 db_changed = int(db.get('revision') or 0) != prev_rev
 
             changed_users = False
+            changed_accounts = False
             with SETTINGS_LOCK:
                 acct_store = _load_account_settings_store_locked()
                 incoming_users = _normalize_users_list(payload.get('users'))
@@ -1679,7 +1718,6 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                     if payload.get('replaceUsers') is True or not acct_store.get('users'):
                         if incoming_users != acct_store.get('users'):
                             acct_store['users'] = incoming_users
-                            _save_account_settings_store_locked(acct_store)
                             changed_users = True
                     else:
                         existing_by_u = {
@@ -1694,7 +1732,11 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                                 changed_users = True
                         if changed_users:
                             acct_store['users'] = list(existing_by_u.values())
-                            _save_account_settings_store_locked(acct_store)
+                if isinstance(payload.get('accounts'), dict):
+                    if _merge_accounts_into_store(acct_store, payload['accounts'], force=bool(payload.get('fullMigration'))):
+                        changed_accounts = True
+                if changed_users or changed_accounts:
+                    _save_account_settings_store_locked(acct_store)
 
             bridge_cfg = get_bridge_config()
             lan_ips = get_local_lan_ips()
@@ -1717,7 +1759,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 'gdriveFolderUrl': str(bridge_cfg.get('gdriveFolderUrl') or ''),
                 'gdriveSheetUrl': str(bridge_cfg.get('gdriveSheetUrl') or ''),
             })
-            if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror') and not payload.get('clientSyncedGdrive') and (db_changed or changed_users):
+            if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror') and not payload.get('clientSyncedGdrive') and (db_changed or changed_users or changed_accounts):
                 threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
             return
 
@@ -1730,9 +1772,9 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
 
             username = str(payload.get('username') or '').strip().lower()
             now_iso = datetime.now().isoformat()
+            changed_settings = False
             with SETTINGS_LOCK:
                 store = _load_account_settings_store_locked()
-                default_printer = store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
                 actor_user = next(
                     (
                         u for u in (store.get('users') or [])
@@ -1744,37 +1786,46 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 if username:
                     raw_printer = payload.get('printer')
                     if isinstance(raw_printer, dict):
-                        norm_printer = normalize_printer_settings(raw_printer, default_printer)
-                        store['accounts'][username] = {
-                            'printer': norm_printer,
-                            'updatedAt': now_iso,
-                        }
-                        if is_actor_admin:
-                            store['defaultPrinter'] = norm_printer
-                    elif username not in store['accounts']:
-                        store['accounts'][username] = {
-                            'printer': dict(default_printer),
-                            'updatedAt': now_iso,
-                        }
+                        updated_at = str(payload.get('updatedAt') or raw_printer.get('updatedAt') or now_iso)
+                        prev_entry = store['accounts'].get(username)
+                        prev_ts = str((prev_entry or {}).get('updatedAt') or '')
+                        if not prev_entry or updated_at >= prev_ts:
+                            norm_printer = normalize_printer_settings(raw_printer, DEFAULT_PRINTER_SETTINGS)
+                            next_entry = {
+                                'printer': norm_printer,
+                                'updatedAt': updated_at,
+                            }
+                            if prev_entry != next_entry:
+                                store['accounts'][username] = next_entry
+                                changed_settings = True
 
                 incoming_users = _normalize_users_list(payload.get('users'))
                 if incoming_users is not None and (is_actor_admin or not store.get('users')):
-                    store['users'] = incoming_users
+                    if incoming_users != store.get('users'):
+                        store['users'] = incoming_users
+                        changed_settings = True
 
-                _save_account_settings_store_locked(store)
+                if changed_settings:
+                    _save_account_settings_store_locked(store)
 
-            entry = store['accounts'].get(username, {}) if username else {}
+            bridge_cfg = get_bridge_config()
+            if changed_settings and bridge_cfg.get('gdriveServerUrl') and not payload.get('clientSyncedGdrive'):
+                threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
+
+            entry = store['accounts'].get(username) if username else None
             self._send_json(200, {
                 'ok': True,
                 'username': username,
-                'printer': entry.get('printer', store['defaultPrinter']),
-                'updatedAt': entry.get('updatedAt', now_iso),
+                'hasSavedAccount': bool(username and username in store['accounts']),
+                'printer': entry['printer'] if isinstance(entry, dict) else dict(DEFAULT_PRINTER_SETTINGS),
+                'updatedAt': entry.get('updatedAt', '') if isinstance(entry, dict) else '',
+                'defaultPrinter': DEFAULT_PRINTER_SETTINGS,
                 'accounts': store['accounts'],
                 'users': store.get('users', []),
             })
             return
 
-        if clean_path not in ('/api/printer/print', '/api/printer/feed', '/api/printer/raw'):
+        if clean_path not in ('/api/printer/print', '/api/printer/raw'):
             self._send_json(404, {'ok': False, 'error': 'Not found'})
             return
 
@@ -1834,55 +1885,12 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json(500, {'ok': False, 'error': str(exc)})
             return
 
-        command = str(payload.get('command') or 'ESCPOS').upper()
+        command = str(payload.get('command') or 'TSPL').upper()
         paper_key = str(payload.get('paperSize') or '50x30')
         left_offset = payload.get('leftOffsetMm')
         gap_mm = payload.get('gapMm')
         custom_specs = payload.get('customSpecs')
         geom = resolve_paper_geometry(paper_key, left_offset, gap_mm, custom_specs)
-
-        if clean_path == '/api/printer/feed':
-            try:
-                if command == 'TSPL':
-                    pkt = (
-                        f"SIZE {geom['widthMm']} mm,{geom['heightMm']} mm\r\n"
-                        f"GAP {int(round(geom['gapMm']))} mm,0 mm\r\n"
-                        f"FORMFEED\r\n"
-                    ).encode('ascii')
-                elif geom['isLabel']:
-                    pkt = b'\x1b\x40\x1d\x0c' + (
-                        _feed_dots_escpos(geom['extraFeedDots'])
-                        if (not geom.get('useDefaultFeed', True) and geom.get('extraFeedDots', 0) > 0)
-                        else b''
-                    )
-                else:
-                    pitch_dots = geom['contentH'] + geom['feedDots']
-                    pkt = b'\x1b\x40' + _feed_dots_escpos(pitch_dots)
-                bytes_written = send_packet(pkt)
-                self._send_json(200, {
-                    'ok': True,
-                    'action': 'feed',
-                    'connectionMode': connection_mode,
-                    'target': target,
-                    'paperSize': geom['paperKey'],
-                    'dpi': geom['dpi'],
-                    'headWidthMm': geom['headWidthMm'],
-                    'maxSpeed': geom['maxSpeed'],
-                    'contentWMm': geom['contentWMm'],
-                    'contentHMm': geom['contentHMm'],
-                    'leftOffsetMm': geom['leftOffsetMm'],
-                    'feedMm': geom['feedMm'],
-                    'defaultFeedMm': geom['defaultFeedMm'],
-                    'useDefaultFeed': geom['useDefaultFeed'],
-                    'gapMm': geom['gapMm'],
-                    'contentDots': f"{geom['contentW']}x{geom['contentH']}",
-                    'offsetDots': geom['offsetDots'],
-                    'feedDots': geom['feedDots'],
-                    'bytesWritten': bytes_written,
-                })
-            except Exception as exc:
-                self._send_json(500, {'ok': False, 'error': str(exc)})
-            return
 
         orders = payload.get('orders') or []
         if not orders:

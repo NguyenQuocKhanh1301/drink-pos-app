@@ -255,7 +255,7 @@ while ($true) {
       }
       $resp = @{ ok = $true; port = $scanPort; printers = $hits; localLanIps = $localIps } | ConvertTo-Json -Depth 5 -Compress
       Send-HttpResponse $stream 200 'OK' $origin $resp
-    } elseif ($method -eq 'POST' -and ($path -eq '/api/printer/print' -or $path -eq '/api/printer/feed' -or $path -eq '/api/printer/raw')) {
+    } elseif ($method -eq 'POST' -and ($path -eq '/api/printer/print' -or $path -eq '/api/printer/raw')) {
       $payload = $bodyStr | ConvertFrom-Json
       $lanIp = if ($payload.lanIp) { [string]$payload.lanIp } else { '192.168.1.111' }
       $lanPort = if ($payload.lanPort) { [int]$payload.lanPort } else { 9100 }

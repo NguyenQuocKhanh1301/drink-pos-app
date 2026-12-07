@@ -1246,7 +1246,7 @@
         devicePath: '',
         printerModel: 'ANTECH AP3120USE',
         autoPrint: true,
-        command: 'ESCPOS',
+        command: 'TSPL',
         paperSize: '50x30',
         customSpecs: null, // { dpi, headWidthMm, contentWMm, contentHMm, leftOffsetMm, feedMm, useDefaultFeed, gapMm, maxSpeed }
         tsplInvert: true, // TSPL bit polarity: flip if the label prints blank
@@ -1380,7 +1380,23 @@
       return IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE';
     }
 
-    function serializePrinterConfig() {
+    function getDefaultAccountPrinterConfig() {
+      return {
+        connectionMode: IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE',
+        lanIp: '192.168.1.111',
+        lanPort: 9100,
+        iosPrintMethod: 'SHORTCUT',
+        iosShortcutName: 'POSprint',
+        androidWebMethod: 'APK_BRIDGE',
+        autoPrint: true,
+        command: 'TSPL',
+        paperSize: '50x30',
+        tsplInvert: true,
+        customSpecs: null,
+      };
+    }
+
+    function serializePrinterConfig(updatedAtOverride = '') {
       const mode = normalizeDeviceConnectionMode(state.printer.connectionMode);
       return {
         connectionMode: mode,
@@ -1390,20 +1406,20 @@
         iosShortcutName: String(state.printer.iosShortcutName || 'POSprint').trim() || 'POSprint',
         androidWebMethod: normalizeAndroidWebMethod(state.printer.androidWebMethod),
         autoPrint: state.printer.autoPrint !== false,
-        command: state.printer.command === 'TSPL' ? 'TSPL' : 'ESCPOS',
+        command: state.printer.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL',
         paperSize: PAPER_PRESETS[state.printer.paperSize] ? state.printer.paperSize : '50x30',
         tsplInvert: state.printer.tsplInvert !== false,
         customSpecs: state.printer.customSpecs && state.printer.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION
           ? state.printer.customSpecs
           : null,
-        updatedAt: new Date().toISOString(),
+        updatedAt: updatedAtOverride || new Date().toISOString(),
       };
     }
 
-    function applyPrinterConfigObject(parsedP, { persistLocal = true } = {}) {
+    function applyPrinterConfigObject(parsedP, { persistLocal = false } = {}) {
       if (!parsedP || typeof parsedP !== 'object') return;
       state.printer.autoPrint = parsedP.autoPrint !== false;
-      state.printer.command = parsedP.command === 'TSPL' ? 'TSPL' : 'ESCPOS';
+      state.printer.command = parsedP.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL';
       state.printer.paperSize = PAPER_PRESETS[parsedP.paperSize] ? parsedP.paperSize : '50x30';
       state.printer.connectionMode = normalizeDeviceConnectionMode(parsedP.connectionMode);
       if (typeof parsedP.lanIp === 'string' && parsedP.lanIp.trim()) {
@@ -1420,25 +1436,69 @@
       state.printer.iosPrintMethod = parsedP.iosPrintMethod === 'AIRPRINT' ? 'AIRPRINT' : 'SHORTCUT';
       if (typeof parsedP.iosShortcutName === 'string' && parsedP.iosShortcutName.trim()) {
         state.printer.iosShortcutName = parsedP.iosShortcutName.trim();
+      } else {
+        state.printer.iosShortcutName = 'POSprint';
       }
       state.printer.androidWebMethod = normalizeAndroidWebMethod(parsedP.androidWebMethod);
+      state.printer.tsplInvert = parsedP.tsplInvert !== false;
       if (parsedP.customSpecs && typeof parsedP.customSpecs === 'object' && parsedP.customSpecs.schemaVersion === SPEC_SCHEMA_VERSION) {
-        state.printer.tsplInvert = parsedP.tsplInvert !== false;
-      state.printer.customSpecs = parsedP.customSpecs;
+        state.printer.customSpecs = parsedP.customSpecs;
       } else {
         state.printer.customSpecs = null;
       }
       if (persistLocal) {
-        persistDevicePrinterConfig();
+        savePrinterConfig();
       }
       updatePrinterPillDom();
     }
 
-    // Cấu hình máy in lưu RIÊNG trên từng thiết bị (không đồng bộ theo tài khoản / Drive / PC)
+    function applyAccountPrinterToState(username) {
+      const uname = username ? String(username).trim().toLowerCase() : '';
+      const entry = uname && state.accountSettings && state.accountSettings[uname];
+      const cfg = (entry && typeof entry === 'object')
+        ? (entry.printer && typeof entry.printer === 'object' ? entry.printer : entry)
+        : getDefaultAccountPrinterConfig();
+      state.printer.connected = false;
+      state.printer.usbConnected = false;
+      state.printer.tcpConnected = false;
+      state.printer.lastStatus = '';
+      state.printer.previewDataUrl = '';
+      state.printer.expandedMode = null;
+      state.printer.isEditingSpecs = false;
+      applyPrinterConfigObject(cfg, { persistLocal: false });
+    }
+
+    let _accountPrinterSyncTimer = null;
+    let _pendingAccountSyncUsername = '';
+
+    // Cấu hình máy in lưu & tự động đồng bộ riêng theo từng tài khoản (@username)
     function persistDevicePrinterConfig() {
-      const cfgJson = JSON.stringify(serializePrinterConfig());
-      localStorage.setItem(STORAGE_KEYS.devicePrinterCfg, cfgJson);
+      if (!state.currentUser || !state.currentUser.username) return null;
+      const uname = getActiveAccountKey();
+      const nowIso = new Date().toISOString();
+      const snap = serializePrinterConfig(nowIso);
+      if (!state.accountSettings || typeof state.accountSettings !== 'object') {
+        state.accountSettings = {};
+      }
+      state.accountSettings[uname] = {
+        printer: snap,
+        updatedAt: nowIso,
+      };
+      localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
       state.devicePrinterSeeded = true;
+      return uname;
+    }
+
+    function flushPendingAccountPrinterSync() {
+      if (_accountPrinterSyncTimer) {
+        clearTimeout(_accountPrinterSyncTimer);
+        _accountPrinterSyncTimer = null;
+      }
+      if (_pendingAccountSyncUsername) {
+        const uname = _pendingAccountSyncUsername;
+        _pendingAccountSyncUsername = '';
+        syncAccountSettingsToServer(false, uname);
+      }
     }
 
     function _applyBridgeConfigMetadata(cfg) {
@@ -1528,7 +1588,6 @@
 
     function absorbRemoteAccountPayload(data, { allowUserMerge = true } = {}) {
       if (!data || !data.ok) return;
-      // Máy in độc lập trên từng thiết bị: chỉ đồng bộ danh sách tài khoản users, bỏ qua printer/accounts từ server
       if (allowUserMerge && Array.isArray(data.users) && data.users.length > 0 && !isAdmin()) {
         const merged = data.users.slice();
         if (!merged.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
@@ -1536,6 +1595,63 @@
         }
         state.users = merged;
         localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
+      }
+
+      if (!state.accountSettings || typeof state.accountSettings !== 'object') {
+        state.accountSettings = {};
+      }
+      const incomingAccounts = (data.accounts && typeof data.accounts === 'object') ? { ...data.accounts } : {};
+      if (data.hasSavedAccount && data.username && data.printer && typeof data.printer === 'object') {
+        const cleanSingleU = String(data.username).trim().toLowerCase();
+        if (cleanSingleU) {
+          incomingAccounts[cleanSingleU] = {
+            printer: data.printer,
+            updatedAt: data.updatedAt || data.printer.updatedAt || '',
+          };
+        }
+      }
+
+      let changedAccounts = false;
+      let activeUserUpdated = false;
+      const activeKey = state.currentUser ? getActiveAccountKey() : '';
+      for (const [rawU, entry] of Object.entries(incomingAccounts)) {
+        const cleanU = String(rawU || '').trim().toLowerCase();
+        if (!cleanU || !entry || typeof entry !== 'object') continue;
+        const nextPrinter = (entry.printer && typeof entry.printer === 'object') ? entry.printer : entry;
+        const inTime = String(entry.updatedAt || nextPrinter.updatedAt || '');
+        const exEntry = state.accountSettings[cleanU];
+        const exTime = String((exEntry && exEntry.updatedAt) || '');
+        if (!exEntry || (inTime && inTime > exTime)) {
+          const normalizedEntry = {
+            printer: nextPrinter,
+            updatedAt: inTime || new Date().toISOString(),
+          };
+          if (JSON.stringify(exEntry) !== JSON.stringify(normalizedEntry)) {
+            state.accountSettings[cleanU] = normalizedEntry;
+            changedAccounts = true;
+            if (activeKey && cleanU === activeKey) {
+              activeUserUpdated = true;
+            }
+          }
+        }
+      }
+
+      if (changedAccounts) {
+        localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+      }
+
+      if (activeUserUpdated && activeKey && !state.printer.isEditingSpecs) {
+        const dlgOverlay = document.getElementById('editDialogOverlay');
+        const dlgOpen = Boolean(dlgOverlay?.classList.contains('open'));
+        const activeEl = document.activeElement;
+        const typingInsideDialog = Boolean(
+          dlgOpen && activeEl && dlgOverlay?.contains(activeEl) &&
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName)
+        );
+        if (!typingInsideDialog) {
+          applyPrinterConfigObject(state.accountSettings[activeKey].printer, { persistLocal: false });
+          checkPrinterStatus(dlgOpen);
+        }
       }
     }
 
@@ -1563,18 +1679,35 @@
     }
 
     async function syncAccountSettingsToServer(includeUsers = false, usernameOverride = null) {
-      // Chỉ đồng bộ danh sách tài khoản; cấu hình máy in giữ riêng trên từng thiết bị
-      if (!(includeUsers || isAdmin())) return null;
+      const hasActor = Boolean(usernameOverride || (state.currentUser && state.currentUser.username));
+      if (!hasActor && !includeUsers) return null;
       const uname = getActiveAccountKey(usernameOverride);
+      const acctEntry = state.accountSettings && state.accountSettings[uname] ? state.accountSettings[uname] : null;
+      const canManageUsers = Boolean(includeUsers || isAdmin());
       const bodyObj = {
         username: uname,
-        users: state.users,
       };
+      if (canManageUsers) {
+        bodyObj.users = state.users;
+      }
+      if (acctEntry && acctEntry.printer) {
+        bodyObj.printer = acctEntry.printer;
+        bodyObj.updatedAt = acctEntry.updatedAt || '';
+      }
+
       const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
-      if (gUrl.startsWith('https://script.google.com/')) {
-        syncWithGoogleDriveServer({
-          users: state.users,
-          replaceUsers: Boolean(includeUsers),
+      const hasGdrive = gUrl.startsWith('https://script.google.com/');
+      if (hasGdrive) {
+        bodyObj.clientSyncedGdrive = true;
+        const gPayload = {
+          accounts: acctEntry ? { [uname]: acctEntry } : {},
+        };
+        if (canManageUsers) {
+          gPayload.users = state.users;
+          gPayload.replaceUsers = Boolean(includeUsers);
+        }
+        syncWithGoogleDriveServer(gPayload).then((gData) => {
+          if (gData && gData.ok) absorbRemoteAccountPayload(gData, { allowUserMerge: false });
         }).catch(() => {});
       }
       try {
@@ -1794,6 +1927,11 @@
           if (opts.fullMigration || opts.pushAccounts) {
             payload.accounts = state.accountSettings;
             payload.defaultPrinter = serializePrinterConfig();
+          } else if (state.currentUser && state.currentUser.username) {
+            const activeU = getActiveAccountKey();
+            if (state.accountSettings && state.accountSettings[activeU]) {
+              payload.accounts = { [activeU]: state.accountSettings[activeU] };
+            }
           }
 
           const syncLanPromise = (async () => {
@@ -1864,7 +2002,10 @@
     }
 
     async function applyAccountSettingsForUser(username, { syncRemote = true } = {}) {
-      // Cấu hình máy in lưu cố định trên thiết bị, không thay đổi khi đổi tài khoản
+      if (syncRemote && username) {
+        await fetchAccountSettingsFromServer(username);
+      }
+      applyAccountPrinterToState(username);
       checkPrinterStatus(false);
     }
 
@@ -1883,6 +2024,7 @@
       const t = localStorage.getItem(STORAGE_KEYS.toppings);
       const s = localStorage.getItem(STORAGE_KEYS.sales);
       const a = localStorage.getItem(STORAGE_KEYS.auditLogs);
+      const acctRaw = localStorage.getItem(STORAGE_KEYS.accountSettings);
       const savedSync = localStorage.getItem(STORAGE_KEYS.syncServerUrl);
       const savedCloud = localStorage.getItem(STORAGE_KEYS.cloudBridgeUrl);
       const savedLan = localStorage.getItem(STORAGE_KEYS.lanBridgeUrl);
@@ -1919,12 +2061,13 @@
         } catch (_) {}
       }
 
-      // Chỉ đọc cấu hình máy in riêng của thiết bị (devicePrinterCfg); thiết bị mới mặc định APK=LAN_DIRECT, Web/iOS=NONE
-      const devRaw = localStorage.getItem(STORAGE_KEYS.devicePrinterCfg);
-      if (devRaw) {
+      state.accountSettings = {};
+      if (acctRaw) {
         try {
-          applyPrinterConfigObject(JSON.parse(devRaw), { persistLocal: false });
-          state.devicePrinterSeeded = true;
+          const parsedAccts = JSON.parse(acctRaw);
+          if (parsedAccts && typeof parsedAccts === 'object' && !Array.isArray(parsedAccts)) {
+            state.accountSettings = parsedAccts;
+          }
         } catch (_) {}
       }
 
@@ -1945,6 +2088,30 @@
           }
         } catch (_) {}
       }
+
+      // Di chuyển một lần cấu hình cũ theo thiết bị sang tài khoản đang đăng nhập rồi xoá key cũ
+      const devRaw = localStorage.getItem(STORAGE_KEYS.devicePrinterCfg);
+      if (devRaw) {
+        try {
+          if (state.currentUser && state.currentUser.username) {
+            const devCfg = JSON.parse(devRaw);
+            if (devCfg && typeof devCfg === 'object') {
+              const uname = getActiveAccountKey();
+              const ex = state.accountSettings[uname];
+              if (!ex || String(devCfg.updatedAt || '') > String(ex.updatedAt || '')) {
+                state.accountSettings[uname] = {
+                  printer: devCfg,
+                  updatedAt: devCfg.updatedAt || new Date().toISOString(),
+                };
+                localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+              }
+            }
+          }
+        } catch (_) {}
+        localStorage.removeItem(STORAGE_KEYS.devicePrinterCfg);
+      }
+
+      applyAccountPrinterToState(state.currentUser ? state.currentUser.username : '');
 
       const parsedDrinks = d ? JSON.parse(d) : [];
       state.drinks = (Array.isArray(parsedDrinks) && parsedDrinks.length > 0
@@ -2071,21 +2238,29 @@
       state.sessionOrderIds = [];
       state.cart = [];
       localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: found.username }));
-      await syncFullDatabaseWithServer({ initial: false });
+      applyAccountPrinterToState(found.username);
+      render();
+      await Promise.all([
+        syncFullDatabaseWithServer({ initial: false }),
+        fetchAccountSettingsFromServer(found.username),
+      ]);
+      applyAccountPrinterToState(found.username);
       checkPrinterStatus(false);
       if (found.role === 'admin') {
         syncAccountSettingsToServer(true, found.username);
       }
       render();
-      showSnackbar(`Xin chào ${found.displayName} • Đã đồng bộ DB (máy in riêng trên thiết bị này)`);
+      showSnackbar(`Xin chào ${found.displayName} • Đã nạp cấu hình máy in riêng của @${found.username}`);
     }
 
     function logoutUser() {
+      flushPendingAccountPrinterSync();
       state.currentUser = null;
       state.currentTab = 0;
       state.sessionOrderIds = [];
       state.cart = [];
       localStorage.removeItem(STORAGE_KEYS.currentUser);
+      applyAccountPrinterToState('');
       closeCustomizeSheet();
       closeEditDialog();
       render();
@@ -4800,8 +4975,18 @@
     }
 
     function savePrinterConfig() {
-      // Lưu riêng trên thiết bị này, không đồng bộ lên Google Drive / PC / tài khoản
-      persistDevicePrinterConfig();
+      // Tự động lưu & đồng bộ riêng theo tài khoản đang đăng nhập
+      const uname = persistDevicePrinterConfig();
+      if (!uname) return;
+      state._localMutationSeq = (state._localMutationSeq || 0) + 1;
+      _pendingAccountSyncUsername = uname;
+      if (_accountPrinterSyncTimer) clearTimeout(_accountPrinterSyncTimer);
+      _accountPrinterSyncTimer = setTimeout(() => {
+        _accountPrinterSyncTimer = null;
+        const targetU = _pendingAccountSyncUsername || uname;
+        _pendingAccountSyncUsername = '';
+        syncAccountSettingsToServer(false, targetU);
+      }, 250);
     }
 
     function concatUint8Arrays(arrays) {
@@ -5060,7 +5245,7 @@
       return packetBytes.length;
     }
 
-    function buildCombinedRawBase64(records, geom, command = 'ESCPOS') {
+    function buildCombinedRawBase64(records, geom, command = 'TSPL') {
       const packets = [];
       let lastPreview = '';
       for (let idx = 0; idx < records.length; idx++) {
@@ -5226,7 +5411,7 @@
       }
     }
 
-    function printTicketsViaSystemDialog(records, geom, command = 'ESCPOS') {
+    function printTicketsViaSystemDialog(records, geom, command = 'TSPL') {
       const area = document.getElementById('browserPrintArea');
       const styleTag = document.getElementById('dynamicPrintPageStyle');
       if (!area || !styleTag) return false;
@@ -5323,7 +5508,7 @@
       return lines.slice(0, maxLines);
     }
 
-    function renderClientTicketAndPacket(order, geom, command = 'ESCPOS', cupIndex = 1, cupTotal = 1) {
+    function renderClientTicketAndPacket(order, geom, command = 'TSPL', cupIndex = 1, cupTotal = 1) {
       const dotsPerMm = geom.dotsPerMm || Math.max(4, Math.round((geom.dpi || 203) / 25.4));
       const width = Math.max(120, Math.round((geom.contentWMm || 44) * dotsPerMm));
       const height = Math.max(80, Math.round((geom.contentHMm || 14) * dotsPerMm));
@@ -5433,7 +5618,7 @@
         return px[idx + 3] > 128 && lum < 168;
       };
 
-      const cmdUpper = String(command || 'ESCPOS').toUpperCase();
+      const cmdUpper = String(command || 'TSPL').toUpperCase();
       let packetBytes;
       if (cmdUpper === 'TSPL') {
         const byteW = Math.ceil(width / 8);
@@ -5515,39 +5700,6 @@
         byteCount: packetBytes.length,
         previewDataUrl: canvas.toDataURL('image/png'),
       };
-    }
-
-    function buildClientFeedPacket(geom, command = 'ESCPOS') {
-      const cmdUpper = String(command || 'ESCPOS').toUpperCase();
-      if (cmdUpper === 'TSPL') {
-        const enc = new TextEncoder();
-        return enc.encode(
-          `SIZE ${geom.widthMm || (geom.preset && geom.preset.widthMm) || 50} mm,${geom.heightMm || (geom.preset && geom.preset.heightMm) || 30} mm\r\n` +
-          `GAP ${Math.round(geom.gapMm)} mm,0 mm\r\nFORMFEED\r\n`
-        );
-      }
-      const dotsPerMm = geom.dotsPerMm || 8;
-      const contentH = Math.round((geom.contentHMm || 14) * dotsPerMm);
-      const feedDots = Math.round((geom.feedMm || 18) * dotsPerMm);
-      const defFeedDots = Math.round((geom.defaultFeedMm || 18) * dotsPerMm);
-      const out = [0x1b, 0x40];
-      if (geom.isLabel) {
-        out.push(0x1d, 0x0c);
-        let rem = !geom.useDefaultFeed ? Math.max(0, feedDots - defFeedDots) : 0;
-        while (rem > 0) {
-          const step = Math.min(255, rem);
-          out.push(0x1b, 0x4a, step);
-          rem -= step;
-        }
-      } else {
-        let rem = contentH + feedDots;
-        while (rem > 0) {
-          const step = Math.min(255, rem);
-          out.push(0x1b, 0x4a, step);
-          rem -= step;
-        }
-      }
-      return new Uint8Array(out);
     }
 
     let _printerStatusSeq = 0;
@@ -5762,7 +5914,7 @@
         return false;
       }
 
-      const command = forceCommand || p.command || 'ESCPOS';
+      const command = forceCommand || (p.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL');
       const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
 
       if (mode === 'USB') {
@@ -5982,113 +6134,6 @@
       printOrderRecords([rec], false);
     }
 
-    async function feedOneLabel() {
-      const p = state.printer;
-      const mode = normalizeDeviceConnectionMode(p.connectionMode);
-      if (mode === 'NONE') {
-        showSnackbar('Thiết bị đang ở chế độ Không in.');
-        return;
-      }
-      const geom = computeDefaultGeometry(p.paperSize, p.customSpecs);
-      const pkt = buildClientFeedPacket(geom, p.command);
-
-      if (mode === 'USB') {
-        if (hasNativeAndroidUsb()) {
-          try {
-            const resObj = JSON.parse(window.AndroidPosNative.sendRawUsbBase64(uint8ArrayToBase64(pkt), 3000) || '{}');
-            if (!resObj.ok) throw new Error(resObj.error || 'Lỗi đẩy giấy USB OTG');
-            p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} qua USB OTG`;
-            if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
-            showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
-            return;
-          } catch (err) {
-            showSnackbar(`Lỗi đẩy giấy USB: ${err.message || err}`);
-            return;
-          }
-        }
-        const usbDev = await getAuthorizedWebUsbDevice();
-        if (usbDev) {
-          try {
-            await sendWebUsbBytes(pkt);
-            p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} qua WebUSB`;
-            if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
-            showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
-            return;
-          } catch (err) {
-            showSnackbar(`Lỗi đẩy giấy WebUSB: ${err.message || err}`);
-            return;
-          }
-        }
-      }
-
-      if (mode === 'LAN_DIRECT' && hasNativeAndroidPrinter()) {
-        try {
-          const b64 = uint8ArrayToBase64(pkt);
-          const resObj = JSON.parse(
-            window.AndroidPosNative.sendRawTcpBase64((p.lanIp || '').trim(), parseInt(p.lanPort, 10) || 9100, b64, 3000) || '{}'
-          );
-          if (!resObj.ok) throw new Error(resObj.error || 'Lỗi đẩy giấy TCP');
-          p.lastStatus = `Đã đẩy 1 bước giấy ${p.paperSize} (${resObj.bytesWritten || pkt.length} bytes)`;
-          if (document.getElementById('editDialogOverlay').classList.contains('open')) renderPrinterDialogContent();
-          showSnackbar(`Đã đẩy 1 tem ${p.paperSize} để căn mép`);
-          return;
-        } catch (err) {
-          showSnackbar(`Lỗi đẩy giấy: ${err.message || err}`);
-          return;
-        }
-      }
-
-      if (mode === 'LAN_DIRECT' && IS_IOS_DEVICE && p.iosPrintMethod !== 'AIRPRINT') {
-        const cleanIp = String(p.lanIp || '').trim();
-        if (!isValidIpv4(cleanIp)) {
-          showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
-          return;
-        }
-        try {
-          await triggerIosShortcutPrint(cleanIp, parseInt(p.lanPort, 10) || 9100, pkt, p.iosShortcutName);
-        } catch (err) {
-          showSnackbar(`Không mở được luồng căn mép iPhone: ${err.message || err}`);
-        }
-        return;
-      }
-
-      if (mode === 'LAN_DIRECT' && IS_ANDROID_WEB && p.androidWebMethod !== 'SYSTEM_PRINT') {
-        const cleanIp = String(p.lanIp || '').trim();
-        if (!isValidIpv4(cleanIp)) {
-          showSnackbar('Hãy nhập IP máy in Wi-Fi trước');
-          return;
-        }
-        triggerAndroidApkSchemePrint('LAN_DIRECT', cleanIp, parseInt(p.lanPort, 10) || 9100, pkt);
-        return;
-      }
-
-      try {
-        const { res } = await fetchLocalLoopbackHelper('/api/printer/feed', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            connectionMode: mode,
-            lanIp: p.lanIp,
-            lanPort: p.lanPort,
-            command: p.command,
-            paperSize: p.paperSize,
-            customSpecs: p.customSpecs,
-            tsplInvert: p.tsplInvert !== false,
-            rawBase64: uint8ArrayToBase64(pkt),
-          }),
-        }, 4000);
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        p.lastStatus = `Đã đẩy 1 bước giấy ${data.paperSize} (${data.bytesWritten} bytes)`;
-        if (document.getElementById('editDialogOverlay').classList.contains('open')) {
-          renderPrinterDialogContent();
-        }
-        showSnackbar(`Đã đẩy 1 tem ${data.paperSize} để căn mép`);
-      } catch (err) {
-        showSnackbar(`Chưa đẩy giấy được trực tiếp trên trình duyệt: ${(err && err.message) || err}`);
-      }
-    }
-
     async function testPrint50x30(cmd) {
       const testOrder = {
         drinkName: 'Cà phê kem buôn mê',
@@ -6244,7 +6289,7 @@
           paymentMethod: 'CASH',
           createdAt: new Date().toISOString(),
         };
-        const rendered = renderClientTicketAndPacket(testOrder, geom, state.printer.command || 'TSPL');
+        const rendered = renderClientTicketAndPacket(testOrder, geom, state.printer.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL');
         const bin = atob(rendered.base64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -6383,7 +6428,7 @@
     }
 
     function setPrinterCommand(cmd) {
-      state.printer.command = cmd === 'TSPL' ? 'TSPL' : 'ESCPOS';
+      state.printer.command = cmd === 'ESCPOS' ? 'ESCPOS' : 'TSPL';
       savePrinterConfig();
       renderPrinterDialogContent();
     }
@@ -6470,11 +6515,11 @@
           <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:6px">
             <div>
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Địa chỉ IP máy in</div>
-              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanIp" value="${escapeHtml(p.lanIp || '')}" placeholder="VD: 192.168.1.111" onchange="setPrinterLanIp(this.value)" />
+              <input type="text" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanIp" value="${escapeHtml(p.lanIp || '')}" placeholder="VD: 192.168.1.111" oninput="setPrinterLanIp(this.value)" onchange="setPrinterLanIp(this.value)" />
             </div>
             <div>
               <div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Cổng (Port)</div>
-              <input type="number" min="1" max="65535" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanPort" value="${p.lanPort || 9100}" onchange="setPrinterLanPort(this.value)" />
+              <input type="number" min="1" max="65535" class="input-field" style="padding:7px 8px;font-size:12.5px" id="dlgPrinterLanPort" value="${p.lanPort || 9100}" oninput="setPrinterLanPort(this.value)" onchange="setPrinterLanPort(this.value)" />
             </div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:7px">
@@ -6577,7 +6622,7 @@
             paymentMethod: state.currentPaymentMethod || 'CASH',
             createdAt: new Date().toISOString(),
           };
-          previewUrl = renderClientTicketAndPacket(sampleOrder, geom, p.command || 'ESCPOS').previewDataUrl;
+          previewUrl = renderClientTicketAndPacket(sampleOrder, geom, p.command === 'ESCPOS' ? 'ESCPOS' : 'TSPL').previewDataUrl;
         } catch (_) {}
       }
 
@@ -6667,8 +6712,8 @@
       document.getElementById('editDialogContent').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
           <div>
-            <h3 style="font-size:15.5px;font-weight:800">Cài Đặt Máy In (Riêng Thiết Bị Này)</h3>
-            <div style="font-size:10.5px;color:var(--text-muted)">Lưu độc lập trên máy này • Không đồng bộ sang máy hay tài khoản khác</div>
+            <h3 style="font-size:15.5px;font-weight:800">Cài Đặt Máy In (@${escapeHtml(getActiveAccountKey())})</h3>
+            <div style="font-size:10.5px;color:var(--text-muted)">Tự động lưu &amp; đồng bộ riêng theo tài khoản @${escapeHtml(getActiveAccountKey())} • Không ảnh hưởng tài khoản khác</div>
           </div>
           <button class="icon-btn" style="width:30px;height:30px" onclick="closeEditDialog()">
             <span class="material-symbols-rounded" style="font-size:20px">close</span>
@@ -6764,20 +6809,16 @@
           Tự động in ngay khi bấm Lưu đơn
         </label>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
-          <button type="button" class="btn-primary" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('ESCPOS')">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:9px">
+          <button type="button" id="btnTestPrintEscpos" class="${p.command === 'ESCPOS' ? 'btn-primary' : 'btn-outlined'}" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('ESCPOS')">
             <span class="material-symbols-rounded" style="font-size:16px">print</span>
             In Test ESC/POS
           </button>
-          <button type="button" class="btn-outlined" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('TSPL')">
+          <button type="button" id="btnTestPrintTspl" class="${p.command !== 'ESCPOS' ? 'btn-primary' : 'btn-outlined'}" style="padding:8px 10px;font-size:12px" onclick="testPrint50x30('TSPL')">
             <span class="material-symbols-rounded" style="font-size:16px">print</span>
             In Test TSPL
           </button>
         </div>
-        <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 10px;margin-bottom:9px" onclick="feedOneLabel()">
-          <span class="material-symbols-rounded" style="font-size:16px">swap_horiz</span>
-          Đẩy 1 tem / Căn mép (${escapeHtml(p.paperSize)})
-        </button>
 
         ${isAdmin() ? `
           <div style="padding:7px 10px;border-radius:10px;margin-bottom:9px;background:#e8f6f4;border:1px solid #b2dfdb;font-size:11px;color:var(--primary-dark);line-height:1.45">
@@ -7049,7 +7090,10 @@
     (async function bootSync() {
       await discoverRemoteBridgeUrl();
       await syncFullDatabaseWithServer({ initial: true });
-      if (!state.currentUser) {
+      if (state.currentUser && state.currentUser.username) {
+        await fetchAccountSettingsFromServer(state.currentUser.username);
+        applyAccountPrinterToState(state.currentUser.username);
+      } else {
         await fetchAccountSettingsFromServer('');
       }
       checkPrinterStatus(false);
