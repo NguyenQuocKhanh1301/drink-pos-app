@@ -1050,6 +1050,21 @@
       'Soda',
     ];
 
+    const DEFAULT_INCLUDED_TOPPINGS_BY_DRINK_ID = {
+      'cf-07': ['top-10'],
+      'cf-12': ['top-05'],
+      'cf-13': ['top-05'],
+      'cc-03': ['top-10'],
+      'cc-04': ['top-10', 'top-12'],
+      'cc-09': ['top-01', 'top-03', 'top-12'],
+      'mc-10': ['top-10', 'top-12'],
+      'ttc-12': ['top-01'],
+      'ts-05': ['top-09'],
+      'ts-07': ['top-01'],
+      'sc-07': ['top-11'],
+      'sc-08': ['top-11'],
+    };
+
     const DEFAULT_DRINKS = [
       ['cf-01', 'Cà Phê', 'Cà phê kem buôn mê', 29000, 6000],
       ['cf-02', 'Cà Phê', 'Cà phê đen (phin)', 15000, 3000],
@@ -1127,6 +1142,7 @@
       name,
       basePrice,
       sizeLExtra,
+      includedToppings: (DEFAULT_INCLUDED_TOPPINGS_BY_DRINK_ID[id] || []).slice(),
       isActive: true,
     }));
 
@@ -1145,6 +1161,157 @@
       ['top-12', 'Vụn Bánh Oreo', 5000],
       ['top-13', 'Đổi OATSIDE / Mix dâu, xoài', 5000],
     ].map(([id, name, price]) => ({ id, name, price, isActive: true }));
+
+    function normalizeDrinkItem(item) {
+      if (!item || typeof item !== 'object') return item;
+      let inc;
+      if (Array.isArray(item.includedToppings)) {
+        inc = item.includedToppings.filter((id) => typeof id === 'string' && id.trim());
+      } else if (item.id && DEFAULT_INCLUDED_TOPPINGS_BY_DRINK_ID[item.id]) {
+        inc = DEFAULT_INCLUDED_TOPPINGS_BY_DRINK_ID[item.id].slice();
+      } else {
+        inc = [];
+      }
+      return {
+        ...item,
+        category: item.category || 'Khác',
+        includedToppings: inc,
+      };
+    }
+
+    function formatTicketToppingsLine(toppings) {
+      if (!Array.isArray(toppings) || !toppings.length) return 'Không topping';
+      const swaps = [];
+      const extras = [];
+      for (const item of toppings) {
+        const s = String(item || '').trim();
+        if (!s) continue;
+        if (s.startsWith('Đổi:')) swaps.push(s);
+        else extras.push(s);
+      }
+      if (swaps.length && extras.length) return `${swaps.join(', ')}, + ${extras.join(', ')}`;
+      if (swaps.length) return swaps.join(', ');
+      if (extras.length) return `+ ${extras.join(', ')}`;
+      return 'Không topping';
+    }
+
+    function getDrinkIncludedSlots(drink) {
+      const ids = drink && Array.isArray(drink.includedToppings) ? drink.includedToppings : [];
+      const slots = [];
+      ids.forEach((topId, idx) => {
+        const top = state.toppings.find((t) => t.id === topId);
+        if (top) slots.push({ slotIndex: idx, topping: top });
+      });
+      return slots;
+    }
+
+    function parseToppingsAndSwapsForDrink(drink, rawToppings) {
+      const incSlots = getDrinkIncludedSlots(drink);
+      const claimedSlots = new Set();
+      const toppingSwaps = {};
+      const extraToppingIds = new Set();
+      const list = Array.isArray(rawToppings) ? rawToppings : [];
+
+      for (const rawItem of list) {
+        const s = String(rawItem || '').trim();
+        if (!s) continue;
+        const m = s.match(/^Đổi:\s*(.+?)\s*→\s*(.+)$/u);
+        if (m) {
+          const origName = m[1].trim();
+          const repName = m[2].trim();
+          const matchedSlot =
+            incSlots.find((sl) => !claimedSlots.has(sl.slotIndex) && sl.topping.name === origName) ||
+            incSlots.find((sl) => !claimedSlots.has(sl.slotIndex) && normalizeVi(sl.topping.name) === normalizeVi(origName));
+          const repTop =
+            state.toppings.find((t) => t.name === repName) ||
+            state.toppings.find((t) => normalizeVi(t.name) === normalizeVi(repName));
+          if (matchedSlot && repTop) {
+            claimedSlots.add(matchedSlot.slotIndex);
+            toppingSwaps[matchedSlot.slotIndex] = repTop.id;
+          }
+          continue;
+        }
+        const exTop =
+          state.toppings.find((t) => t.name === s) ||
+          state.toppings.find((t) => normalizeVi(t.name) === normalizeVi(s));
+        if (exTop) extraToppingIds.add(exTop.id);
+      }
+      return { toppingSwaps, extraToppingIds };
+    }
+
+    function computeDrinkOrderPricing(drink, size, quantity, toppingSwaps, extraToppingIds) {
+      const qty = Math.max(1, Number(quantity || 1));
+      const sizeExtra = size === 'L' ? Number((drink && drink.sizeLExtra) || 0) : 0;
+      const incSlots = getDrinkIncludedSlots(drink);
+      const swapDetails = [];
+      let swapDiffSum = 0;
+
+      for (const slot of incSlots) {
+        const repId = toppingSwaps && toppingSwaps[slot.slotIndex] ? String(toppingSwaps[slot.slotIndex]) : '';
+        if (!repId || repId === slot.topping.id) continue;
+        const repTop = state.toppings.find((t) => t.id === repId);
+        if (!repTop) continue;
+        const diff = Math.max(0, Number(repTop.price || 0) - Number(slot.topping.price || 0));
+        swapDiffSum += diff;
+        swapDetails.push({
+          slotIndex: slot.slotIndex,
+          origTop: slot.topping,
+          repTop,
+          diff,
+          label: `Đổi: ${slot.topping.name}→${repTop.name}`,
+        });
+      }
+
+      const chosenToppings = state.toppings.filter((t) => extraToppingIds && extraToppingIds.has(t.id));
+      const topSum = chosenToppings.reduce((s, t) => s + Number(t.price || 0), 0);
+      const basePrice = Number((drink && drink.basePrice) || 0);
+      const total = (basePrice + sizeExtra + swapDiffSum + topSum) * qty;
+      const toppingsList = [...swapDetails.map((d) => d.label), ...chosenToppings.map((t) => t.name)];
+
+      return {
+        incSlots,
+        swapDetails,
+        swapDiffSum,
+        chosenToppings,
+        topSum,
+        total,
+        toppingsList,
+      };
+    }
+
+    function renderToppingSwapSectionHtml(incSlots, toppingSwaps, activeToppings, onChangeFnName, stepPrefix = '4. ') {
+      if (!incSlots || !incSlots.length) return '';
+      const rows = incSlots.map(({ slotIndex, topping: origTop }) => {
+        const repId = (toppingSwaps && toppingSwaps[slotIndex]) ? String(toppingSwaps[slotIndex]) : '';
+        const repTop = repId ? state.toppings.find((t) => t.id === repId) : null;
+        const diff = repTop ? Math.max(0, Number(repTop.price || 0) - Number(origTop.price || 0)) : 0;
+        const badgeText = repTop
+          ? (diff > 0 ? `+${formatVnd(diff)}` : 'Đổi ngang +0 ₫')
+          : 'Mặc định';
+        const candidates = activeToppings.filter((t) => t.id !== origTop.id || t.id === repId);
+        return `
+          <div style="padding:7px 9px;border-radius:10px;border:1px solid ${repTop ? 'var(--primary)' : 'var(--border)'};background:${repTop ? '#eef8f6' : '#fafafa'};margin-bottom:7px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;margin-bottom:4px">
+              <span>Có sẵn: <strong>${escapeHtml(origTop.name)}</strong> (${formatVnd(origTop.price)})</span>
+              <span style="font-weight:700;color:${repTop ? 'var(--primary-dark)' : 'var(--text-muted)'}">${badgeText}</span>
+            </div>
+            <select class="select-box" style="padding:6px 8px;font-size:12px" onchange="${onChangeFnName}(${slotIndex}, this.value)">
+              <option value="" ${!repId ? 'selected' : ''}>Giữ nguyên: ${escapeHtml(origTop.name)} (+0 ₫)</option>
+              ${candidates.map((t) => {
+                if (t.id === origTop.id) return '';
+                const d = Math.max(0, Number(t.price || 0) - Number(origTop.price || 0));
+                const dText = d > 0 ? `+${formatVnd(d)}` : '+0 ₫';
+                return `<option value="${escapeHtml(t.id)}" ${repId === t.id ? 'selected' : ''}>Đổi: ${escapeHtml(origTop.name)}→${escapeHtml(t.name)} (${dText})</option>`;
+              }).join('')}
+            </select>
+          </div>`;
+      }).join('');
+      return `
+        <div style="margin-bottom:8px">
+          <strong style="font-size:13px;display:block;margin-bottom:5px">${stepPrefix}Topping có sẵn (Đổi loại khác)</strong>
+          ${rows}
+        </div>`;
+    }
 
     function normalizeVi(str) {
       return String(str || '')
@@ -1856,7 +2023,7 @@
 
       if (!pending.replaceMenu) {
         if (Array.isArray(data.drinks) && (data.drinks.length > 0 || opts.resetAll)) {
-          state.drinks = data.drinks.map((item) => ({ ...item, category: item.category || 'Khác' }));
+          state.drinks = data.drinks.map(normalizeDrinkItem);
         }
         if (Array.isArray(data.toppings) && (data.toppings.length > 0 || opts.resetAll)) {
           state.toppings = data.toppings;
@@ -1907,7 +2074,9 @@
             auditLen: state.auditLogs.length,
             usersLen: state.users.length,
             drinksLen: state.drinks.length,
+            drinksSig: state.drinks.map((x) => `${x.id}:${x.basePrice}:${x.isActive}:${(x.includedToppings || []).join(',')}`).join('|'),
             topLen: state.toppings.length,
+            topSig: state.toppings.map((x) => `${x.id}:${x.price}:${x.isActive}`).join('|'),
           });
 
           const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
@@ -1971,7 +2140,9 @@
             auditLen: state.auditLogs.length,
             usersLen: state.users.length,
             drinksLen: state.drinks.length,
+            drinksSig: state.drinks.map((x) => `${x.id}:${x.basePrice}:${x.isActive}:${(x.includedToppings || []).join(',')}`).join('|'),
             topLen: state.toppings.length,
+            topSig: state.toppings.map((x) => `${x.id}:${x.price}:${x.isActive}`).join('|'),
           });
 
           const activeTag = document.activeElement ? document.activeElement.tagName : '';
@@ -2117,7 +2288,7 @@
       state.drinks = (Array.isArray(parsedDrinks) && parsedDrinks.length > 0
         ? parsedDrinks
         : structuredClone(DEFAULT_DRINKS)
-      ).map((item) => ({ ...item, category: item.category || 'Khác' }));
+      ).map(normalizeDrinkItem);
 
       const parsedToppings = t ? JSON.parse(t) : [];
       state.toppings = Array.isArray(parsedToppings) && parsedToppings.length > 0
@@ -2847,7 +3018,8 @@
             </div>
             <div class="cart-items">
               ${state.cart.map((item, idx) => {
-                const optSummary = `Đường ${item.sugarLevel} • ${item.iceLevel}${item.toppings && item.toppings.length ? ' • +' + item.toppings.join(', ') : ''}`;
+                const topStr = item.toppings && item.toppings.length ? formatTicketToppingsLine(item.toppings) : '';
+                const optSummary = `Đường ${item.sugarLevel} • ${item.iceLevel}${topStr ? ' • ' + topStr : ''}`;
                 return `
                   <div class="cart-row" data-cart-idx="${idx}" onclick="openEditCartItemSheet(${idx})" title="Bấm để sửa món này trước khi lưu">
                     <div style="flex:1;min-width:0">
@@ -2879,7 +3051,9 @@
       const filteredDrinks = filterDrinksList(state.drinks, state.menuCategoryFilter, state.menuSearchQuery);
 
       const itemsHtml = state.menuSubTab === 0
-        ? filteredDrinks.map((d) => `
+        ? filteredDrinks.map((d) => {
+          const incNames = getDrinkIncludedSlots(d).map((sl) => sl.topping.name);
+          return `
             <div class="list-card">
               <div class="list-card-left">
                 <div class="drink-avatar" style="margin:0;flex-shrink:0;${d.isActive ? '' : 'background:#eee;color:#999'}">
@@ -2893,6 +3067,10 @@
                       ? `M/L: ${formatVnd(d.basePrice)} • L/XL: +${formatVnd(d.sizeLExtra)}`
                       : `Giá: ${formatVnd(d.basePrice)}`}
                   </div>
+                  ${incNames.length ? `
+                    <div style="font-size:11px;color:var(--primary-dark);font-weight:600;margin-top:2px">
+                      Topping có sẵn: ${escapeHtml(incNames.join(', '))}
+                    </div>` : ''}
                 </div>
               </div>
               <div style="display:flex;gap:2px">
@@ -2904,7 +3082,8 @@
                 </button>
               </div>
             </div>
-          `).join('')
+          `;
+        }).join('')
         : state.toppings.map((t) => `
             <div class="list-card">
               <div class="list-card-left">
@@ -3014,7 +3193,7 @@
             const isMuted = st !== 'ACTIVE';
             const badgeClass = st === 'ACTIVE' ? 'badge-active' : (st === 'ADJUSTED' ? 'badge-adjusted' : 'badge-voided');
             const badgeText = st === 'ACTIVE' ? (rec.parentRecordId ? 'Đơn sửa mới' : 'Hiệu lực') : (st === 'ADJUSTED' ? 'ĐÃ ĐIỀU CHỈNH' : 'ĐÃ HUỶ');
-            const topText = rec.toppings.length ? `Topping: ${rec.toppings.join(', ')}` : 'Không topping';
+            const topText = rec.toppings && rec.toppings.length ? formatTicketToppingsLine(rec.toppings) : 'Không topping';
             const diffText = rec.amountDiff ? ` • Chênh lệch: ${rec.amountDiff > 0 ? '+' : ''}${formatVnd(rec.amountDiff)}` : '';
             return `
               <div class="history-card ${isMuted ? 'muted' : ''}">
@@ -3868,6 +4047,7 @@
         sugar: '100%',
         ice: 'Bình thường',
         toppingIds: new Set(),
+        toppingSwaps: {},
         quantity: 1,
         editingCartIndex: null,
       };
@@ -3887,18 +4067,18 @@
           name: item.drinkName,
           basePrice: Math.round((item.totalAmount || 0) / Math.max(1, item.quantity || 1)),
           sizeLExtra: item.size === 'L' ? 5000 : 0,
+          includedToppings: [],
           isActive: true,
         };
       const itemTops = Array.isArray(item.toppings) ? item.toppings : [];
-      const topIds = new Set(
-        state.toppings.filter((t) => itemTops.includes(t.name)).map((t) => t.id)
-      );
+      const { toppingSwaps, extraToppingIds } = parseToppingsAndSwapsForDrink(matchedDrink, itemTops);
       state.sheetState = {
         drink: matchedDrink,
         size: matchedDrink.sizeLExtra > 0 && item.size === 'L' ? 'L' : 'M',
         sugar: item.sugarLevel || '100%',
         ice: item.iceLevel || 'Bình thường',
-        toppingIds: topIds,
+        toppingIds: extraToppingIds,
+        toppingSwaps,
         quantity: Math.max(1, item.quantity || 1),
         editingCartIndex: idx,
       };
@@ -3911,6 +4091,7 @@
       const nextDrink = state.drinks.find((d) => d.id === drinkId);
       if (!nextDrink) return;
       state.sheetState.drink = nextDrink;
+      state.sheetState.toppingSwaps = {};
       if (!(nextDrink.sizeLExtra > 0)) {
         state.sheetState.size = 'M';
       }
@@ -3923,21 +4104,28 @@
       state.modifyState = null;
     }
 
+    function setSheetToppingSwap(slotIndex, newTopId) {
+      if (!state.sheetState) return;
+      if (!state.sheetState.toppingSwaps) state.sheetState.toppingSwaps = {};
+      if (!newTopId) delete state.sheetState.toppingSwaps[slotIndex];
+      else state.sheetState.toppingSwaps[slotIndex] = newTopId;
+      renderCustomizeSheet();
+    }
+
     function computeSheetTotal() {
       const st = state.sheetState;
-      const sizeExtra = st.size === 'L' ? st.drink.sizeLExtra : 0;
-      const chosenToppings = state.toppings.filter((t) => st.toppingIds.has(t.id));
-      const topSum = chosenToppings.reduce((s, t) => s + t.price, 0);
-      return { chosenToppings, total: (st.drink.basePrice + sizeExtra + topSum) * st.quantity };
+      return computeDrinkOrderPricing(st.drink, st.size, st.quantity, st.toppingSwaps, st.toppingIds);
     }
 
     function renderCustomizeSheet() {
       const st = state.sheetState;
       if (!st) return;
-      const { total } = computeSheetTotal();
+      const { incSlots, total } = computeSheetTotal();
       const activeToppings = state.toppings.filter((t) => t.isActive);
       const isEditingCart = typeof st.editingCartIndex === 'number' && st.editingCartIndex >= 0;
       const selectableDrinks = state.drinks.filter((d) => d.isActive || d.id === st.drink.id);
+      const swapHtml = renderToppingSwapSectionHtml(incSlots, st.toppingSwaps || {}, activeToppings, 'setSheetToppingSwap', '4. ');
+      const extraStepNum = incSlots.length ? '5.' : '4.';
 
       document.getElementById('customizeSheet').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
@@ -3981,8 +4169,9 @@
         <div class="chip-wrap">
           ${['Bình thường', 'Ít đá', 'Không đá'].map((ice) => `<button class="chip ${st.ice === ice ? 'selected' : ''}" onclick="state.sheetState.ice='${ice}';renderCustomizeSheet()">${ice}</button>`).join('')}
         </div>
+        ${swapHtml}
         ${activeToppings.length ? `
-          <strong style="font-size:13px">4. Topping thêm</strong>
+          <strong style="font-size:13px">${extraStepNum} Topping thêm</strong>
           <div class="chip-wrap">
             ${activeToppings.map((t) => `<button class="chip ${st.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleSheetTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')}
           </div>` : ''}
@@ -4056,7 +4245,7 @@
 
     function buildRecordFromSheet() {
       const st = state.sheetState;
-      const { chosenToppings, total } = computeSheetTotal();
+      const { toppingsList, total } = computeSheetTotal();
       return {
         id: 'sale-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
         createdAt: new Date().toISOString(),
@@ -4065,7 +4254,7 @@
         size: st.size,
         sugarLevel: st.sugar,
         iceLevel: st.ice,
-        toppings: chosenToppings.map((t) => t.name),
+        toppings: toppingsList,
         quantity: st.quantity,
         totalAmount: total,
         customerName: state.currentCustomerName.trim(),
@@ -4184,7 +4373,7 @@
               Khách: ${escapeHtml(o.customerName || 'Khách lẻ')} • ${formatPaymentMethod(o.paymentMethod)}
             </div>
             <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
-              Size ${o.size} • Đường ${o.sugarLevel} • ${o.iceLevel} • ${o.toppings.length ? 'Topping: ' + escapeHtml(o.toppings.join(', ')) : 'Không topping'}
+              Size ${o.size} • Đường ${o.sugarLevel} • ${o.iceLevel} • ${o.toppings && o.toppings.length ? escapeHtml(formatTicketToppingsLine(o.toppings)) : 'Không topping'}
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px">
               <button class="btn-text" style="font-size:12.5px" onclick="printRecordById('${o.id}')">
@@ -4207,8 +4396,7 @@
       if (!original || !activeDrinks.length) return;
 
       const matchedDrink = activeDrinks.find((d) => d.name === original.drinkName) || activeDrinks[0];
-      const activeToppings = state.toppings.filter((t) => t.isActive);
-      const matchedTopIds = new Set(activeToppings.filter((t) => original.toppings.includes(t.name)).map((t) => t.id));
+      const { toppingSwaps, extraToppingIds } = parseToppingsAndSwapsForDrink(matchedDrink, original.toppings || []);
 
       state.modifyState = {
         original,
@@ -4216,7 +4404,8 @@
         size: original.size,
         sugar: original.sugarLevel,
         ice: original.iceLevel,
-        toppingIds: matchedTopIds,
+        toppingIds: extraToppingIds,
+        toppingSwaps,
         quantity: original.quantity,
         reason: ADJUSTMENT_REASONS[0],
         customReason: '',
@@ -4225,17 +4414,23 @@
       document.getElementById('customizeOverlay').classList.add('open');
     }
 
+    function setModToppingSwap(slotIndex, newTopId) {
+      if (!state.modifyState) return;
+      if (!state.modifyState.toppingSwaps) state.modifyState.toppingSwaps = {};
+      if (!newTopId) delete state.modifyState.toppingSwaps[slotIndex];
+      else state.modifyState.toppingSwaps[slotIndex] = newTopId;
+      renderModifyOrderSheet();
+    }
+
     function renderModifyOrderSheet() {
       const ms = state.modifyState;
       if (!ms) return;
       const activeDrinks = state.drinks.filter((d) => d.isActive);
       const drink = activeDrinks.find((d) => d.id === ms.drinkId) || activeDrinks[0];
       const activeToppings = state.toppings.filter((t) => t.isActive);
-      const chosenToppings = activeToppings.filter((t) => ms.toppingIds.has(t.id));
-      const sizeExtra = ms.size === 'L' ? drink.sizeLExtra : 0;
-      const topSum = chosenToppings.reduce((s, t) => s + t.price, 0);
-      const newTotal = (drink.basePrice + sizeExtra + topSum) * ms.quantity;
+      const { incSlots, total: newTotal } = computeDrinkOrderPricing(drink, ms.size, ms.quantity, ms.toppingSwaps || {}, ms.toppingIds);
       const diff = newTotal - ms.original.totalAmount;
+      const swapHtml = renderToppingSwapSectionHtml(incSlots, ms.toppingSwaps || {}, activeToppings, 'setModToppingSwap', '');
 
       document.getElementById('customizeSheet').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
@@ -4248,7 +4443,7 @@
 
         <div class="input-group">
           <label>Chọn món mới</label>
-          <select class="select-box" id="modDrinkSelect" onchange="state.modifyState.drinkId=this.value;if((state.drinks.find(x=>x.id===this.value)||{}).sizeLExtra===0)state.modifyState.size='M';renderModifyOrderSheet()">
+          <select class="select-box" id="modDrinkSelect" onchange="state.modifyState.drinkId=this.value;state.modifyState.toppingSwaps={};if((state.drinks.find(x=>x.id===this.value)||{}).sizeLExtra===0)state.modifyState.size='M';renderModifyOrderSheet()">
             ${activeDrinks.map((d) => `<option value="${d.id}" ${d.id === drink.id ? 'selected' : ''}>[${escapeHtml(d.category || 'Khác')}] ${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')}
           </select>
         </div>
@@ -4270,7 +4465,9 @@
         <div class="chip-wrap">
           ${['Bình thường', 'Ít đá', 'Không đá'].map((i) => `<button class="chip ${ms.ice === i ? 'selected' : ''}" onclick="state.modifyState.ice='${i}';renderModifyOrderSheet()">${i}</button>`).join('')}
         </div>
+        ${swapHtml}
         ${activeToppings.length ? `
+          <strong style="font-size:12.5px">Topping thêm</strong>
           <div class="chip-wrap">
             ${activeToppings.map((t) => `<button class="chip ${ms.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleModTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')}
           </div>` : ''}
@@ -4329,11 +4526,7 @@
 
       const activeDrinks = state.drinks.filter((d) => d.isActive);
       const drink = activeDrinks.find((d) => d.id === ms.drinkId) || activeDrinks[0];
-      const activeToppings = state.toppings.filter((t) => t.isActive);
-      const chosenToppings = activeToppings.filter((t) => ms.toppingIds.has(t.id));
-      const sizeExtra = ms.size === 'L' ? drink.sizeLExtra : 0;
-      const topSum = chosenToppings.reduce((s, t) => s + t.price, 0);
-      const newTotal = (drink.basePrice + sizeExtra + topSum) * ms.quantity;
+      const { toppingsList, total: newTotal } = computeDrinkOrderPricing(drink, ms.size, ms.quantity, ms.toppingSwaps || {}, ms.toppingIds);
 
       const nowIso = new Date().toISOString();
       const actor = state.currentUser ? state.currentUser.username : 'admin';
@@ -4347,7 +4540,7 @@
         size: ms.size,
         sugarLevel: ms.sugar,
         iceLevel: ms.ice,
-        toppings: chosenToppings.map((t) => t.name),
+        toppings: toppingsList,
         quantity: ms.quantity,
         totalAmount: newTotal,
         customerName: orig.customerName || '',
@@ -4567,10 +4760,19 @@
       render();
     }
 
+    function toggleDlgIncludedTopping(topId) {
+      if (!state._dlgIncludedTopIds) state._dlgIncludedTopIds = new Set();
+      if (state._dlgIncludedTopIds.has(topId)) state._dlgIncludedTopIds.delete(topId);
+      else state._dlgIncludedTopIds.add(topId);
+      const btn = document.getElementById(`dlgIncTop_${topId}`);
+      if (btn) btn.classList.toggle('selected', state._dlgIncludedTopIds.has(topId));
+    }
+
     function openDrinkDialog(id) {
       const existing = id ? state.drinks.find((d) => d.id === id) : null;
       const cats = [...MENU_CATEGORIES, 'Khác'];
       const currentCat = existing ? (existing.category || MENU_CATEGORIES[0]) : MENU_CATEGORIES[0];
+      state._dlgIncludedTopIds = new Set(existing && Array.isArray(existing.includedToppings) ? existing.includedToppings : []);
       document.getElementById('editDialogContent').innerHTML = `
         <h3 style="margin-bottom:14px;font-size:17px">${existing ? 'Thiết Lập Giá Món' : 'Thêm Món Nước Mới'}</h3>
         <div class="input-group">
@@ -4591,6 +4793,16 @@
           <label>Phụ thu Size lớn / XL (+VNĐ, nhập 0 nếu 1 size)</label>
           <input class="input-field" type="number" id="dlgDrinkExtra" value="${existing ? existing.sizeLExtra : 5000}" />
         </div>
+        <div class="input-group">
+          <label>Topping có sẵn trong món (Khách được đổi loại khác)</label>
+          <div class="chip-wrap" style="margin:4px 0 0">
+            ${state.toppings.length ? state.toppings.map((t) => `
+              <button type="button" id="dlgIncTop_${escapeHtml(t.id)}" class="chip ${state._dlgIncludedTopIds.has(t.id) ? 'selected' : ''}" onclick="toggleDlgIncludedTopping('${escapeHtml(t.id)}')">
+                ${escapeHtml(t.name)} (${formatVnd(t.price)})
+              </button>
+            `).join('') : '<span style="font-size:11.5px;color:var(--text-muted)">Chưa có danh sách topping.</span>'}
+          </div>
+        </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;margin-bottom:16px">
           <input type="checkbox" id="dlgDrinkActive" ${!existing || existing.isActive ? 'checked' : ''} />
           Đang mở bán
@@ -4610,12 +4822,17 @@
       const isActive = document.getElementById('dlgDrinkActive').checked;
       if (!name || isNaN(basePrice) || basePrice < 0) return;
 
+      const includedToppings = state.toppings
+        .filter((t) => state._dlgIncludedTopIds && state._dlgIncludedTopIds.has(t.id))
+        .map((t) => t.id);
+
       if (existingId) {
         const idx = state.drinks.findIndex((d) => d.id === existingId);
-        if (idx >= 0) state.drinks[idx] = { id: existingId, category, name, basePrice, sizeLExtra, isActive };
+        if (idx >= 0) state.drinks[idx] = { id: existingId, category, name, basePrice, sizeLExtra, includedToppings, isActive };
       } else {
-        state.drinks.push({ id: 'd-' + Date.now(), category, name, basePrice, sizeLExtra, isActive });
+        state.drinks.push({ id: 'd-' + Date.now(), category, name, basePrice, sizeLExtra, includedToppings, isActive });
       }
+      state._dlgIncludedTopIds = null;
       saveStorage({ replaceMenu: true });
       closeEditDialog();
       render();
@@ -4666,6 +4883,11 @@
 
     function deleteTopping(id) {
       state.toppings = state.toppings.filter((t) => t.id !== id);
+      state.drinks = state.drinks.map((d) => (
+        Array.isArray(d.includedToppings) && d.includedToppings.includes(id)
+          ? { ...d, includedToppings: d.includedToppings.filter((x) => x !== id) }
+          : d
+      ));
       saveStorage({ replaceMenu: true });
       render();
     }
@@ -5575,7 +5797,7 @@
       ctx.fillText(pmTag, width - padX - tagW, custTop);
 
       const drinkTitle = `${(order && order.quantity) || 1}x ${(order && order.drinkName) || 'Món'} (${(order && order.size) || 'M'})`;
-      const tops = Array.isArray(order && order.toppings) && order.toppings.length ? `+ ${order.toppings.join(', ')}` : 'Không topping';
+      const tops = formatTicketToppingsLine(order && order.toppings);
       const optText = `Đường ${(order && order.sugarLevel) || '100%'} • ${(order && order.iceLevel) || 'BT'}`;
 
       // Shrink the drink title until it fits in at most 2 lines inside the body.
@@ -5598,7 +5820,16 @@
       ctx.font = `${F.body}px sans-serif`;
       yPos += 2;
       if (yPos + F.body <= rule2Y) { ctx.fillText(optText, padX, yPos, bodyW); yPos += optLineH; }
-      if (yPos + F.body <= rule2Y) { ctx.fillText(tops, padX, yPos, bodyW); }
+      if (yPos + F.body <= rule2Y) {
+        let fTop = F.body;
+        while (fTop > 11) {
+          ctx.font = `${fTop}px sans-serif`;
+          if (ctx.measureText(tops).width <= bodyW) break;
+          fTop -= 1;
+        }
+        ctx.font = `${fTop}px sans-serif`;
+        ctx.fillText(tops, padX, yPos, bodyW);
+      }
 
       ctx.fillRect(padX, rule2Y, width - padX * 2, 2);
       ctx.font = `bold ${F.total}px sans-serif`;
