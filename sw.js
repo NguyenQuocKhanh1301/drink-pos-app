@@ -1,6 +1,6 @@
 // Bump this on every deploy. It changes the bytes of sw.js, which is what makes
 // the browser install the new worker, and activate() drops every older cache.
-const CACHE_NAME = 'drink-pos-pwa-v24-23';
+const CACHE_NAME = 'drink-pos-pwa-v24-24';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

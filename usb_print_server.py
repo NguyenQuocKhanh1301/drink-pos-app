@@ -544,6 +544,28 @@ def _measure_text_width(hdc, font, text):
     return int(size.cx) if ok else 0
 
 
+def _format_ticket_toppings_line(toppings):
+    if not toppings:
+        return 'Không topping'
+    swaps = []
+    extras = []
+    for item in toppings:
+        s = str(item or '').strip()
+        if not s:
+            continue
+        if s.startswith('Đổi:'):
+            swaps.append(s)
+        else:
+            extras.append(s)
+    if swaps and extras:
+        return ', '.join(swaps) + ', + ' + ', '.join(extras)
+    if swaps:
+        return ', '.join(swaps)
+    if extras:
+        return '+ ' + ', '.join(extras)
+    return 'Không topping'
+
+
 def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
     """Render proportional monochrome ticket bitmap matching selected paper geometry."""
     w = geom['contentW']
@@ -732,11 +754,29 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         top_top = opt_top + opt_line_h + top_pad
         if top_top + 10 < rule2_y:
             toppings = order.get('toppings') or []
-            top_text = '+ ' + ', '.join(str(t) for t in toppings) if toppings else 'Không topping'
+            top_text = _format_ticket_toppings_line(toppings)
+            max_top_w = w - 2 * pad_x
+            f_top_eff = f_opt
+            f_top_custom = None
+            cur_top_w = _measure_text_width(hdc, f_opt, top_text)
+            if cur_top_w > max_top_w:
+                top_sz = 14 if not is_sapo_112 else 10
+                while top_sz >= 10:
+                    cand = _make_font(top_sz, bold=False)
+                    cw = _measure_text_width(hdc, cand, top_text)
+                    if cw <= max_top_w or top_sz == 10:
+                        f_top_custom = cand
+                        f_top_eff = cand
+                        break
+                    gdi32.DeleteObject(cand)
+                    top_sz -= 1
+            gdi32.SelectObject(hdc, hbmp)
             _draw_text(
-                hdc, f_opt, top_text,
+                hdc, f_top_eff, top_text,
                 pad_x, top_top, w - pad_x, rule2_y - 1, DT_LEFT | DT_END_ELLIPSIS
             )
+            if f_top_custom is not None:
+                gdi32.DeleteObject(f_top_custom)
 
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + rule2_h)), black_brush)
         _draw_text(
