@@ -698,8 +698,13 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
         size = str(order.get('size') or 'M')
         drink_text = f'{qty}x {drink_name} ({size})'
 
+        note_raw = str(order.get('note') or '').strip()
+        has_note = bool(note_raw)
+        opt_line_h_eff = max(11, opt_line_h - 2) if has_note else opt_line_h
+        reserve_opts_h = (opt_line_h_eff * 3 + 3) if has_note else (opt_line_h * 2 + 2)
+
         rule2_y = h - footer_h
-        body_top = cust_top + cust_h + opt_line_h // 2
+        body_top = (cust_top + cust_h + (2 if is_sapo_112 else 4)) if has_note else (cust_top + cust_h + opt_line_h // 2)
 
         f_drink_eff = f_drink
         f_drink_small = None
@@ -712,14 +717,15 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             measured_drink_h = _measure_text_height(
                 hdc, f_drink_eff, drink_text, w - 2 * pad_x, DT_LEFT | DT_WORDBREAK
             )
-        avail_drink = rule2_y - (opt_line_h * 2 + 2) - body_top
-        # Prefer a compact 2-line drink title that leaves room for sugar/ice + toppings.
+        avail_drink = rule2_y - reserve_opts_h - body_top
+        # Prefer a compact 2-line drink title that leaves room for sugar/ice + toppings (+ optional Note).
         # DrawTextW under GDI CALCRECT ignores DT_WORDBREAK, so wrap explicitly: the
         # longest word that fits max_width * 2 tells us whether 2 lines are feasible.
         words = drink_text.split()
         widest = max(words, key=len) if words else ''
         shrink = f_drink_size
-        while shrink > 15:
+        min_drink_sz = 13 if has_note else 15
+        while shrink > min_drink_sz:
             cand = _make_font(shrink, bold=True)
             cw = _measure_text_width(hdc, cand, widest)
             ch = _measure_text_height(hdc, cand, drink_text, w - 2 * pad_x, DT_LEFT | DT_SINGLELINE)
@@ -728,13 +734,16 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
                     gdi32.DeleteObject(f_drink_small)
                 f_drink_small = cand
                 f_drink_eff = cand
+                measured_drink_h = _measure_text_height(
+                    hdc, f_drink_eff, drink_text, w - 2 * pad_x, DT_LEFT | DT_WORDBREAK
+                )
                 break
             gdi32.DeleteObject(cand)
             shrink -= 1
         # Measuring leaves the last candidate font selected in the DC; restore the DIB
         # so the body rows are drawn into the bitmap, not the screen DC.
         gdi32.SelectObject(hdc, hbmp)
-        drink_bottom = min(rule2_y - (opt_line_h * 2 + 2), body_top + measured_drink_h)
+        drink_bottom = min(rule2_y - reserve_opts_h, body_top + measured_drink_h)
 
         _draw_text(
             hdc, f_drink_eff, drink_text,
@@ -745,13 +754,14 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
 
         sugar = str(order.get('sugarLevel') or '100%')
         ice = str(order.get('iceLevel') or 'Bình thường')
-        opt_top = drink_bottom + 2
+        opt_top = drink_bottom + (1 if has_note else 2)
         _draw_text(
             hdc, f_opt, f'Đường {sugar} • {ice}',
-            pad_x, opt_top, w - pad_x, min(rule2_y - 1, opt_top + opt_line_h), DT_LEFT | DT_END_ELLIPSIS
+            pad_x, opt_top, w - pad_x, min(rule2_y - 1, opt_top + opt_line_h_eff), DT_LEFT | DT_END_ELLIPSIS
         )
 
-        top_top = opt_top + opt_line_h + top_pad
+        top_top = opt_top + opt_line_h_eff + (0 if has_note else top_pad)
+        top_bottom = min(rule2_y - 1, top_top + opt_line_h_eff) if has_note else (rule2_y - 1)
         if top_top + 10 < rule2_y:
             toppings = order.get('toppings') or []
             top_text = _format_ticket_toppings_line(toppings)
@@ -773,10 +783,34 @@ def render_ticket_bitmap(order, geom, cup_index=1, cup_total=1):
             gdi32.SelectObject(hdc, hbmp)
             _draw_text(
                 hdc, f_top_eff, top_text,
-                pad_x, top_top, w - pad_x, rule2_y - 1, DT_LEFT | DT_END_ELLIPSIS
+                pad_x, top_top, w - pad_x, top_bottom, DT_LEFT | DT_END_ELLIPSIS
             )
             if f_top_custom is not None:
                 gdi32.DeleteObject(f_top_custom)
+
+        if has_note:
+            note_top = top_top + opt_line_h_eff
+            if note_top + 9 <= rule2_y:
+                note_text = f'Note: {note_raw}'
+                max_note_w = w - 2 * pad_x
+                base_note_sz = 10 if is_sapo_112 else (11 if is_compact else max(11, int(15 * scale)))
+                f_note_eff = None
+                note_sz = base_note_sz
+                while note_sz >= 10:
+                    cand = _make_font(note_sz, bold=True)
+                    cw = _measure_text_width(hdc, cand, note_text)
+                    if cw <= max_note_w or note_sz == 10:
+                        f_note_eff = cand
+                        break
+                    gdi32.DeleteObject(cand)
+                    note_sz -= 1
+                gdi32.SelectObject(hdc, hbmp)
+                if f_note_eff is not None:
+                    _draw_text(
+                        hdc, f_note_eff, note_text,
+                        pad_x, note_top, w - pad_x, rule2_y - 1, DT_LEFT | DT_END_ELLIPSIS
+                    )
+                    gdi32.DeleteObject(f_note_eff)
 
         user32.FillRect(hdc, ctypes.byref(wintypes.RECT(pad_x, rule2_y, w - pad_x, rule2_y + rule2_h)), black_brush)
         _draw_text(
