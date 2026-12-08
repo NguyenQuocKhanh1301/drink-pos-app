@@ -1,4 +1,4 @@
-﻿# MEMORY — POS Bán Nước (`v24.28`)
+﻿# MEMORY — POS Bán Nước (`v24.29`)
 
 > Đọc file này trước khi làm việc để nắm trọn kiến trúc, quy tắc và tọa độ dòng code chính xác (0 comments) mà không cần đọc lại toàn bộ codebase.
 
@@ -13,7 +13,7 @@
 8. **Quy trình deploy (chỉ khi được yêu cầu)** & **Bảo mật**: Bump `CACHE_NAME` trong `sw.js`, rebuild `POS_Ban_Nuoc.apk` nếu sửa HTML/bridge/version, push `main` + `gh-pages`. Tuyệt đối không ghi mật khẩu vào `MEMORY.md`, tài liệu hoặc câu trả lời.
 
 ## 1. Kiến trúc & Trạng thái hiện tại
-- **Phiên bản**: Web PWA `v24.28` (Service Worker `drink-pos-pwa-v24-28`), Android APK `POS_Ban_Nuoc.apk` `v2.6.2` (`versionCode="10"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin).
+- **Phiên bản**: Web PWA `v24.29` (Service Worker `drink-pos-pwa-v24-29`), Android APK `POS_Ban_Nuoc.apk` `v2.6.3` (`versionCode="11"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin), Tab 2 Nhân viên chỉ xem & sửa 10 đơn gần nhất (ẩn số ly/doanh thu, cấm xoá).
 - **Kiến trúc 3 tầng**:
   - **Client**: `web_preview/index.html` (PWA offline-first `localStorage`, Canvas preview/renderer) & Android WebView APK `MainActivity.java` (`@JavascriptInterface AndroidPosBridge`, `drinkpos://print`).
   - **Local Bridge (`:8090`)**: `web_preview/usb_print_server.py` (DualStack HTTP IPv4/IPv6, Win32 raw USB `VID_0FE6&PID_811E` / TCP `:9100`, GDI bitmap renderer, lưu cục bộ DB & config máy in per-account).
@@ -28,7 +28,7 @@
   2. **Đồng bộ Tài khoản 2 chiều & Chống hồi sinh (`__users_registry__`)**: Chỉ đẩy `users` + `replaceUsers: true` kèm `accounts.__users_registry__` khi Admin tạo/đổi quyền/đổi MK/khoá/xoá tài khoản (`saveCreateStaffDialog`, `saveChangePasswordDialog`, `changeUserRole`, `toggleStaffActive`, `deleteStaffUser`). Sync 4s chạy cả ở màn hình Đăng nhập (`_triggerAutoSyncEvent`); `enforceActiveSessionUser()` tự động đăng xuất ngay khi tài khoản bị xoá, khoá, hoặc bị đổi mật khẩu, và ẩn `#gdriveSyncCard` ngay khi hạ quyền `admin → staff`.
   3. **Bán hàng & Giỏ**: Chọn món (`openCustomizeSheet`), `Size L`/`Size XL`, đổi topping, `#sheetNoteInput`, in từng ly `[i/N]`.
   4. **Đổi / Hủy đơn trong phiên (Plan 1)**: `openSessionOrdersSheet` → `openModifyOrderSheet` (`#modNoteInput`, `[ĐÃ SỬA LẦN n]`) / `openVoidOrderDialog` → `OrderAuditLog`.
-  5. **Quản trị DB & Báo cáo (Admin)**: Tab 2 sửa/xóa dòng DB (`openAdminEditDbDialog`, `openAdminDeleteDbDialog`); Tab 3 tổng hợp & xóa đơn theo kỳ.
+  5. **Quản trị DB & Báo cáo (Tab 2 & Tab 3)**: Admin ở Tab 2 thấy toàn bộ đơn, `Số ly hiệu lực`, `Doanh thu thực`, và In/Sửa/Xoá; Nhân viên ở Tab 2 chỉ thấy tối đa **10 đơn gần nhất** (`renderHistoryScreen`, badge `updateBadge` tối đa `10`), **ẩn** `Số ly hiệu lực`/`Doanh thu thực`/`.audit-banner`, có quyền **In & Sửa** (`canEditDbRecord` giới hạn trong 10 đơn gần nhất) và **cấm Xoá** (`openAdminDeleteDbDialog` chỉ dành cho Admin). Tab 3 chỉ Admin.
   6. **Cấu hình máy in per-account (`@username`) & Đồng bộ 4 giây**: `localStorage` ↔ `:8090` (`syncServerUrl`/`lanBridgeUrl` trong `getPrintBridgeCandidates`) ↔ Google Drive.
 
 ## 3. Chuẩn In Tem `50×30` (ANTECH AP3120USE, 203 DPI) & iPhone Shortcut
@@ -38,7 +38,7 @@
 
 ## 4. Bản đồ File & Tọa độ Dòng Code Chính xác
 
-### `web_preview/index.html` (`3,512` dòng)
+### `web_preview/index.html` (`3,520` dòng)
 | Dòng | Thành phần / Cụm hàm |
 | :--- | :--- |
 | `L16–218` | `<style>` (142 CSS rules `L16–159`) & static `<body>` shell (`L162–218`) |
@@ -46,11 +46,11 @@
 | `L410–530` | `state`, `PAPER_PRESETS`, `computeDefaultGeometry`, `isAdmin` (`L480`), `USERS_REGISTRY_ACCOUNT_KEY` / `extractAuthoritativeUsers` / `scheduleRegistryRepairIfNeeded`, `serializePrinterConfig`, `applyAccountPrinterToState` |
 | `L535–785` | `getPrintBridgeCandidates` (`L640`), `enforceActiveSessionUser` (`L655`), `absorbRemoteAccountPayload` (`L691`), `fetchAccountSettingsFromServer` (`L731`), `syncAccountSettingsToServer` (`L750`) |
 | `L786–1072` | `syncWithGoogleDriveServer` (`L786`), `applySyncedDatabasePayload` (`L827`), `syncFullDatabaseWithServer` (`L883`), `loadStorage` (`L951`), `saveStorage` |
-| `L1073–1400` | `handleLoginSubmit` (`L1073`), `render`, `renderLoginScreen`, Tab 0 POS, Tab 1 Menu |
-| `L1401–1730` | Tab 2 History & Admin DB, Tab 3 Reports, Tab 4 Staff Accounts (`renderStaffAccountsScreen` `L1635`) |
-| `L1731–2135` | Customize & Cart, Plan 1 Audit, Staff Dialog/CRUD (`openCreateStaffDialog` `L1988`, `openChangePasswordDialog` `L2025`, `saveChangePasswordDialog` `L2037`, `changeUserRole` `L2063`), Drink/Topping Dialogs (`openDrinkDialog` `L2107`) |
-| `L2240–2673` | `buildQrSvg`, `openInstallDialog`, `fetchPrintBridge`, `triggerIosShortcutPrint` (`L2492`), `openIosShortcutGuideDialog` |
-| `L2674–3512` | `renderClientTicketAndPacket` (`L2674`), `checkPrinterStatus`, `printOrderRecords`, `testPrint50x30`, `runIosOneTapPrint`, `renderModeConfigPanelHtml`, `renderPrinterDialogContent` (`L3368`), `migrateAndSwitchGoogleDrive`, `openGoogleDriveSetupGuide`, `openPrinterDialog`, `_triggerAutoSyncEvent` (`L3495`), `bootSync` |
+| `L1073–1402` | `handleLoginSubmit` (`L1073`), `render`, `renderLoginScreen`, Tab 0 POS, Tab 1 Menu |
+| `L1403–1738` | `canEditDbRecord` (`L1403`), Tab 2 History (`renderHistoryScreen` `L1407`, `openAdminEditDbDialog` `L1432`, `saveAdminEditDbDialog` `L1446`, `openAdminDeleteDbDialog` `L1490`), Tab 3 Reports, Tab 4 Staff Accounts (`renderStaffAccountsScreen` `L1643`) |
+| `L1739–2143` | Customize & Cart, Plan 1 Audit, Staff Dialog/CRUD, Drink/Topping Dialogs |
+| `L2248–2681` | `buildQrSvg`, `openInstallDialog`, `fetchPrintBridge`, `triggerIosShortcutPrint`, `openIosShortcutGuideDialog` |
+| `L2682–3520` | `renderClientTicketAndPacket`, `checkPrinterStatus`, `printOrderRecords`, `testPrint50x30`, `runIosOneTapPrint`, `renderModeConfigPanelHtml`, `renderPrinterDialogContent`, `migrateAndSwitchGoogleDrive`, `openGoogleDriveSetupGuide`, `openPrinterDialog`, `_triggerAutoSyncEvent`, `bootSync` |
 
 ### `web_preview/usb_print_server.py` (`1,031` dòng), `google_drive_server.gs` (`244` dòng), `MainActivity.java` (`257` dòng)
 - **`usb_print_server.py`**:
