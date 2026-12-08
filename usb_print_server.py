@@ -474,6 +474,19 @@ def _normalize_users_list(raw_users):
             'isActive': bool(item.get('isActive', True)), 'createdAt': str(item.get('createdAt') or datetime.now().isoformat()),
         })
     return cleaned
+_USERS_REGISTRY_KEY = '__users_registry__'
+def _extract_users_from_registry_entry(entry):
+    if not isinstance(entry, dict):
+        return None, ''
+    inner = entry.get('printer') if isinstance(entry.get('printer'), dict) else entry
+    raw_users = inner.get('users') if isinstance(inner, dict) else None
+    norm = _normalize_users_list(raw_users)
+    ts = str(entry.get('updatedAt') or (inner.get('updatedAt') if isinstance(inner, dict) else '') or '')
+    return (norm if norm else None), ts
+def _make_users_registry_entry(users, updated_at=None):
+    ts = str(updated_at or datetime.now().isoformat())
+    norm = _normalize_users_list(users) or []
+    return {'printer': {'users': norm, 'updatedAt': ts}, 'updatedAt': ts}
 def _save_account_settings_store_locked(store):
     _atomic_write_json(ACCOUNT_SETTINGS_PATH, store)
 def _load_account_settings_store_locked():
@@ -492,11 +505,20 @@ def _load_account_settings_store_locked():
             clean_u = str(uname or '').strip().lower()
             if not clean_u:
                 continue
+            if clean_u == _USERS_REGISTRY_KEY:
+                reg_users, reg_ts = _extract_users_from_registry_entry(entry)
+                if reg_users:
+                    accounts[_USERS_REGISTRY_KEY] = _make_users_registry_entry(reg_users, reg_ts)
+                continue
             printer_raw = entry.get('printer') if isinstance(entry, dict) else entry
             accounts[clean_u] = {'printer': normalize_printer_settings(printer_raw, DEFAULT_PRINTER_SETTINGS), 'updatedAt': str(entry.get('updatedAt') or '') if isinstance(entry, dict) else ''}
     if 'admin' not in accounts:
         accounts['admin'] = {'printer': dict(DEFAULT_PRINTER_SETTINGS), 'updatedAt': now_iso}
-    return {'schemaVersion': SPEC_SCHEMA_VERSION, 'defaultPrinter': default_printer, 'accounts': accounts, 'users': _normalize_users_list(loaded.get('users')) or []}
+    loaded_users = _normalize_users_list(loaded.get('users')) or []
+    reg_users, _ = _extract_users_from_registry_entry(accounts.get(_USERS_REGISTRY_KEY))
+    if reg_users and not loaded_users:
+        loaded_users = reg_users
+    return {'schemaVersion': SPEC_SCHEMA_VERSION, 'defaultPrinter': default_printer, 'accounts': accounts, 'users': loaded_users}
 def get_bridge_config():
     data, lan_ips = _read_json_dict(BRIDGE_CONFIG_PATH), get_local_lan_ips()
     if lan_ips and not data.get('lanUrl'):
@@ -541,6 +563,16 @@ def _merge_accounts_into_store(acct_store, incoming_accounts, force=False):
         clean_u = str(uname or '').strip().lower()
         if not clean_u or not isinstance(entry, dict):
             continue
+        if clean_u == _USERS_REGISTRY_KEY:
+            reg_users, in_ts = _extract_users_from_registry_entry(entry)
+            ex_entry = accounts.get(_USERS_REGISTRY_KEY)
+            if reg_users and (force or not ex_entry or (in_ts and in_ts > str((ex_entry or {}).get('updatedAt') or ''))):
+                next_reg = _make_users_registry_entry(reg_users, in_ts or datetime.now().isoformat())
+                if ex_entry != next_reg:
+                    accounts[_USERS_REGISTRY_KEY], changed = next_reg, True
+                if acct_store.get('users') != reg_users:
+                    acct_store['users'], changed = reg_users, True
+            continue
         raw_printer = entry.get('printer') if isinstance(entry.get('printer'), dict) else entry
         in_ts, ex_entry = str(entry.get('updatedAt') or raw_printer.get('updatedAt') or ''), accounts.get(clean_u)
         if force or not ex_entry or (in_ts and in_ts > str((ex_entry or {}).get('updatedAt') or '')):
@@ -549,25 +581,31 @@ def _merge_accounts_into_store(acct_store, incoming_accounts, force=False):
                 accounts[clean_u], changed = next_entry, True
     acct_store['accounts'] = accounts
     return changed
-def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=False):
+def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=False, replace_users=False):
     cfg = get_bridge_config()
     target_url = str(gdrive_url or cfg.get('gdriveServerUrl') or '').strip()
     if not target_url.startswith('https://script.google.com/'):
         return None
     target_folder = str(folder_url or cfg.get('gdriveFolderUrl') or '').strip()
+    push_users = bool(full_migration or replace_users)
     with GDRIVE_SYNC_LOCK:
         try:
             with SHARED_DB_LOCK:
                 db = _load_shared_db_locked()
             with SETTINGS_LOCK:
                 acct_store = _load_account_settings_store_locked()
+            out_accounts = dict(acct_store.get('accounts') or {})
+            if push_users and acct_store.get('users') and _USERS_REGISTRY_KEY not in out_accounts:
+                out_accounts[_USERS_REGISTRY_KEY] = _make_users_registry_entry(acct_store.get('users'))
             body = {
                 'action': 'sync', 'folderUrl': target_folder, 'fullMigration': bool(full_migration),
-                'replaceMenu': bool(full_migration), 'replaceUsers': bool(full_migration),
+                'replaceMenu': bool(full_migration), 'replaceUsers': push_users,
                 'salesRecords': db.get('salesRecords', []), 'auditLogs': db.get('auditLogs', []),
                 'deletedSaleIds': db.get('deletedSaleIds', []), 'drinks': db.get('drinks', []),
-                'toppings': db.get('toppings', []), 'users': acct_store.get('users', []), 'accounts': acct_store.get('accounts', {}),
+                'toppings': db.get('toppings', []), 'accounts': out_accounts,
             }
+            if push_users:
+                body['users'] = acct_store.get('users', [])
             if full_migration:
                 body['defaultPrinter'] = acct_store.get('defaultPrinter', DEFAULT_PRINTER_SETTINGS)
             req = UrlRequest(target_url, data=json.dumps(body, ensure_ascii=False).encode('utf-8'), headers={'Content-Type': 'text/plain;charset=utf-8'}, method='POST')
@@ -580,21 +618,18 @@ def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=Fals
                 if new_url.startswith('https://script.google.com/'):
                     _save_wifi_bridge_config(port=PORT, gdrive_override={'gdriveServerUrl': new_url})
                     _publish_bridge_config_to_gh_pages()
-                    return _sync_local_db_with_gdrive(new_url, target_folder, full_migration=full_migration)
+                    return _sync_local_db_with_gdrive(new_url, target_folder, full_migration=full_migration, replace_users=replace_users)
             with SHARED_DB_LOCK:
                 _merge_shared_db_locked(remote)
             with SETTINGS_LOCK:
                 store, changed_acct = _load_account_settings_store_locked(), False
-                if isinstance(remote.get('users'), list) and remote['users']:
-                    ex_users = {str(u.get('username') or '').lower(): u for u in store.get('users', []) if isinstance(u, dict)}
-                    for u in remote['users']:
-                        uk = str((u or {}).get('username') or '').lower()
-                        if uk and uk not in ex_users:
-                            ex_users[uk], changed_acct = u, True
-                    if changed_acct:
-                        store['users'] = list(ex_users.values())
                 if isinstance(remote.get('accounts'), dict) and _merge_accounts_into_store(store, remote['accounts'], force=False):
                     changed_acct = True
+                rem_reg_users, _ = _extract_users_from_registry_entry((remote.get('accounts') or {}).get(_USERS_REGISTRY_KEY) if isinstance(remote.get('accounts'), dict) else None)
+                if not rem_reg_users and not push_users and isinstance(remote.get('users'), list) and remote['users']:
+                    norm_remote_users = _normalize_users_list(remote['users'])
+                    if norm_remote_users and norm_remote_users != store.get('users'):
+                        store['users'], changed_acct = norm_remote_users, True
                 if changed_acct:
                     _save_account_settings_store_locked(store)
             if remote.get('gdriveFolderUrl') or remote.get('sheetUrl'):
@@ -850,21 +885,17 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                 db = _merge_shared_db_locked(payload)
                 db_changed = int(db.get('revision') or 0) != prev_rev
             changed_users, changed_accounts = False, False
+            push_users = payload.get('replaceUsers') is True
             with SETTINGS_LOCK:
                 acct_store = _load_account_settings_store_locked()
                 incoming_users = _normalize_users_list(payload.get('users'))
                 if incoming_users is not None:
-                    if payload.get('replaceUsers') is True or not acct_store.get('users'):
+                    if push_users or not acct_store.get('users'):
                         if incoming_users != acct_store.get('users'):
                             acct_store['users'], changed_users = incoming_users, True
-                    else:
-                        ex_by_u = {str(u.get('username') or '').lower(): u for u in (acct_store.get('users') or []) if isinstance(u, dict) and u.get('username')}
-                        for u in incoming_users:
-                            uk = str(u.get('username') or '').lower()
-                            if uk and uk not in ex_by_u:
-                                ex_by_u[uk], changed_users = u, True
-                        if changed_users:
-                            acct_store['users'] = list(ex_by_u.values())
+                        if push_users:
+                            acct_store.setdefault('accounts', {})[_USERS_REGISTRY_KEY] = _make_users_registry_entry(incoming_users)
+                            changed_accounts = True
                 if isinstance(payload.get('accounts'), dict) and _merge_accounts_into_store(acct_store, payload['accounts'], force=bool(payload.get('fullMigration'))):
                     changed_accounts = True
                 if changed_users or changed_accounts:
@@ -872,15 +903,15 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             resp_data, bridge_cfg = self._sync_payload(db, acct_store)
             self._send_json(200, resp_data)
             if bridge_cfg.get('gdriveServerUrl') and not payload.get('_fromGdriveMirror') and not payload.get('clientSyncedGdrive') and (db_changed or changed_users or changed_accounts):
-                threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
+                threading.Thread(target=_sync_local_db_with_gdrive, kwargs={'replace_users': bool(push_users and changed_users)}, daemon=True).start()
             return
         if clean_path == '/api/account/settings':
-            username, now_iso, changed_settings = str(payload.get('username') or '').strip().lower(), datetime.now().isoformat(), False
+            username, now_iso, changed_settings, users_changed = str(payload.get('username') or '').strip().lower(), datetime.now().isoformat(), False, False
             with SETTINGS_LOCK:
                 store = _load_account_settings_store_locked()
                 actor_user = next((u for u in (store.get('users') or []) if isinstance(u, dict) and str(u.get('username') or '').strip().lower() == username), None)
                 is_actor_admin = (username == 'admin') or bool(actor_user and actor_user.get('role') == 'admin')
-                if username and isinstance(payload.get('printer'), dict):
+                if username and username != _USERS_REGISTRY_KEY and isinstance(payload.get('printer'), dict):
                     raw_printer = payload['printer']
                     updated_at = str(payload.get('updatedAt') or raw_printer.get('updatedAt') or now_iso)
                     prev_entry = store['accounts'].get(username)
@@ -889,13 +920,17 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
                         if prev_entry != next_entry:
                             store['accounts'][username], changed_settings = next_entry, True
                 incoming_users = _normalize_users_list(payload.get('users'))
-                if incoming_users is not None and (is_actor_admin or not store.get('users')) and incoming_users != store.get('users'):
-                    store['users'], changed_settings = incoming_users, True
+                if incoming_users is not None and (payload.get('replaceUsers') is True or not store.get('users')) and (is_actor_admin or not store.get('users')) and incoming_users != store.get('users'):
+                    store['users'], users_changed, changed_settings = incoming_users, True, True
+                    if payload.get('replaceUsers') is True:
+                        store.setdefault('accounts', {})[_USERS_REGISTRY_KEY] = _make_users_registry_entry(incoming_users, now_iso)
+                if isinstance(payload.get('accounts'), dict) and _merge_accounts_into_store(store, payload['accounts'], force=False):
+                    changed_settings = True
                 if changed_settings:
                     _save_account_settings_store_locked(store)
             bridge_cfg = get_bridge_config()
             if changed_settings and bridge_cfg.get('gdriveServerUrl') and not payload.get('clientSyncedGdrive'):
-                threading.Thread(target=_sync_local_db_with_gdrive, daemon=True).start()
+                threading.Thread(target=_sync_local_db_with_gdrive, kwargs={'replace_users': bool(users_changed and payload.get('replaceUsers') is True)}, daemon=True).start()
             return self._send_json(200, self._account_payload(username, store))
         connection_mode = str(payload.get('connectionMode') or 'USB').upper()
         lan_ip = str(payload.get('lanIp') or '').strip()

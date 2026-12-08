@@ -388,7 +388,7 @@
       sessionOrderIds: [], cart: [], sheetState: null, modifyState: null, accountSettings: {}, deletedSaleIds: [], syncServerUrl: '',
       cloudBridgeUrl: '', lanBridgeUrl: 'http://192.168.1.86:8090', gdriveServerUrl: DEFAULT_GDRIVE_SERVER_URL, gdriveFolderUrl: '',
       gdriveSheetUrl: '', gdriveStatusText: '', gdriveMigrating: false, activeBridgeBase: '', dbRevision: 0, lastDbSyncAt: '',
-      _syncInFlight: false, _syncPromise: null, _pendingSyncOpts: null, _localMutationSeq: 0, devicePrinterSeeded: false, printer: {
+      _syncInFlight: false, _syncPromise: null, _pendingSyncOpts: null, _localMutationSeq: 0, _localUserMutationSeq: 0, devicePrinterSeeded: false, printer: {
         connected: false, usbConnected: false, tcpConnected: false, connectionMode: IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE',
         expandedMode: null, isEditingSpecs: false, lanIp: '192.168.1.111', lanPort: 9100, iosPrintMethod: 'SHORTCUT',
         iosShortcutName: 'POSprint', androidWebMethod: 'APK_BRIDGE', webUsbName: '', _webUsbDevice: null, localLanIps: [],
@@ -448,7 +448,51 @@
         contentHMm: roundMm(contentHMm), leftOffsetMm: roundMm(leftOffsetMm), feedMm: roundMm(feedMm),
         defaultFeedMm: roundMm(defaultFeedMm), useDefaultFeed, bottomMarginMm, gapMm: roundMm(gapMm), contentW, contentH, offsetDots,
         feedDots, }; }
-    function isAdmin() { return Boolean(state.currentUser && state.currentUser.role === 'admin'); }
+    function isAdmin() { return Boolean(state.currentUser && String(state.currentUser.role || '').toLowerCase() === 'admin'); }
+    const USERS_REGISTRY_ACCOUNT_KEY = '__users_registry__';
+    function getUsersRegistryEntry(accountsObj) {
+      if (!accountsObj || typeof accountsObj !== 'object') return null;
+      const entry = accountsObj[USERS_REGISTRY_ACCOUNT_KEY];
+      if (!entry || typeof entry !== 'object') return null;
+      const regUsers = entry.printer && Array.isArray(entry.printer.users)
+        ? entry.printer.users
+        : (Array.isArray(entry.users) ? entry.users : null);
+      if (!regUsers || regUsers.length === 0) return null;
+      return { users: regUsers, updatedAt: String(entry.updatedAt || (entry.printer && entry.printer.updatedAt) || ''), }; }
+    function extractAuthoritativeUsers(data) {
+      if (!data || typeof data !== 'object') return null;
+      const remoteReg = getUsersRegistryEntry(data.accounts);
+      const localReg = getUsersRegistryEntry(state.accountSettings);
+      if (localReg && localReg.updatedAt && (!remoteReg || !remoteReg.updatedAt || localReg.updatedAt > remoteReg.updatedAt)) {
+        return localReg.users; }
+      if (remoteReg) return remoteReg.users;
+      return Array.isArray(data.users) && data.users.length > 0 ? data.users : null; }
+    function usersListSignature(list) {
+      if (!Array.isArray(list)) return '';
+      return list.map((u) => `${u.id || ''}|${String(u.username || '').toLowerCase()}|${u.password || ''}|${u.displayName || ''}|${u.role || 'staff'}|${u.isActive !== false}`).join(';;'); }
+    function recordUsersRegistrySnapshot() {
+      const nowIso = new Date().toISOString();
+      if (!state.accountSettings || typeof state.accountSettings !== 'object') { state.accountSettings = {}; }
+      state.accountSettings[USERS_REGISTRY_ACCOUNT_KEY] = {
+        printer: { users: structuredClone(state.users), updatedAt: nowIso, }, updatedAt: nowIso, };
+      localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings));
+      return state.accountSettings[USERS_REGISTRY_ACCOUNT_KEY]; }
+    function scheduleRegistryRepairIfNeeded(data) {
+      const remoteReg = getUsersRegistryEntry(data && data.accounts);
+      const localReg = getUsersRegistryEntry(state.accountSettings);
+      const authReg = (localReg && localReg.updatedAt && (!remoteReg || !remoteReg.updatedAt || localReg.updatedAt > remoteReg.updatedAt))
+        ? localReg : remoteReg;
+      if (!authReg || !Array.isArray(data && data.users)) return;
+      if (usersListSignature(data.users) === usersListSignature(authReg.users)) return;
+      const sig = `${authReg.updatedAt}:${usersListSignature(authReg.users)}`;
+      if (state._lastRegistryRepairSig === sig && (Date.now() - (state._lastRegistryRepairAt || 0)) < 15000) return;
+      state._lastRegistryRepairSig = sig;
+      state._lastRegistryRepairAt = Date.now();
+      state.users = authReg.users.slice();
+      if (!state.users.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
+        state.users.unshift(structuredClone(DEFAULT_ADMIN)); }
+      localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
+      setTimeout(() => { syncFullDatabaseWithServer({ replaceUsers: true }); }, 150); }
     function formatPaymentMethod(pm) { return String(pm || 'CASH').toUpperCase() === 'TRANSFER' ? 'Chuyển khoản' : 'Tiền mặt'; }
     function getActiveAccountKey(usernameOverride = null) {
       const raw = usernameOverride || (state.currentUser && state.currentUser.username) || 'admin';
@@ -494,7 +538,7 @@
       updatePrinterPillDom(); }
     function applyAccountPrinterToState(username) {
       const uname = username ? String(username).trim().toLowerCase() : '';
-      const entry = uname && state.accountSettings && state.accountSettings[uname];
+      const entry = (uname && uname !== USERS_REGISTRY_ACCOUNT_KEY && state.accountSettings && state.accountSettings[uname]) || null;
       const cfg = (entry && typeof entry === 'object') ? (entry.printer && typeof entry.printer === 'object' ? entry.printer : entry)
         : getDefaultAccountPrinterConfig();
       state.printer.connected = false;
@@ -575,22 +619,48 @@
         if (!urls.includes(clean)) urls.push(clean); };
       if ( !IS_NATIVE_APK && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' ||
           window.location.port === '8090') ) { addUrl(window.location.origin); }
+      addUrl(state.syncServerUrl);
+      addUrl(state.lanBridgeUrl);
+      addUrl(state.cloudBridgeUrl);
       addUrl('http://127.0.0.1:8090');
       addUrl('http://localhost:8090');
       return urls; }
-    function absorbRemoteAccountPayload(data, { allowUserMerge = true } = {}) {
+    function enforceActiveSessionUser() {
+      if (!state.currentUser) return true;
+      const uname = String(state.currentUser.username || '').trim().toLowerCase();
+      const prevRole = String(state.currentUser.role || '').toLowerCase();
+      const refreshedMe = state.users.find((x) => String(x.username || '').trim().toLowerCase() === uname);
+      if (!refreshedMe) {
+        logoutUser();
+        saveStorage(null);
+        showSnackbar('Tài khoản của bạn đã bị Admin xoá', 4500);
+        return false; }
+      if (!refreshedMe.isActive) {
+        logoutUser();
+        saveStorage(null);
+        showSnackbar('Tài khoản của bạn đã bị Admin tạm khoá', 4500);
+        return false; }
+      state.currentUser = refreshedMe;
+      const nextRole = String(refreshedMe.role || '').toLowerCase();
+      if (prevRole !== nextRole) {
+        saveStorage(null);
+        if (nextRole !== 'admin' && state.currentTab !== 0 && state.currentTab !== 2) { state.currentTab = 0; }
+        render();
+        const dlgOverlay = document.getElementById('editDialogOverlay');
+        if (dlgOverlay && dlgOverlay.classList.contains('open')) {
+          const dlgHtml = String(document.getElementById('editDialogContent')?.innerHTML || '');
+          const isPrinterOrCloudDlg = Boolean( document.getElementById('gdriveSyncCard')
+            || document.getElementById('connectionModesSection') || dlgHtml.includes('Google Drive') );
+          if (isPrinterOrCloudDlg) { renderPrinterDialogContent(); } }
+        showSnackbar(`Quyền tài khoản @${uname} đã cập nhật thành ${nextRole === 'admin' ? 'Admin' : 'Nhân viên'}`, 4000); }
+      return true; }
+    function absorbRemoteAccountPayload(data, { allowUserMerge = true, deferSessionCheck = false } = {}) {
       if (!data || !data.ok) return;
-      if (allowUserMerge && Array.isArray(data.users) && data.users.length > 0 && !isAdmin()) {
-        const merged = data.users.slice();
-        if (!merged.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
-          merged.unshift(structuredClone(DEFAULT_ADMIN)); }
-        state.users = merged;
-        localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users)); }
       if (!state.accountSettings || typeof state.accountSettings !== 'object') { state.accountSettings = {}; }
       const incomingAccounts = (data.accounts && typeof data.accounts === 'object') ? { ...data.accounts } : {};
       if (data.hasSavedAccount && data.username && data.printer && typeof data.printer === 'object') {
         const cleanSingleU = String(data.username).trim().toLowerCase();
-        if (cleanSingleU) {
+        if (cleanSingleU && cleanSingleU !== USERS_REGISTRY_ACCOUNT_KEY) {
           incomingAccounts[cleanSingleU] = { printer: data.printer, updatedAt: data.updatedAt || data.printer.updatedAt || '', }; } }
       let changedAccounts = false;
       let activeUserUpdated = false;
@@ -607,8 +677,17 @@
           if (JSON.stringify(exEntry) !== JSON.stringify(normalizedEntry)) {
             state.accountSettings[cleanU] = normalizedEntry;
             changedAccounts = true;
-            if (activeKey && cleanU === activeKey) { activeUserUpdated = true; } } } }
+            if (cleanU !== USERS_REGISTRY_ACCOUNT_KEY && activeKey && cleanU === activeKey) { activeUserUpdated = true; } } } }
       if (changedAccounts) { localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings)); }
+      if (allowUserMerge && !state._pendingSyncOpts?.replaceUsers) {
+        const nextUsers = extractAuthoritativeUsers(data);
+        if (Array.isArray(nextUsers) && nextUsers.length > 0) {
+          const merged = nextUsers.slice();
+          if (!merged.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
+            merged.unshift(structuredClone(DEFAULT_ADMIN)); }
+          state.users = merged;
+          localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
+          if (!deferSessionCheck) { enforceActiveSessionUser(); } } }
       if (activeUserUpdated && activeKey && !state.printer.isEditingSpecs) {
         const dlgOverlay = document.getElementById('editDialogOverlay');
         const dlgOpen = Boolean(dlgOverlay?.classList.contains('open'));
@@ -621,28 +700,32 @@
     async function fetchAccountSettingsFromServer(username = '') {
       const cleanU = username ? String(username).trim().toLowerCase() : '';
       const qs = cleanU ? `?username=${encodeURIComponent(cleanU)}` : '';
-      try {
-        const { res, base } = await fetchPrintBridge(`/api/account/settings${qs}`, {}, 1500);
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.ok) {
-            state.syncServerUrl = base;
-            localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
-            absorbRemoteAccountPayload(data);
-            return data; } } } catch (_) {}
-      const gData = await syncWithGoogleDriveServer({ action: 'sync' });
-      if (gData && gData.ok) {
-        absorbRemoteAccountPayload(gData);
-        return gData; }
-      return null; }
+      const startUserSeq = state._localUserMutationSeq || 0;
+      const lanPromise = (async () => {
+        try { const { res, base } = await fetchPrintBridge(`/api/account/settings${qs}`, {}, 1500);
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.ok) {
+              state.syncServerUrl = base;
+              localStorage.setItem(STORAGE_KEYS.syncServerUrl, base);
+              return data; } } } catch (_) {}
+        return null; })();
+      const gdrivePromise = syncWithGoogleDriveServer({ action: 'sync' }).catch(() => null);
+      const [lanData, gdriveData] = await Promise.all([lanPromise, gdrivePromise]);
+      const allowUserMerge = (state._localUserMutationSeq || 0) === startUserSeq;
+      if (lanData) absorbRemoteAccountPayload(lanData, { allowUserMerge, deferSessionCheck: Boolean(gdriveData) });
+      if (gdriveData) absorbRemoteAccountPayload(gdriveData, { allowUserMerge, deferSessionCheck: false });
+      return gdriveData || lanData || null; }
     async function syncAccountSettingsToServer(includeUsers = false, usernameOverride = null) {
       const hasActor = Boolean(usernameOverride || (state.currentUser && state.currentUser.username));
       if (!hasActor && !includeUsers) return null;
       const uname = getActiveAccountKey(usernameOverride);
       const acctEntry = state.accountSettings && state.accountSettings[uname] ? state.accountSettings[uname] : null;
-      const canManageUsers = Boolean(includeUsers || isAdmin());
+      const canManageUsers = Boolean(includeUsers);
       const bodyObj = { username: uname, };
-      if (canManageUsers) { bodyObj.users = state.users; }
+      if (canManageUsers) {
+        bodyObj.users = state.users;
+        bodyObj.replaceUsers = true; }
       if (acctEntry && acctEntry.printer) {
         bodyObj.printer = acctEntry.printer;
         bodyObj.updatedAt = acctEntry.updatedAt || ''; }
@@ -650,10 +733,13 @@
       const hasGdrive = gUrl.startsWith('https://script.google.com/');
       if (hasGdrive) {
         bodyObj.clientSyncedGdrive = true;
-        const gPayload = { accounts: acctEntry ? { [uname]: acctEntry } : {}, };
+        const gAccounts = acctEntry ? { [uname]: acctEntry } : {};
+        if (canManageUsers && state.accountSettings && state.accountSettings[USERS_REGISTRY_ACCOUNT_KEY]) {
+          gAccounts[USERS_REGISTRY_ACCOUNT_KEY] = state.accountSettings[USERS_REGISTRY_ACCOUNT_KEY]; }
+        const gPayload = { accounts: gAccounts, };
         if (canManageUsers) {
           gPayload.users = state.users;
-          gPayload.replaceUsers = Boolean(includeUsers); }
+          gPayload.replaceUsers = true; }
         syncWithGoogleDriveServer(gPayload).then((gData) => {
           if (gData && gData.ok) absorbRemoteAccountPayload(gData, { allowUserMerge: false }); }).catch(() => {}); }
       try { const { res, base } = await fetchPrintBridge('/api/account/settings', { method: 'POST',
@@ -754,15 +840,17 @@
         if (Array.isArray(data.drinks) && (data.drinks.length > 0 || opts.resetAll)) {
           state.drinks = data.drinks.map(normalizeDrinkItem); }
         if (Array.isArray(data.toppings) && (data.toppings.length > 0 || opts.resetAll)) { state.toppings = data.toppings; } }
-      if (!pending.replaceUsers && Array.isArray(data.users) && data.users.length > 0) {
-        const syncedUsers = data.users.slice();
-        if (!syncedUsers.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
-          syncedUsers.unshift(structuredClone(DEFAULT_ADMIN)); }
-        state.users = syncedUsers;
-        if (state.currentUser) {
-          const refreshedMe = state.users.find( (x) => x.username.toLowerCase() === state.currentUser.username.toLowerCase() );
-          if (refreshedMe && refreshedMe.isActive) { state.currentUser = refreshedMe; } } }
       absorbRemoteAccountPayload(data, { allowUserMerge: false });
+      if (!opts.replaceUsers && !pending.replaceUsers && !opts._userMutatedDuringSync) {
+        const authUsers = extractAuthoritativeUsers(data);
+        if (Array.isArray(authUsers) && authUsers.length > 0) {
+          const syncedUsers = authUsers.slice();
+          if (!syncedUsers.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
+            syncedUsers.unshift(structuredClone(DEFAULT_ADMIN)); }
+          state.users = syncedUsers;
+          if (!opts.deferSessionCheck) {
+            enforceActiveSessionUser();
+            scheduleRegistryRepairIfNeeded(data); } } }
       return true; }
     async function syncFullDatabaseWithServer(opts = {}) {
       if (state._syncInFlight && state._syncPromise) {
@@ -773,23 +861,31 @@
         return await state._syncPromise; }
       state._syncInFlight = true;
       const startMutationSeq = state._localMutationSeq || 0;
+      const startUserSeq = state._localUserMutationSeq || 0;
       state._syncPromise = (async () => {
         try {
           if (!IS_NATIVE_APK && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
             await discoverRemoteBridgeUrl(); }
-          const _dbSig = () => JSON.stringify({ salesLen: state.salesRecords.length, salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '', auditLen: state.auditLogs.length, usersLen: state.users.length, drinksLen: state.drinks.length, drinksSig: state.drinks.map((x) => `${x.id}:${x.basePrice}:${x.isActive}:${(x.includedToppings || []).join(',')}`).join('|'), topLen: state.toppings.length, topSig: state.toppings.map((x) => `${x.id}:${x.price}:${x.isActive}`).join('|'), });
+          const _dbSig = () => JSON.stringify({ salesLen: state.salesRecords.length, salesHead: state.salesRecords[0] ? `${state.salesRecords[0].id}:${state.salesRecords[0].status}:${state.salesRecords[0].adjustedAt}` : '', auditLen: state.auditLogs.length, usersLen: state.users.length, usersSig: state.users.map((u) => `${u.username}:${u.role}:${u.isActive}:${u.password}`).join('|'), drinksLen: state.drinks.length, drinksSig: state.drinks.map((x) => `${x.id}:${x.basePrice}:${x.isActive}:${(x.includedToppings || []).join(',')}`).join('|'), topLen: state.toppings.length, topSig: state.toppings.map((x) => `${x.id}:${x.price}:${x.isActive}`).join('|'), });
           const prevSig = _dbSig();
           const gUrl = (state.gdriveServerUrl || DEFAULT_GDRIVE_SERVER_URL || '').trim();
           const hasGdrive = gUrl.startsWith('https://script.google.com/');
+          const pushUsers = Boolean(opts.replaceUsers || opts.fullMigration);
           const payload = { salesRecords: state.salesRecords, auditLogs: state.auditLogs, deletedSaleIds: state.deletedSaleIds,
-            drinks: state.drinks, toppings: state.toppings, users: state.users, replaceMenu: Boolean(opts.replaceMenu),
-            replaceUsers: Boolean(opts.replaceUsers), resetAll: Boolean(opts.resetAll), clientSyncedGdrive: hasGdrive, };
+            drinks: state.drinks, toppings: state.toppings, replaceMenu: Boolean(opts.replaceMenu),
+            replaceUsers: pushUsers, resetAll: Boolean(opts.resetAll), clientSyncedGdrive: hasGdrive, };
+          if (pushUsers) { payload.users = state.users; }
           if (opts.fullMigration || opts.pushAccounts) {
             payload.accounts = state.accountSettings;
-            payload.defaultPrinter = serializePrinterConfig(); } else if (state.currentUser && state.currentUser.username) {
-            const activeU = getActiveAccountKey();
-            if (state.accountSettings && state.accountSettings[activeU]) {
-              payload.accounts = { [activeU]: state.accountSettings[activeU] }; } }
+            payload.defaultPrinter = serializePrinterConfig(); } else {
+            const partialAccounts = {};
+            if (state.currentUser && state.currentUser.username) {
+              const activeU = getActiveAccountKey();
+              if (state.accountSettings && state.accountSettings[activeU]) {
+                partialAccounts[activeU] = state.accountSettings[activeU]; } }
+            if (pushUsers && state.accountSettings && state.accountSettings[USERS_REGISTRY_ACCOUNT_KEY]) {
+              partialAccounts[USERS_REGISTRY_ACCOUNT_KEY] = state.accountSettings[USERS_REGISTRY_ACCOUNT_KEY]; }
+            if (Object.keys(partialAccounts).length > 0) { payload.accounts = partialAccounts; } }
           const syncLanPromise = (async () => {
             try { const { res, base } = await fetchPrintBridge('/api/db/sync', { method: 'POST',
                 headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), }, 1500);
@@ -804,15 +900,16 @@
           const [lanData, gdriveData] = await Promise.all([syncLanPromise, syncGdrivePromise]);
           const primaryData = gdriveData || lanData;
           if (!primaryData) return null;
-          if (lanData) applySyncedDatabasePayload(lanData, opts);
-          if (gdriveData) applySyncedDatabasePayload(gdriveData, opts);
+          const syncOpts = { ...opts, _userMutatedDuringSync: (state._localUserMutationSeq || 0) !== startUserSeq };
+          if (lanData) applySyncedDatabasePayload(lanData, { ...syncOpts, deferSessionCheck: Boolean(gdriveData) });
+          if (gdriveData) applySyncedDatabasePayload(gdriveData, { ...syncOpts, deferSessionCheck: false });
           saveStorage(null);
           const nextSig = _dbSig();
           const activeTag = document.activeElement ? document.activeElement.tagName : '';
           const userTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag);
           const modalOpen = Boolean( state.sheetState || state.modifyState ||
             document.getElementById('editDialogOverlay')?.classList.contains('open') );
-          if (nextSig !== prevSig && !userTyping && !modalOpen) { render(); }
+          if (nextSig !== prevSig && state.currentUser && !userTyping && !modalOpen) { render(); }
           return primaryData; } catch (_) {
           return null; } finally {
           state._syncInFlight = false;
@@ -952,7 +1049,10 @@
       const errEl = document.getElementById('loginError');
       let found = state.users.find((u) => u.username.toLowerCase() === username && u.password === password);
       if (!found) {
-        await fetchAccountSettingsFromServer(username);
+        await Promise.all([
+          syncFullDatabaseWithServer({ initial: false }),
+          fetchAccountSettingsFromServer(username),
+        ]);
         found = state.users.find((u) => u.username.toLowerCase() === username && u.password === password); }
       if (!found) {
         errEl.textContent = 'Sai tên đăng nhập hoặc mật khẩu';
@@ -970,11 +1070,12 @@
       applyAccountPrinterToState(found.username);
       render();
       await Promise.all([ syncFullDatabaseWithServer({ initial: false }), fetchAccountSettingsFromServer(found.username), ]);
-      applyAccountPrinterToState(found.username);
+      if (!state.currentUser) return;
+      applyAccountPrinterToState(state.currentUser.username);
       checkPrinterStatus(false);
-      if (found.role === 'admin') { syncAccountSettingsToServer(true, found.username); }
+      if (state.currentUser.role === 'admin') { syncAccountSettingsToServer(false, state.currentUser.username); }
       render();
-      showSnackbar(`Xin chào ${found.displayName} • Đã nạp cấu hình máy in riêng của @${found.username}`); }
+      showSnackbar(`Xin chào ${state.currentUser.displayName} • Đã nạp cấu hình máy in riêng của @${state.currentUser.username}`); }
     function logoutUser() {
       flushPendingAccountPrinterSync();
       state.currentUser = null;
@@ -1875,12 +1976,18 @@
         errEl.textContent = 'Vui lòng nhập đầy đủ Tên, Tên đăng nhập và Mật khẩu';
         errEl.style.display = 'block';
         return; }
+      if (username === USERS_REGISTRY_ACCOUNT_KEY) {
+        errEl.textContent = 'Tên đăng nhập này được hệ thống bảo lưu';
+        errEl.style.display = 'block';
+        return; }
       if (state.users.some((u) => u.username.toLowerCase() === username)) {
         errEl.textContent = `Tên đăng nhập "${username}" đã tồn tại`;
         errEl.style.display = 'block';
         return; }
       state.users.push({ id: 'u-' + Date.now(), username, password, displayName, role, isActive: true,
         createdAt: new Date().toISOString(), });
+      recordUsersRegistrySnapshot();
+      state._localUserMutationSeq = (state._localUserMutationSeq || 0) + 1;
       saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
       closeEditDialog();
@@ -1892,6 +1999,8 @@
       if (!u || String(u.username || '').toLowerCase() === 'admin') return;
       if (state.currentUser && u.id === state.currentUser.id) return;
       u.role = newRole === 'admin' ? 'admin' : 'staff';
+      recordUsersRegistrySnapshot();
+      state._localUserMutationSeq = (state._localUserMutationSeq || 0) + 1;
       saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
       render();
@@ -1902,17 +2011,27 @@
       if (!u || String(u.username || '').toLowerCase() === 'admin') return;
       if (state.currentUser && u.id === state.currentUser.id) return;
       u.isActive = !u.isActive;
+      recordUsersRegistrySnapshot();
+      state._localUserMutationSeq = (state._localUserMutationSeq || 0) + 1;
       saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
       render(); }
     function deleteStaffUser(userId) {
       if (!isAdmin()) return;
       const curId = state.currentUser ? state.currentUser.id : '';
-      state.users = state.users.filter(
-        (x) => x.id !== userId || String(x.username || '').toLowerCase() === 'admin' || (curId && x.id === curId) );
+      const targetUser = state.users.find((x) => x.id === userId);
+      if (!targetUser || String(targetUser.username || '').toLowerCase() === 'admin' || (curId && targetUser.id === curId)) return;
+      const targetKey = String(targetUser.username || '').trim().toLowerCase();
+      state.users = state.users.filter((x) => x.id !== userId);
+      if (targetKey && state.accountSettings && state.accountSettings[targetKey]) {
+        delete state.accountSettings[targetKey];
+        localStorage.setItem(STORAGE_KEYS.accountSettings, JSON.stringify(state.accountSettings)); }
+      recordUsersRegistrySnapshot();
+      state._localUserMutationSeq = (state._localUserMutationSeq || 0) + 1;
       saveStorage({ replaceUsers: true });
       syncAccountSettingsToServer(true);
-      render(); }
+      render();
+      showSnackbar(`Đã xoá tài khoản @${targetKey}`); }
     function toggleDlgIncludedTopping(topId) {
       if (!state._dlgIncludedTopIds) state._dlgIncludedTopIds = new Set();
       if (state._dlgIncludedTopIds.has(topId)) state._dlgIncludedTopIds.delete(topId); else state._dlgIncludedTopIds.add(topId);
@@ -2308,9 +2427,7 @@
       const name = String(shortcutName || 'POSprint').trim() || 'POSprint';
       const b64 = uint8ArrayToBase64(packetBytes);
       await navigator.clipboard.writeText(buildIosPrintCommand(`POSPRINT|${ip}|${port}|${b64}`));
-      const back = window.location.href.split('#')[0];
-      const base = `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}`;
-      window.location.href = `${base}&x-success=${encodeURIComponent(back)}&x-cancel=${encodeURIComponent(back)}&x-error=${encodeURIComponent(back)}`;
+      window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
     }
     function normalizeAndroidWebMethod(v) {
       if (v === 'SYSTEM_PRINT') return v;
@@ -2369,12 +2486,13 @@
           <button class="icon-btn" style="width:30px;height:30px" onclick="renderPrinterDialogContent()"> <span class="material-symbols-rounded" style="font-size:20px">close</span> </button></div>
           <div class="guide-step"><strong>Bước 1.</strong> Mở app <strong>a-Shell mini</strong> một lần rồi tắt đi (để iPhone nhận app này).<br/> <em>Nếu lệnh báo <code>python3: command not found</code>, cài <strong>a-Shell</strong> bản đầy đủ thay cho bản mini.</em></div>
           <div class="guide-step"><strong>Bước 2.</strong> Mở app <strong>Phím tắt</strong> → chạm <strong>+</strong> → chạm vào tên phím tắt để đổi thành đúng chữ: <code>${escapeHtml(state.printer.iosShortcutName || 'POSprint')}</code> (phân biệt hoa/thường).</div>
-          <div class="guide-step"><strong>Bước 3.</strong> Trong phím tắt vừa tạo, thêm 3 tác vụ theo đúng thứ tự: <ol style="margin:6px 0 0 16px;padding:0;line-height:1.6"><li><strong>Bảng nhớ tạm</strong> / <em>Bảng ghi nhớ</em> (Get Clipboard) — nhóm <em>Chia sẻ</em>.</li>
-          <li><strong>Nếu</strong> (If) → <em>Bảng ghi nhớ</em> <strong>bắt đầu bằng</strong> <code>POSPRINT|</code></li>
-          <li>Bên trong nhánh Nếu: tác vụ <strong>Execute</strong> của <em>a-Shell mini</em>.</li></ol></div>
+          <div class="guide-step"><strong>Bước 3.</strong> Trong phím tắt vừa tạo, thêm 4 tác vụ theo đúng thứ tự: <ol style="margin:6px 0 0 16px;padding:0;line-height:1.6"><li><strong>Bảng nhớ tạm</strong> / <em>Bảng ghi nhớ</em> (Get Clipboard) — nhóm <em>Chia sẻ</em>.</li>
+          <li><strong>Nếu</strong> (If) → <em>Bảng ghi nhớ</em> <strong>bắt đầu bằng</strong> <code>python3</code></li>
+          <li>Bên trong nhánh Nếu: tác vụ <strong>Execute</strong> của <em>a-Shell mini</em>.</li>
+          <li>Ngay dưới tác vụ Execute (bên trong nhánh Nếu): tác vụ <strong>Mở ứng dụng</strong> (<em>Open App</em>) → chọn đúng <strong>POS Bán Nước</strong> (app ngoài Màn hình chính) để in xong quay thẳng về app POS, không về Safari.</li></ol></div>
           <div class="guide-step"><strong>Bước 4 — Không cài gì thêm.</strong> Không cần tạo file, không cần thư mục. POS đã nhúng sẵn toàn bộ code Python vào câu lệnh và chép vào bảng ghi nhớ mỗi lần in. </div>
-          <div class="guide-step"><strong>Bước 5 — Kiểm tra 2 thiết lập trong tác vụ Execute:</strong><ol style="margin:6px 0 0 16px;padding:0;line-height:1.6"><li>Ô trên cùng: biến <strong>Bảng ghi nhớ</strong> (đúng như ảnh bạn gửi).</li>
-          <li><strong>Open the app to execute the commands?</strong> → <strong>Yes</strong>. Tắt <strong>Keep going after an error</strong> và <strong>Hiển thị khi chạy</strong>.</li></ol><div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff3e0;font-size:11px"> Ô <strong>Nếu</strong> so với <code>python3</code> (không phải <code>POSPRINT|</code>). </div></div>
+          <div class="guide-step"><strong>Bước 5 — Kiểm tra 3 thiết lập trong phím tắt:</strong><ol style="margin:6px 0 0 16px;padding:0;line-height:1.6"><li>Trong tác vụ <strong>Execute</strong>: ô trên cùng là biến <strong>Bảng ghi nhớ</strong>; <strong>Open the app to execute the commands?</strong> → <strong>Yes</strong>; tắt <strong>Keep going after an error</strong> và <strong>Hiển thị khi chạy</strong>.</li>
+          <li>Trong tác vụ <strong>Mở ứng dụng</strong> cuối phím tắt: chọn đúng icon app <strong>POS Bán Nước</strong> đã lưu ra Màn hình chính (không chọn Safari).</li></ol><div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff3e0;font-size:11px"> Ô <strong>Nếu</strong> so với <code>python3</code>, và bắt buộc phải có bước <strong>Mở ứng dụng → POS Bán Nước</strong> ở cuối để không mở Safari. </div></div>
           <div class="guide-step"><strong>Bước 6.</strong> Quay lại POS, bấm nút lớn <strong>“Kết nối &amp; In thử 1 tem”</strong>. iPhone sẽ hỏi 2 lần → chọn <strong>Cho phép</strong> cả hai (bảng nhớ tạm + mạng cục bộ).</div>
           <button type="button" class="btn-tonal" style="width:100%;justify-content:center;padding:8px 12px;margin-top:6px" onclick="renderPrinterDialogContent()"> Quay lại Cài Đặt Máy In </button>`;
     }
@@ -3247,6 +3365,7 @@
       renderPrinterDialogContent();
       try {
         await syncFullDatabaseWithServer({ initial: false });
+        recordUsersRegistrySnapshot();
         const expectedSalesCount = state.salesRecords.length;
         const migratePayload = { action: 'sync', folderUrl: newFolder, fullMigration: true, replaceMenu: true, replaceUsers: true,
           salesRecords: state.salesRecords, auditLogs: state.auditLogs, deletedSaleIds: state.deletedSaleIds, drinks: state.drinks,
@@ -3307,7 +3426,7 @@
         checkPrinterStatus(true, 5000);
         syncFullDatabaseWithServer({ initial: false }); }); }
     function _triggerAutoSyncEvent() {
-      if (state.currentUser && !document.hidden) { syncFullDatabaseWithServer({ initial: false }); } }
+      if (!document.hidden) { syncFullDatabaseWithServer({ initial: false }); } }
     loadStorage();
     render();
     (async function bootSync() {

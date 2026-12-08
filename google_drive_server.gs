@@ -152,13 +152,6 @@ function mergeDatabase(db, payload) {
   if (Array.isArray(payload.users) && payload.users.length > 0) {
     if (payload.replaceUsers === true || force || db.users.length === 0) {
       if (JSON.stringify(payload.users) !== JSON.stringify(db.users)) { db.users = payload.users; changed = true; }
-    } else {
-      var usersByName = {};
-      for (var uIdx = 0; uIdx < db.users.length; uIdx++) { var exU = db.users[uIdx]; if (exU && exU.username) usersByName[String(exU.username).toLowerCase()] = exU; }
-      for (var iuIdx = 0; iuIdx < payload.users.length; iuIdx++) {
-        var inU = payload.users[iuIdx];
-        if (inU && inU.username && !usersByName[String(inU.username).toLowerCase()]) { usersByName[String(inU.username).toLowerCase()] = inU; db.users.push(inU); changed = true; }
-      }
     }
   }
   if (mergeAccountSettings(db, payload)) changed = true;
