@@ -13,17 +13,17 @@
 4. **In tem = TSPL, in hóa đơn = ESC/POS.** Người dùng đã xác nhận: TSPL dùng cho tem (ANTECH), ESC/POS dùng cho hóa đơn. Mọi thay đổi bố cục tem phải kiểm tra **cả 2 bộ render** (canvas client + GDI server) cho khớp nhau.
 5. **Trước khi commit**: `python -m py_compile web_preview/usb_print_server.py` và trích `<script>` từ `index.html` chạy `node --check`.
 6. **Đổi thông số in mặc định → tăng `SPEC_SCHEMA_VERSION`** (hiện `24`) ở **cả** `index.html` và `usb_print_server.py`, nếu không `customSpecs` cũ trong `localStorage` của máy sẽ ghi đè preset mới.
-7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-24`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
+7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-25`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
 8. **Môi trường**: máy Windows, shell chính PowerShell; `claude` CLI **không có trên PATH** (sửa `.claude.json` trực tiếp nếu cần MCP). MCP `playwright` và `chrome-devtools` có cấu hình nhưng hay `CONNECT_TIMEOUT` khi khởi động — dùng ToolSearch để nạp lại, không kết luận là "không có".
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v24.24`)
+## 1. Tổng quan & Trạng thái hiện tại (`v24.25`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
 - **Máy in thật:** ANTECH AP3120USE, cấu hình mặc định `LAN_DIRECT` `192.168.1.111:9100`, `command: TSPL` (tem). Nếu PC đổi dải mạng (vd. `192.168.0.x`) mà máy in ở `192.168.1.x` thì `/api/printer/status` trả `tcpError: timed out` → cần chỉnh IP/mạng trước khi test in thật.
 - **GitHub & Live Web:** `https://github.com/NguyenQuocKhanh1301/drink-pos-app` → `https://nguyenquockhanh1301.github.io/drink-pos-app/` (nhánh `gh-pages`, deploy từ `web_preview/`)
-- **Trạng thái v24.24:** Bổ sung **Topping có sẵn (`includedToppings`) trên từng món** (Admin cấu hình trong *Thiết Lập Giá Món*, pre-seed 12 món có sẵn topping rõ ràng) + **Đổi topping theo chênh lệch giá** (`max(0, giá mới - giá cũ)`: rẻ hơn/bằng giữ nguyên `+0đ`, đắt hơn cộng phần chênh) trong khi vẫn giữ mục `Topping thêm`; đồng bộ định dạng tem `50x30` kiểu `Đổi: <Gốc>→<Mới>` (không gắn `+ ` phía trước, co chữ vừa tem ở cả Canvas client & GDI server `usb_print_server.py`); cấu hình máy in lưu & đồng bộ tự động theo từng tài khoản (`@username`); đã đồng bộ `android_apk_src/assets/index.html` & build lại `POS_Ban_Nuoc.apk` (`v2.4.0`).
+- **Trạng thái v24.25:** Bổ sung trường **Note (`SaleRecord.note`)** khi chọn/sửa món để ghi lưu ý khách hàng, đồng bộ hiển thị/chỉnh sửa qua Giỏ (`#sheetNoteInput`, `.cart-row`), Đơn trong phiên (`openSessionOrdersSheet`), Sửa đơn Plan 1 (`#modNoteInput`), Lịch sử (`renderHistoryScreen`), và Admin DB (`#admEditNote`); đồng thời in đậm có điều kiện **`Note: <nội dung>`** ngay dưới dòng Topping trên cả Canvas client (`renderClientTicketAndPacket`) và GDI server (`usb_print_server.py`) khi `note` khác rỗng (bỏ qua hoàn toàn khi rỗng để giữ nguyên bố cục tem cũ). Kế thừa từ `v24.24`: **Topping có sẵn (`includedToppings`) trên từng món** + **Đổi topping theo chênh lệch giá** (`max(0, giá mới - giá cũ)`) + cấu hình máy in theo tài khoản (`@username`); đã đồng bộ `android_apk_src/assets/index.html` & build lại `POS_Ban_Nuoc.apk` (`v2.5.0`).
 - **Kiến trúc Google Drive Cloud Server 24/7 + In Wi-Fi Trực tiếp:**
   - **Google Apps Script Server 24/7 ([`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)):**
     - Web App `/exec`: `https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec`
@@ -58,6 +58,7 @@
    - Mức đường: `['100%', '70%', '50%', '30%', '0%']`
    - Mức đá: `['Bình thường', 'Ít đá', 'Không đá']`
    - **Topping có sẵn & Đổi topping (`v24.24`):** Admin gắn `includedToppings` (`string[]`) trong `openDrinkDialog` (`replaceMenu: true`). Khi gọi món (`openCustomizeSheet`), sửa giỏ (`openEditCartItemSheet`) hoặc sửa đơn Plan 1 (`openModifyOrderSheet`), nếu món có `includedToppings`, hiển thị mục `Topping có sẵn (Đổi loại khác)` (chọn `Giữ nguyên` hoặc đổi sang topping bất kỳ; phụ thu `Math.max(0, newPrice - oldPrice)`), phía dưới vẫn giữ `Topping thêm`. Mục đổi được ghi vào `toppings[]` dạng `'Đổi: <Gốc>→<Mới>'` và hiển thị qua `formatTicketToppingsLine` / `_format_ticket_toppings_line` không có `+ ` ở trước.
+   - **Ghi chú món (`SaleRecord.note`, `v24.25`):** Ô nhập `#sheetNoteInput` gọn ngay trong Customize Sheet (`openCustomizeSheet` / `openEditCartItemSheet`), đồng bộ qua `buildRecordFromSheet`, Giỏ (`.cart-row`), Đơn trong phiên (`openSessionOrdersSheet`), Sửa đơn Plan 1 (`openModifyOrderSheet` / `renderModifyOrderSheet` `#modNoteInput` / `confirmModifyOrder`), Lịch sử (`renderHistoryScreen`), và Admin DB (`openAdminEditDbDialog` `#admEditNote` / `saveAdminEditDbDialog`). Khi in tem (cả `renderClientTicketAndPacket` trên Canvas và `render_ticket_bitmap` trên GDI server), chỉ vẽ dòng in đậm `Note: <nội dung>` ngay dưới Topping khi `note` khác rỗng và tự co chữ vừa tem.
    - Có 2 lựa chọn: **Thêm vào giỏ (`addSheetToCart`)** hoặc **Lưu & In ngay (`saveSheetImmediately`)**.
 3. **Sửa món trực tiếp trong Giỏ trước khi lưu (`openEditCartItemSheet(cartIndex)`):**
    - Bấm vào bất kỳ dòng `.cart-row` nào trong thanh giỏ hàng → mở sheet `ĐANG SỬA MÓN TRONG GIỎ` → đổi món/size/đường/đá/topping/số lượng → bấm **Cập nhật (`saveCartItemEdit`)** hoặc **Xóa khỏi giỏ (`removeCartItemFromSheet`)** ngay tại chỗ.
@@ -186,7 +187,7 @@
    - `L1347`: `_merge_shared_db_locked()`; `L1449`: `class PosPrintRequestHandler`; `L1942`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-24'`; network-first + `cache:'no-store'` cho document; bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-25'`; network-first + `cache:'no-store'` cho document; bypass `/api/` & `bridge_config.json`)
    - [`web_preview/Cai_Quyen_May_In_Windows.bat`](web_preview/Cai_Quyen_May_In_Windows.bat): Bộ kích hoạt máy in 1 chạm cho máy Windows mới không cần cài Python (`127.0.0.1:8090`, gửi `rawBase64` tới `:9100`, tự bật cùng Windows)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)

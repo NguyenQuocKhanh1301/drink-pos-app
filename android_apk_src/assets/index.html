@@ -3019,7 +3019,8 @@
             <div class="cart-items">
               ${state.cart.map((item, idx) => {
                 const topStr = item.toppings && item.toppings.length ? formatTicketToppingsLine(item.toppings) : '';
-                const optSummary = `Đường ${item.sugarLevel} • ${item.iceLevel}${topStr ? ' • ' + topStr : ''}`;
+                const noteStr = item.note && String(item.note).trim() ? `Note: ${String(item.note).trim()}` : '';
+                const optSummary = `Đường ${item.sugarLevel} • ${item.iceLevel}${topStr ? ' • ' + topStr : ''}${noteStr ? ' • ' + noteStr : ''}`;
                 return `
                   <div class="cart-row" data-cart-idx="${idx}" onclick="openEditCartItemSheet(${idx})" title="Bấm để sửa món này trước khi lưu">
                     <div style="flex:1;min-width:0">
@@ -3233,7 +3234,7 @@
                   </span>
                 </div>
                 <div style="font-size:12px;color:var(--text-muted);line-height:1.4">
-                  Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${escapeHtml(topText)} • Tạo bởi: @${escapeHtml(rec.createdBy || 'admin')}
+                  Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${escapeHtml(topText)}${rec.note && String(rec.note).trim() ? ` • <strong style="color:var(--primary-dark)">Note: ${escapeHtml(String(rec.note).trim())}</strong>` : ''} • Tạo bởi: @${escapeHtml(rec.createdBy || 'admin')}
                 </div>
                 ${rec.adjustmentReason ? `
                   <div class="audit-reason-box">
@@ -3318,6 +3319,10 @@
           <input class="input-field" id="admEditToppings" value="${escapeHtml(topsStr)}" placeholder="VD: Trân châu đen, Kem cheese" />
         </div>
         <div class="input-group">
+          <label>Ghi chú (Note in lên tem nếu có)</label>
+          <input class="input-field" id="admEditNote" maxlength="80" value="${escapeHtml(rec.note || '')}" placeholder="Để trống nếu không có ghi chú" />
+        </div>
+        <div class="input-group">
           <label>Ngày ghi nhận (giữ nguyên giờ tạo)</label>
           <input class="input-field" type="date" id="admEditDate" value="${dateStr}" />
         </div>
@@ -3343,6 +3348,7 @@
       const sugarLevel = document.getElementById('admEditSugar').value;
       const iceLevel = document.getElementById('admEditIce').value;
       const toppingsRaw = document.getElementById('admEditToppings').value;
+      const note = document.getElementById('admEditNote') ? document.getElementById('admEditNote').value.trim() : '';
       const dateStr = document.getElementById('admEditDate').value;
 
       if (!drinkName || isNaN(quantity) || quantity < 1 || isNaN(totalAmount) || totalAmount < 0) {
@@ -3371,6 +3377,7 @@
       rec.sugarLevel = sugarLevel;
       rec.iceLevel = iceLevel;
       rec.toppings = toppingsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+      rec.note = note;
       rec.createdAt = nextCreatedAt;
       rec.adjustedAt = new Date().toISOString();
       rec.adjustedBy = state.currentUser ? state.currentUser.username : 'admin';
@@ -4048,6 +4055,7 @@
         ice: 'Bình thường',
         toppingIds: new Set(),
         toppingSwaps: {},
+        note: '',
         quantity: 1,
         editingCartIndex: null,
       };
@@ -4079,6 +4087,7 @@
         ice: item.iceLevel || 'Bình thường',
         toppingIds: extraToppingIds,
         toppingSwaps,
+        note: String(item.note || ''),
         quantity: Math.max(1, item.quantity || 1),
         editingCartIndex: idx,
       };
@@ -4126,6 +4135,7 @@
       const selectableDrinks = state.drinks.filter((d) => d.isActive || d.id === st.drink.id);
       const swapHtml = renderToppingSwapSectionHtml(incSlots, st.toppingSwaps || {}, activeToppings, 'setSheetToppingSwap', '4. ');
       const extraStepNum = incSlots.length ? '5.' : '4.';
+      const noteStepNum = incSlots.length ? (activeToppings.length ? '6.' : '5.') : (activeToppings.length ? '5.' : '4.');
 
       document.getElementById('customizeSheet').innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
@@ -4175,6 +4185,20 @@
           <div class="chip-wrap">
             ${activeToppings.map((t) => `<button class="chip ${st.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleSheetTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')}
           </div>` : ''}
+        <div style="margin-bottom:10px">
+          <strong style="font-size:13px;display:block;margin-bottom:5px">${noteStepNum} Ghi chú (Note in lên tem nếu có)</strong>
+          <input
+            type="text"
+            class="input-field"
+            id="sheetNoteInput"
+            maxlength="80"
+            style="padding:7px 10px;font-size:12.5px"
+            value="${escapeHtml(st.note || '')}"
+            oninput="state.sheetState.note=this.value"
+            placeholder="VD: Để đá riêng, đậm trà, ít sữa..."
+            aria-label="Ghi chú món"
+          />
+        </div>
         <div class="qty-row">
           <strong style="font-size:14px">Số lượng ly</strong>
           <div class="qty-ctrl">
@@ -4255,6 +4279,7 @@
         sugarLevel: st.sugar,
         iceLevel: st.ice,
         toppings: toppingsList,
+        note: String(st.note || '').trim(),
         quantity: st.quantity,
         totalAmount: total,
         customerName: state.currentCustomerName.trim(),
@@ -4373,7 +4398,7 @@
               Khách: ${escapeHtml(o.customerName || 'Khách lẻ')} • ${formatPaymentMethod(o.paymentMethod)}
             </div>
             <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
-              Size ${o.size} • Đường ${o.sugarLevel} • ${o.iceLevel} • ${o.toppings && o.toppings.length ? escapeHtml(formatTicketToppingsLine(o.toppings)) : 'Không topping'}
+              Size ${o.size} • Đường ${o.sugarLevel} • ${o.iceLevel} • ${o.toppings && o.toppings.length ? escapeHtml(formatTicketToppingsLine(o.toppings)) : 'Không topping'}${o.note && String(o.note).trim() ? ` • <strong style="color:var(--primary-dark)">Note: ${escapeHtml(String(o.note).trim())}</strong>` : ''}
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px">
               <button class="btn-text" style="font-size:12.5px" onclick="printRecordById('${o.id}')">
@@ -4406,6 +4431,7 @@
         ice: original.iceLevel,
         toppingIds: extraToppingIds,
         toppingSwaps,
+        note: String(original.note || ''),
         quantity: original.quantity,
         reason: ADJUSTMENT_REASONS[0],
         customReason: '',
@@ -4471,6 +4497,11 @@
           <div class="chip-wrap">
             ${activeToppings.map((t) => `<button class="chip ${ms.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleModTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')}
           </div>` : ''}
+
+        <div class="input-group" style="margin-top:4px">
+          <label>Ghi chú món (Note in lên tem nếu có)</label>
+          <input class="input-field" id="modNoteInput" maxlength="80" value="${escapeHtml(ms.note || '')}" oninput="state.modifyState.note=this.value" placeholder="VD: Để đá riêng, đậm trà..." />
+        </div>
 
         <div class="qty-row">
           <strong style="font-size:13.5px">Số lượng ly</strong>
@@ -4541,6 +4572,7 @@
         sugarLevel: ms.sugar,
         iceLevel: ms.ice,
         toppings: toppingsList,
+        note: String(ms.note || '').trim(),
         quantity: ms.quantity,
         totalAmount: newTotal,
         customerName: orig.customerName || '',
@@ -5799,12 +5831,18 @@
       const drinkTitle = `${(order && order.quantity) || 1}x ${(order && order.drinkName) || 'Món'} (${(order && order.size) || 'M'})`;
       const tops = formatTicketToppingsLine(order && order.toppings);
       const optText = `Đường ${(order && order.sugarLevel) || '100%'} • ${(order && order.iceLevel) || 'BT'}`;
+      const noteRaw = String((order && order.note) || '').trim();
+      const hasNote = Boolean(noteRaw);
 
       // Shrink the drink title until it fits in at most 2 lines inside the body.
-      const availDrink = rule2Y - (optLineH * 2 + 2) - bodyTop;
+      const effOptLineH = hasNote ? Math.max(12, optLineH - 3) : optLineH;
+      const effBodyTop = hasNote ? (hdrH + 1 + 3 + custH + 3) : bodyTop;
+      const reserveOptsH = hasNote ? (effOptLineH * 3 + 3) : (optLineH * 2 + 2);
+      const availDrink = rule2Y - reserveOptsH - effBodyTop;
+      const minDrinkFont = hasNote ? 10 : 11;
       let fDrink = F.drink;
       let drinkLines = [];
-      while (fDrink >= 11) {
+      while (fDrink >= minDrinkFont) {
         ctx.font = `bold ${fDrink}px sans-serif`;
         const lines = _wrapCanvasLines(ctx, drinkTitle, bodyW, 2);
         const widest = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
@@ -5814,14 +5852,14 @@
       if (!drinkLines.length) { ctx.font = `bold ${fDrink}px sans-serif`; drinkLines = _wrapCanvasLines(ctx, drinkTitle, bodyW, 2); }
 
       ctx.font = `bold ${fDrink}px sans-serif`;
-      let yPos = bodyTop;
+      let yPos = effBodyTop;
       for (const ln of drinkLines) { ctx.fillText(ln, padX, yPos, bodyW); yPos += fDrink + 3; }
 
       ctx.font = `${F.body}px sans-serif`;
-      yPos += 2;
-      if (yPos + F.body <= rule2Y) { ctx.fillText(optText, padX, yPos, bodyW); yPos += optLineH; }
-      if (yPos + F.body <= rule2Y) {
-        let fTop = F.body;
+      yPos += hasNote ? 1 : 2;
+      if (yPos + F.body - 2 <= rule2Y) { ctx.fillText(optText, padX, yPos, bodyW); yPos += effOptLineH; }
+      if (yPos + F.body - 2 <= rule2Y) {
+        let fTop = hasNote ? Math.max(11, F.body - 1) : F.body;
         while (fTop > 11) {
           ctx.font = `${fTop}px sans-serif`;
           if (ctx.measureText(tops).width <= bodyW) break;
@@ -5829,6 +5867,18 @@
         }
         ctx.font = `${fTop}px sans-serif`;
         ctx.fillText(tops, padX, yPos, bodyW);
+        yPos += effOptLineH;
+      }
+      if (hasNote && yPos + 10 <= rule2Y) {
+        const noteText = `Note: ${noteRaw}`;
+        let fNote = Math.max(11, F.body - 1);
+        while (fNote > 10) {
+          ctx.font = `bold ${fNote}px sans-serif`;
+          if (ctx.measureText(noteText).width <= bodyW) break;
+          fNote -= 1;
+        }
+        ctx.font = `bold ${fNote}px sans-serif`;
+        ctx.fillText(noteText, padX, yPos, bodyW);
       }
 
       ctx.fillRect(padX, rule2Y, width - padX * 2, 2);
