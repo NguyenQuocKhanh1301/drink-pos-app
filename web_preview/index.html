@@ -374,8 +374,37 @@
         .replace(/chan trau/g, 'tran chau') .trim(); }
     const ADJUSTMENT_REASONS = [ 'Nhập sai món / số lượng', 'Khách đổi món / đổi size', 'Khách gọi thêm topping / món',
       'Khách huỷ món tại quầy', ];
-    const DEFAULT_ADMIN = { id: 'admin-default', username: 'admin', password: 'admin123', displayName: 'Quản trị viên', role: 'admin',
+    const ROOT_ADMIN_USERNAME = 'admin_l';
+    const DEFAULT_ADMIN = { id: 'admin-l-default', username: 'admin_l', password: 'linh@1303', displayName: 'Quản trị viên', role: 'admin',
       isActive: true, createdAt: '2026-01-01T00:00:00+07:00', };
+    const DEFAULT_LEGACY_ADMIN_STAFF = { id: 'admin-default', username: 'admin', password: 'admin123', displayName: 'Nhân viên (admin)',
+      role: 'staff', isActive: true, demotedToStaff: true, createdAt: '2026-01-01T00:00:00+07:00', };
+    function normalizeUsersArrayClient(rawList) {
+      const list = Array.isArray(rawList) ? rawList : [];
+      const wasEmpty = list.length === 0;
+      let hadRoot = false;
+      const out = [];
+      const seen = new Set();
+      for (const raw of list) {
+        if (!raw || typeof raw !== 'object') continue;
+        const uname = String(raw.username || '').trim().toLowerCase();
+        if (!uname || uname === '__users_registry__' || seen.has(uname)) continue;
+        seen.add(uname);
+        const u = { ...raw, username: uname };
+        if (uname === ROOT_ADMIN_USERNAME) {
+          hadRoot = true;
+          u.role = 'admin';
+          u.isActive = true;
+        } else if (uname === 'admin' && !u.demotedToStaff) {
+          u.role = 'staff';
+          u.demotedToStaff = true;
+          if (!u.displayName || String(u.displayName).trim() === 'Quản trị viên') {
+            u.displayName = 'Nhân viên (admin)'; } }
+        out.push(u); }
+      if (!hadRoot) {
+        out.unshift(structuredClone(DEFAULT_ADMIN));
+        if (wasEmpty && !seen.has('admin')) { out.push(structuredClone(DEFAULT_LEGACY_ADMIN_STAFF)); } }
+      return out; }
     function toIsoDate(d) {
       const pad = (n) => String(n).padStart(2, '0');
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
@@ -488,15 +517,13 @@
       if (state._lastRegistryRepairSig === sig && (Date.now() - (state._lastRegistryRepairAt || 0)) < 15000) return;
       state._lastRegistryRepairSig = sig;
       state._lastRegistryRepairAt = Date.now();
-      state.users = authReg.users.slice();
-      if (!state.users.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
-        state.users.unshift(structuredClone(DEFAULT_ADMIN)); }
+      state.users = normalizeUsersArrayClient(authReg.users);
       localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
       setTimeout(() => { syncFullDatabaseWithServer({ replaceUsers: true }); }, 150); }
     function formatPaymentMethod(pm) { return String(pm || 'CASH').toUpperCase() === 'TRANSFER' ? 'Chuyển khoản' : 'Tiền mặt'; }
     function getActiveAccountKey(usernameOverride = null) {
-      const raw = usernameOverride || (state.currentUser && state.currentUser.username) || 'admin';
-      return String(raw).trim().toLowerCase() || 'admin'; }
+      const raw = usernameOverride || (state.currentUser && state.currentUser.username) || ROOT_ADMIN_USERNAME;
+      return String(raw).trim().toLowerCase() || ROOT_ADMIN_USERNAME; }
     function normalizeDeviceConnectionMode(mode) {
       if (mode === 'LAN_DIRECT' || mode === 'USB' || mode === 'NONE') return mode;
       return IS_NATIVE_APK ? 'LAN_DIRECT' : 'NONE'; }
@@ -629,6 +656,7 @@
       if (!state.currentUser) return true;
       const uname = String(state.currentUser.username || '').trim().toLowerCase();
       const prevRole = String(state.currentUser.role || '').toLowerCase();
+      const prevPass = state.currentUser.password;
       const refreshedMe = state.users.find((x) => String(x.username || '').trim().toLowerCase() === uname);
       if (!refreshedMe) {
         logoutUser();
@@ -640,7 +668,13 @@
         saveStorage(null);
         showSnackbar('Tài khoản của bạn đã bị Admin tạm khoá', 4500);
         return false; }
+      if (prevPass !== undefined && refreshedMe.password !== undefined && String(prevPass) !== String(refreshedMe.password)) {
+        logoutUser();
+        saveStorage(null);
+        showSnackbar('Mật khẩu tài khoản đã được Admin thay đổi, vui lòng đăng nhập lại', 4500);
+        return false; }
       state.currentUser = refreshedMe;
+      localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: refreshedMe.username, password: refreshedMe.password }));
       const nextRole = String(refreshedMe.role || '').toLowerCase();
       if (prevRole !== nextRole) {
         saveStorage(null);
@@ -682,10 +716,7 @@
       if (allowUserMerge && !state._pendingSyncOpts?.replaceUsers) {
         const nextUsers = extractAuthoritativeUsers(data);
         if (Array.isArray(nextUsers) && nextUsers.length > 0) {
-          const merged = nextUsers.slice();
-          if (!merged.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
-            merged.unshift(structuredClone(DEFAULT_ADMIN)); }
-          state.users = merged;
+          state.users = normalizeUsersArrayClient(nextUsers);
           localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
           if (!deferSessionCheck) { enforceActiveSessionUser(); } } }
       if (activeUserUpdated && activeKey && !state.printer.isEditingSpecs) {
@@ -844,10 +875,7 @@
       if (!opts.replaceUsers && !pending.replaceUsers && !opts._userMutatedDuringSync) {
         const authUsers = extractAuthoritativeUsers(data);
         if (Array.isArray(authUsers) && authUsers.length > 0) {
-          const syncedUsers = authUsers.slice();
-          if (!syncedUsers.some((x) => String(x.username || '').toLowerCase() === 'admin')) {
-            syncedUsers.unshift(structuredClone(DEFAULT_ADMIN)); }
-          state.users = syncedUsers;
+          state.users = normalizeUsersArrayClient(authUsers);
           if (!opts.deferSessionCheck) {
             enforceActiveSessionUser();
             scheduleRegistryRepairIfNeeded(data); } } }
@@ -961,14 +989,14 @@
           const parsedAccts = JSON.parse(acctRaw);
           if (parsedAccts && typeof parsedAccts === 'object' && !Array.isArray(parsedAccts)) {
             state.accountSettings = parsedAccts; } } catch (_) {} }
-      state.users = u ? JSON.parse(u) : [];
-      if (!state.users.some((x) => x.username.toLowerCase() === 'admin')) { state.users.unshift(structuredClone(DEFAULT_ADMIN)); }
+      state.users = normalizeUsersArrayClient(u ? JSON.parse(u) : []);
       if (curUserRaw) {
         try {
           const parsedU = JSON.parse(curUserRaw);
           const uname = String((parsedU && parsedU.username) || '').trim().toLowerCase();
           const matched = state.users.find((x) => x.username.toLowerCase() === uname && x.isActive);
-          if (matched) {
+          const storedPass = parsedU && parsedU.password !== undefined ? String(parsedU.password) : null;
+          if (matched && (storedPass === null || storedPass === String(matched.password || ''))) {
             state.currentUser = matched; } else { localStorage.removeItem(STORAGE_KEYS.currentUser); } } catch (_) {} }
       const devRaw = localStorage.getItem(STORAGE_KEYS.devicePrinterCfg);
       if (devRaw) {
@@ -1066,7 +1094,7 @@
       state.currentTab = 0;
       state.sessionOrderIds = [];
       state.cart = [];
-      localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: found.username }));
+      localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: found.username, password: found.password }));
       applyAccountPrinterToState(found.username);
       render();
       await Promise.all([ syncFullDatabaseWithServer({ initial: false }), fetchAccountSettingsFromServer(found.username), ]);
@@ -1481,7 +1509,7 @@
       for (const r of state.salesRecords) {
         const uname = r.createdBy || 'admin';
         if (!map.has(uname)) { map.set(uname, { id: r.createdById || uname, username: uname, displayName: uname,
-            role: uname === 'admin' ? 'admin' : 'staff', }); } }
+            role: uname === ROOT_ADMIN_USERNAME ? 'admin' : 'staff', }); } }
       return Array.from(map.values()); }
     function getReportScopedRecords() {
       if (!state.reportStaffFilter || state.reportStaffFilter === '__ALL__') { return state.salesRecords; }
@@ -1609,11 +1637,12 @@
       bodyEl.innerHTML = ` <div style="margin:14px 14px 4px;padding:10px 12px;border-radius:12px;background:var(--primary-light);border:1px solid var(--primary-container);font-size:12px;line-height:1.45;color:var(--primary-dark)"> <strong>Phân quyền:</strong> Admin có thể tạo tài khoản và phân quyền <strong>Admin</strong> (toàn quyền quản trị) hoặc <strong>Nhân viên</strong> (gọi món, sửa/huỷ đơn trong phiên &amp; xem/in Lịch sử DB). </div>
           <div class="list-container" style="padding-bottom:80px"> ${state.users.map((u) => {
             const isAdm = u.role === 'admin';
-            const isRoot = String(u.username || '').toLowerCase() === 'admin';
+            const isRoot = String(u.username || '').toLowerCase() === ROOT_ADMIN_USERNAME;
             const isSelf = Boolean(curId && u.id === curId);
+            const chgPassBtn = ` <button class="chip" style="padding:4px 8px;font-size:11px;display:inline-flex;align-items:center;gap:3px" onclick="openChangePasswordDialog('${u.id}')" title="Đổi mật khẩu tài khoản này"> <span class="material-symbols-rounded" style="font-size:13px">lock</span> Đổi MK </button>`;
             return ` <div class="list-card" style="gap:8px;flex-wrap:wrap"><div class="list-card-left" style="flex:1;min-width:140px"><div class="drink-avatar" style="margin:0;flex-shrink:0;${isAdm ? '' : 'background:var(--orange-bg);color:var(--orange)'}"> <span class="material-symbols-rounded">${isAdm ? 'admin_panel_settings' : 'person'}</span></div><div style="min-width:0"><div style="font-weight:700;font-size:14px;${u.isActive ? '' : 'text-decoration:line-through;color:#888'}">${escapeHtml(u.displayName)}</div><div style="font-size:12px;color:var(--text-muted)"> ${isAdm ? 'Admin (Toàn quyền)' : 'Nhân viên (Xem & In DB)'} • @${escapeHtml(u.username)} </div></div></div> ${isRoot
-                  ? `<span class="status-badge badge-active">Admin gốc</span>`
-                  : `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><select class="select-box" style="width:auto;padding:4px 8px;font-size:11.5px;height:auto" ${isSelf ? 'disabled title="Không thể tự hạ quyền tài khoản đang đăng nhập"' : ''} onchange="changeUserRole('${u.id}', this.value)"><option value="staff" ${!isAdm ? 'selected' : ''}>Nhân viên</option><option value="admin" ${isAdm ? 'selected' : ''}>Admin</option></select> ${isSelf ? `<span class="status-badge badge-active">Đang dùng</span>` : ` <button class="chip ${u.isActive ? 'selected' : ''}" style="padding:4px 8px;font-size:11px" onclick="toggleStaffActive('${u.id}')"> ${u.isActive ? 'Đang mở' : 'Đã khoá'} </button> <button class="icon-btn" onclick="deleteStaffUser('${u.id}')" title="Xoá tài khoản"> <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span> </button> `} </div>`} </div>`;
+                  ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><span class="status-badge badge-active">Admin gốc</span>${chgPassBtn}</div>`
+                  : `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><select class="select-box" style="width:auto;padding:4px 8px;font-size:11.5px;height:auto" ${isSelf ? 'disabled title="Không thể tự hạ quyền tài khoản đang đăng nhập"' : ''} onchange="changeUserRole('${u.id}', this.value)"><option value="staff" ${!isAdm ? 'selected' : ''}>Nhân viên</option><option value="admin" ${isAdm ? 'selected' : ''}>Admin</option></select>${chgPassBtn} ${isSelf ? `<span class="status-badge badge-active">Đang dùng</span>` : ` <button class="chip ${u.isActive ? 'selected' : ''}" style="padding:4px 8px;font-size:11px" onclick="toggleStaffActive('${u.id}')"> ${u.isActive ? 'Đang mở' : 'Đã khoá'} </button> <button class="icon-btn" onclick="deleteStaffUser('${u.id}')" title="Xoá tài khoản"> <span class="material-symbols-rounded" style="font-size:20px;color:var(--danger)">delete</span> </button> `} </div>`} </div>`;
           }).join('')} </div>`; }
     function setReportPeriod(period) {
       state.reportPeriod = period;
@@ -1993,10 +2022,48 @@
       closeEditDialog();
       render();
       showSnackbar(`Đã tạo tài khoản ${role === 'admin' ? 'Admin' : 'Nhân viên'} @${username}`); }
+    function openChangePasswordDialog(userId) {
+      if (!isAdmin()) return;
+      const u = state.users.find((x) => x.id === userId);
+      if (!u) return;
+      const roleLabel = String(u.role || '').toLowerCase() === 'admin' ? 'Admin' : 'Nhân viên';
+      document.getElementById('editDialogContent').innerHTML = ` <h3 style="margin-bottom:6px;font-size:17px">Đổi Mật Khẩu</h3>
+          <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px"> Tài khoản: <strong>${escapeHtml(u.displayName)}</strong> (<code>@${escapeHtml(u.username)}</code> • ${roleLabel}) </div>
+          <div class="input-group"> <label>Mật khẩu mới</label> <input class="input-field" type="password" id="dlgChangePassInput" placeholder="Nhập mật khẩu mới"/></div>
+          <div class="input-group"> <label>Nhập lại mật khẩu mới</label> <input class="input-field" type="password" id="dlgChangePassConfirm" placeholder="Nhập lại mật khẩu mới"/></div>
+          <div id="dlgChangePassErr" style="display:none;color:var(--danger);font-size:12px;font-weight:700;margin-bottom:8px"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px"> <button class="btn-text" onclick="closeEditDialog()">Huỷ</button> <button class="btn-primary" onclick="saveChangePasswordDialog('${escapeHtml(u.id)}')">Lưu mật khẩu</button></div>`;
+      document.getElementById('editDialogOverlay').classList.add('open'); }
+    function saveChangePasswordDialog(userId) {
+      if (!isAdmin()) return;
+      const u = state.users.find((x) => x.id === userId);
+      if (!u) return;
+      const newPass = document.getElementById('dlgChangePassInput').value.trim();
+      const confirmPass = document.getElementById('dlgChangePassConfirm').value.trim();
+      const errEl = document.getElementById('dlgChangePassErr');
+      if (!newPass) {
+        errEl.textContent = 'Vui lòng nhập mật khẩu mới';
+        errEl.style.display = 'block';
+        return; }
+      if (newPass !== confirmPass) {
+        errEl.textContent = 'Mật khẩu nhập lại không khớp';
+        errEl.style.display = 'block';
+        return; }
+      u.password = newPass;
+      if (state.currentUser && state.currentUser.id === u.id) {
+        state.currentUser.password = newPass;
+        localStorage.setItem(STORAGE_KEYS.currentUser, JSON.stringify({ username: u.username, password: newPass })); }
+      recordUsersRegistrySnapshot();
+      state._localUserMutationSeq = (state._localUserMutationSeq || 0) + 1;
+      saveStorage({ replaceUsers: true });
+      syncAccountSettingsToServer(true);
+      closeEditDialog();
+      render();
+      showSnackbar(`Đã đổi mật khẩu tài khoản @${u.username}`); }
     function changeUserRole(userId, newRole) {
       if (!isAdmin()) return;
       const u = state.users.find((x) => x.id === userId);
-      if (!u || String(u.username || '').toLowerCase() === 'admin') return;
+      if (!u || String(u.username || '').toLowerCase() === ROOT_ADMIN_USERNAME) return;
       if (state.currentUser && u.id === state.currentUser.id) return;
       u.role = newRole === 'admin' ? 'admin' : 'staff';
       recordUsersRegistrySnapshot();
@@ -2008,7 +2075,7 @@
     function toggleStaffActive(userId) {
       if (!isAdmin()) return;
       const u = state.users.find((x) => x.id === userId);
-      if (!u || String(u.username || '').toLowerCase() === 'admin') return;
+      if (!u || String(u.username || '').toLowerCase() === ROOT_ADMIN_USERNAME) return;
       if (state.currentUser && u.id === state.currentUser.id) return;
       u.isActive = !u.isActive;
       recordUsersRegistrySnapshot();
@@ -2020,7 +2087,7 @@
       if (!isAdmin()) return;
       const curId = state.currentUser ? state.currentUser.id : '';
       const targetUser = state.users.find((x) => x.id === userId);
-      if (!targetUser || String(targetUser.username || '').toLowerCase() === 'admin' || (curId && targetUser.id === curId)) return;
+      if (!targetUser || String(targetUser.username || '').toLowerCase() === ROOT_ADMIN_USERNAME || (curId && targetUser.id === curId)) return;
       const targetKey = String(targetUser.username || '').trim().toLowerCase();
       state.users = state.users.filter((x) => x.id !== userId);
       if (targetKey && state.accountSettings && state.accountSettings[targetKey]) {
@@ -3434,7 +3501,7 @@
       await syncFullDatabaseWithServer({ initial: true });
       if (state.currentUser && state.currentUser.username) {
         await fetchAccountSettingsFromServer(state.currentUser.username);
-        applyAccountPrinterToState(state.currentUser.username); } else { await fetchAccountSettingsFromServer(''); }
+        if (state.currentUser && state.currentUser.username) { applyAccountPrinterToState(state.currentUser.username); } } else { await fetchAccountSettingsFromServer(''); }
       checkPrinterStatus(false);
       window.addEventListener('focus', _triggerAutoSyncEvent);
       window.addEventListener('online', _triggerAutoSyncEvent);

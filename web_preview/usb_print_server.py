@@ -14,6 +14,8 @@ SHARED_DB_PATH = os.path.join(WEB_DIR, 'pos_shared_db.json')
 BRIDGE_CONFIG_PATH = os.path.join(WEB_DIR, 'bridge_config.json')
 DEFAULT_GDRIVE_SERVER_URL = 'https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec'
 SPEC_SCHEMA_VERSION = 24
+ROOT_ADMIN_USERNAME = 'admin_l'
+DEFAULT_ROOT_ADMIN = {'id': 'admin-l-default', 'username': 'admin_l', 'password': 'linh@1303', 'displayName': 'Quản trị viên', 'role': 'admin', 'isActive': True, 'createdAt': '2026-01-01T00:00:00+07:00'}
 SETTINGS_LOCK, SHARED_DB_LOCK = threading.Lock(), threading.Lock()
 BRIDGE_PUBLISH_LOCK, GDRIVE_SYNC_LOCK = threading.Lock(), threading.Lock()
 _SUBPROCESS_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
@@ -467,12 +469,27 @@ def _normalize_users_list(raw_users):
         if not uname or uname in seen:
             continue
         seen.add(uname)
-        cleaned.append({
+        disp = str(item.get('displayName') or uname).strip() or uname
+        demoted = bool(item.get('demotedToStaff'))
+        is_active = bool(item.get('isActive', True))
+        if uname == ROOT_ADMIN_USERNAME:
+            role, is_active = 'admin', True
+        elif uname == 'admin' and not demoted:
+            role, demoted = 'staff', True
+            if disp == 'Quản trị viên' or disp == 'admin':
+                disp = 'Nhân viên (admin)'
+        else:
+            role = 'admin' if item.get('role') == 'admin' else 'staff'
+        entry = {
             'id': str(item.get('id') or f'u-{uname}'), 'username': uname, 'password': str(item.get('password') or ''),
-            'displayName': str(item.get('displayName') or uname).strip() or uname,
-            'role': 'admin' if item.get('role') == 'admin' or uname == 'admin' else 'staff',
-            'isActive': bool(item.get('isActive', True)), 'createdAt': str(item.get('createdAt') or datetime.now().isoformat()),
-        })
+            'displayName': disp, 'role': role, 'isActive': is_active,
+            'createdAt': str(item.get('createdAt') or datetime.now().isoformat()),
+        }
+        if demoted:
+            entry['demotedToStaff'] = True
+        cleaned.append(entry)
+    if cleaned and ROOT_ADMIN_USERNAME not in seen:
+        cleaned.insert(0, dict(DEFAULT_ROOT_ADMIN))
     return cleaned
 _USERS_REGISTRY_KEY = '__users_registry__'
 def _extract_users_from_registry_entry(entry):
@@ -491,7 +508,7 @@ def _save_account_settings_store_locked(store):
     _atomic_write_json(ACCOUNT_SETTINGS_PATH, store)
 def _load_account_settings_store_locked():
     now_iso = datetime.now().isoformat()
-    default_store = {'schemaVersion': 19, 'defaultPrinter': dict(DEFAULT_PRINTER_SETTINGS), 'accounts': {'admin': {'printer': dict(DEFAULT_PRINTER_SETTINGS), 'updatedAt': now_iso}}, 'users': []}
+    default_store = {'schemaVersion': 19, 'defaultPrinter': dict(DEFAULT_PRINTER_SETTINGS), 'accounts': {ROOT_ADMIN_USERNAME: {'printer': dict(DEFAULT_PRINTER_SETTINGS), 'updatedAt': now_iso}}, 'users': []}
     if not os.path.exists(ACCOUNT_SETTINGS_PATH):
         _save_account_settings_store_locked(default_store)
         return default_store
@@ -512,8 +529,8 @@ def _load_account_settings_store_locked():
                 continue
             printer_raw = entry.get('printer') if isinstance(entry, dict) else entry
             accounts[clean_u] = {'printer': normalize_printer_settings(printer_raw, DEFAULT_PRINTER_SETTINGS), 'updatedAt': str(entry.get('updatedAt') or '') if isinstance(entry, dict) else ''}
-    if 'admin' not in accounts:
-        accounts['admin'] = {'printer': dict(DEFAULT_PRINTER_SETTINGS), 'updatedAt': now_iso}
+    if ROOT_ADMIN_USERNAME not in accounts:
+        accounts[ROOT_ADMIN_USERNAME] = {'printer': dict(DEFAULT_PRINTER_SETTINGS), 'updatedAt': now_iso}
     loaded_users = _normalize_users_list(loaded.get('users')) or []
     reg_users, _ = _extract_users_from_registry_entry(accounts.get(_USERS_REGISTRY_KEY))
     if reg_users and not loaded_users:
@@ -627,7 +644,11 @@ def _sync_local_db_with_gdrive(gdrive_url='', folder_url='', full_migration=Fals
                     changed_acct = True
                 rem_reg_users, _ = _extract_users_from_registry_entry((remote.get('accounts') or {}).get(_USERS_REGISTRY_KEY) if isinstance(remote.get('accounts'), dict) else None)
                 if not rem_reg_users and not push_users and isinstance(remote.get('users'), list) and remote['users']:
+                    remote_has_root = any(isinstance(u, dict) and str(u.get('username') or '').strip().lower() == ROOT_ADMIN_USERNAME for u in remote['users'])
+                    existing_root = next((u for u in (store.get('users') or []) if str(u.get('username') or '').strip().lower() == ROOT_ADMIN_USERNAME), None)
                     norm_remote_users = _normalize_users_list(remote['users'])
+                    if norm_remote_users and not remote_has_root and existing_root:
+                        norm_remote_users = [existing_root if u.get('username') == ROOT_ADMIN_USERNAME else u for u in norm_remote_users]
                     if norm_remote_users and norm_remote_users != store.get('users'):
                         store['users'], changed_acct = norm_remote_users, True
                 if changed_acct:
@@ -910,7 +931,7 @@ class PosPrintRequestHandler(SimpleHTTPRequestHandler):
             with SETTINGS_LOCK:
                 store = _load_account_settings_store_locked()
                 actor_user = next((u for u in (store.get('users') or []) if isinstance(u, dict) and str(u.get('username') or '').strip().lower() == username), None)
-                is_actor_admin = (username == 'admin') or bool(actor_user and actor_user.get('role') == 'admin')
+                is_actor_admin = (username == ROOT_ADMIN_USERNAME) or bool(actor_user and actor_user.get('role') == 'admin')
                 if username and username != _USERS_REGISTRY_KEY and isinstance(payload.get('printer'), dict):
                     raw_printer = payload['printer']
                     updated_at = str(payload.get('updatedAt') or raw_printer.get('updatedAt') or now_iso)
