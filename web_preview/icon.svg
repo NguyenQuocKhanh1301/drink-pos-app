@@ -6,15 +6,10 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <!-- Ống hút -->
   <path d="M295 82 L338 82 L286 220 L254 220 Z" fill="#b2dfdb" />
-  <!-- Nắp ly -->
   <rect x="148" y="152" width="216" height="34" rx="17" fill="#ffffff" />
-  <!-- Thân ly -->
   <path d="M168 186 L344 186 L318 408 C316 422 304 432 290 432 L222 432 C208 432 196 422 194 408 Z" fill="#ffffff" opacity="0.96" />
-  <!-- Phần nước bên trong -->
   <path d="M180 248 L332 248 L312 402 C311 410 304 416 296 416 L216 416 C208 416 201 410 200 402 Z" fill="#26a69a" />
-  <!-- Trân châu / topping -->
   <circle cx="225" cy="384" r="14" fill="#004d40" />
   <circle cx="260" cy="390" r="14" fill="#004d40" />
   <circle cx="292" cy="382" r="14" fill="#004d40" />

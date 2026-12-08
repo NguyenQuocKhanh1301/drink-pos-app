@@ -1,5 +1,4 @@
 Option Explicit
-
 Dim wmi, procs, proc, alreadyRunning
 alreadyRunning = False
 Set wmi = GetObject("winmgmts:\\.\root\cimv2")
@@ -12,7 +11,6 @@ For Each proc In procs
     End If
   End If
 Next
-
 If Not alreadyRunning Then
   Dim shell, pyExe, scriptPath
   Set shell = CreateObject("WScript.Shell")

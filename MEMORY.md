@@ -13,17 +13,17 @@
 4. **In tem = TSPL, in hóa đơn = ESC/POS.** Người dùng đã xác nhận: TSPL dùng cho tem (ANTECH), ESC/POS dùng cho hóa đơn. Mọi thay đổi bố cục tem phải kiểm tra **cả 2 bộ render** (canvas client + GDI server) cho khớp nhau.
 5. **Trước khi commit**: `python -m py_compile web_preview/usb_print_server.py` và trích `<script>` từ `index.html` chạy `node --check`.
 6. **Đổi thông số in mặc định → tăng `SPEC_SCHEMA_VERSION`** (hiện `24`) ở **cả** `index.html` và `usb_print_server.py`, nếu không `customSpecs` cũ trong `localStorage` của máy sẽ ghi đè preset mới.
-7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-25`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
+7. **Deploy (khi được yêu cầu)**: commit & push `main`, cập nhật `HEAD:web_preview` + `.nojekyll` lên `origin/gh-pages`, tăng `CACHE_NAME` trong `sw.js` (hiện `drink-pos-pwa-v24-26`); nếu sửa APK thì copy `web_preview/index.html` → `android_apk_src/assets/index.html` rồi build & ký lại.
 8. **Môi trường**: máy Windows, shell chính PowerShell; `claude` CLI **không có trên PATH** (sửa `.claude.json` trực tiếp nếu cần MCP). MCP `playwright` và `chrome-devtools` có cấu hình nhưng hay `CONNECT_TIMEOUT` khi khởi động — dùng ToolSearch để nạp lại, không kết luận là "không có".
 
 ---
 
-## 1. Tổng quan & Trạng thái hiện tại (`v24.25`)
+## 1. Tổng quan & Trạng thái hiện tại (`v24.26`)
 
 - **Thư mục gốc:** `C:\Users\Pro One Laptop\.gemini\antigravity\scratch\drink_pos_app`
 - **Máy in thật:** ANTECH AP3120USE, cấu hình mặc định `LAN_DIRECT` `192.168.1.111:9100`, `command: TSPL` (tem). Nếu PC đổi dải mạng (vd. `192.168.0.x`) mà máy in ở `192.168.1.x` thì `/api/printer/status` trả `tcpError: timed out` → cần chỉnh IP/mạng trước khi test in thật.
 - **GitHub & Live Web:** `https://github.com/NguyenQuocKhanh1301/drink-pos-app` → `https://nguyenquockhanh1301.github.io/drink-pos-app/` (nhánh `gh-pages`, deploy từ `web_preview/`)
-- **Trạng thái v24.25:** Bổ sung trường **Note (`SaleRecord.note`)** khi chọn/sửa món để ghi lưu ý khách hàng, đồng bộ hiển thị/chỉnh sửa qua Giỏ (`#sheetNoteInput`, `.cart-row`), Đơn trong phiên (`openSessionOrdersSheet`), Sửa đơn Plan 1 (`#modNoteInput`), Lịch sử (`renderHistoryScreen`), và Admin DB (`#admEditNote`); đồng thời in đậm có điều kiện **`Note: <nội dung>`** ngay dưới dòng Topping trên cả Canvas client (`renderClientTicketAndPacket`) và GDI server (`usb_print_server.py`) khi `note` khác rỗng (bỏ qua hoàn toàn khi rỗng để giữ nguyên bố cục tem cũ). Kế thừa từ `v24.24`: **Topping có sẵn (`includedToppings`) trên từng món** + **Đổi topping theo chênh lệch giá** (`max(0, giá mới - giá cũ)`) + cấu hình máy in theo tài khoản (`@username`); đã đồng bộ `android_apk_src/assets/index.html` & build lại `POS_Ban_Nuoc.apk` (`v2.5.0`).
+- **Trạng thái v24.26:** Đổi tên kích cỡ đồ uống toàn hệ thống từ **Size vừa (`M`) / Size lớn (`L`)** sang **Size L (`L`, giá gốc `basePrice`) / Size XL (`XL`, phụ thu `+sizeLExtra`)** trên POS, Giỏ hàng, Sửa đơn Plan 1, Admin DB, Thiết lập giá, Google Sheets và tem in nhiệt; rút gọn codebase >50% & loại bỏ toàn bộ comment; đồng bộ `android_apk_src/assets/index.html` & build lại `POS_Ban_Nuoc.apk` (`v2.6.0`). Kế thừa từ `v24.25`/`v24.24`: trường **Note (`SaleRecord.note`)** in đậm có điều kiện **`Note: <nội dung>`** + **Topping có sẵn (`includedToppings`)** & đổi topping theo chênh lệch giá + cấu hình máy in theo tài khoản (`@username`).
 - **Kiến trúc Google Drive Cloud Server 24/7 + In Wi-Fi Trực tiếp:**
   - **Google Apps Script Server 24/7 ([`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)):**
     - Web App `/exec`: `https://script.google.com/macros/s/AKfycbynlrFH1hHk8kFoRZ6wRDiEayYG8w6QlKyzx9XuR0UImyMZ0H6q09-IaKyIGJtQEn5t/exec`
@@ -54,7 +54,7 @@
 ### Workflow 2: Gọi món (POS), Sửa ngay trong Giỏ hàng & Lưu đơn
 1. **Chọn món (`renderPosScreen`):** Lọc theo **7 danh mục** (`Cà Phê`, `Cacao`, `Matcha Latte`, `Trà Trái Cây`, `Trà Sữa`, `Sữa Chua`, `Soda` — tổng **70 món mặc định** trong `DEFAULT_DRINKS`), tìm kiếm không dấu (`normalizeVi`, hỗ trợ tự chuẩn hóa `"chan trau"` ↔ `"tran chau"`), nhập **Tên khách** & chọn phương thức thanh toán (**Tiền mặt `CASH`** / **Chuyển khoản `TRANSFER`**).
 2. **Tùy chỉnh ly (`openCustomizeSheet(drinkId)`):**
-   - Size **`M`** (`basePrice`) / **`L`** (`basePrice + sizeLExtra` nếu `sizeLExtra > 0`)
+   - Size **`L`** (`basePrice`) / **`XL`** (`basePrice + sizeLExtra` nếu `sizeLExtra > 0`)
    - Mức đường: `['100%', '70%', '50%', '30%', '0%']`
    - Mức đá: `['Bình thường', 'Ít đá', 'Không đá']`
    - **Topping có sẵn & Đổi topping (`v24.24`):** Admin gắn `includedToppings` (`string[]`) trong `openDrinkDialog` (`replaceMenu: true`). Khi gọi món (`openCustomizeSheet`), sửa giỏ (`openEditCartItemSheet`) hoặc sửa đơn Plan 1 (`openModifyOrderSheet`), nếu món có `includedToppings`, hiển thị mục `Topping có sẵn (Đổi loại khác)` (chọn `Giữ nguyên` hoặc đổi sang topping bất kỳ; phụ thu `Math.max(0, newPrice - oldPrice)`), phía dưới vẫn giữ `Topping thêm`. Mục đổi được ghi vào `toppings[]` dạng `'Đổi: <Gốc>→<Mới>'` và hiển thị qua `formatTicketToppingsLine` / `_format_ticket_toppings_line` không có `+ ` ở trước.
@@ -119,7 +119,7 @@
 
 ## 3. Mô hình Dữ liệu & Quy tắc Gộp Đồng bộ (`/api/db/sync`)
 
-- **`SaleRecord`:** `id`, `createdAt`, `drinkId`, `drinkName`, `size` (`M`|`L`), `sugarLevel`, `iceLevel`, `toppings[]`, `quantity`, `totalAmount`, `customerName`, `paymentMethod` (`CASH`|`TRANSFER`), `status` (`ACTIVE`|`ADJUSTED`|`VOIDED`), `createdBy`, `createdById`, `parentRecordId`, `replacedById`, `adjustmentReason`, `amountDiff`, `adjustedAt`, `adjustedBy`.
+- **`SaleRecord`:** `id`, `createdAt`, `drinkId`, `drinkName`, `size` (`L`|`XL`), `sugarLevel`, `iceLevel`, `toppings[]`, `note`, `quantity`, `totalAmount`, `customerName`, `paymentMethod` (`CASH`|`TRANSFER`), `status` (`ACTIVE`|`ADJUSTED`|`VOIDED`), `createdBy`, `createdById`, `parentRecordId`, `replacedById`, `adjustmentReason`, `amountDiff`, `adjustedAt`, `adjustedBy`.
 - **`OrderAuditLog`:** `id`, `createdAt`, `actionType` (`EDIT`|`VOID`), `originalRecordId`, `newRecordId`, `oldSummary`, `newSummary`, `oldAmount`, `newAmount`, `amountDiff`, `reason`, `performedBy`.
 - **`AppUser`:** `id`, `username`, `password`, `displayName`, `role` (`admin`|`staff`), `isActive`, `createdAt`.
 - **Quy tắc Merge trên `usb_print_server.py` (`_merge_shared_db_locked`):**
@@ -144,7 +144,7 @@
   CÀ CÊ                         17:31 03/12
   ─────────────────────────────────────────
   Khách: Anh Minh                     [TM]
-  1x Cà phê kem buôn mê (M)
+  1x Cà phê kem buôn mê (L)
   Đường 70% • Ít đá
   + Kem Muối
   ─────────────────────────────────────────
@@ -165,37 +165,37 @@
 ## 5. Bản đồ File & Dòng code Chính xác
 
 ### A. Cloud Server, Web App & PWA (`web_preview/`) — Bản chính đang chạy thực tế
-1. **[`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)** (~475 dòng, Google Apps Script):
+1. **[`web_preview/google_drive_server.gs`](web_preview/google_drive_server.gs)** (~251 dòng, Google Apps Script):
    - `getOrCreateFolder()`, `getOrCreateDbFile()`, `mergeDatabase()` (LockService, tombstone `deletedSaleIds`, merge `salesRecords`/`auditLogs`/`drinks`/`toppings`/`users`/`accounts`), `syncSpreadsheetSnapshot()` (4 sheet tabs), `doGet()`, `doPost()` (hỗ trợ `sync`, `set_redirect`, `folderUrl`).
 
-2. **[`web_preview/index.html`](web_preview/index.html)** (~6.784 dòng, single-file HTML/CSS/JS):
-   - `L1034`: `SPEC_SCHEMA_VERSION = 24`; `L1035`: `IS_NATIVE_APK`, `IS_ANDROID_WEB`
-   - `L1267–1274`: **`PAPER_PRESETS`** (50x30 = `contentWMm 44, contentHMm 24, leftOffsetMm 22, feedMm 8, gapMm 2`)
-   - `L1276–1355`: **`computeDefaultGeometry()`** — trả về `preset`, `paperKey`, **`widthMm`/`heightMm` top-level** (bắt buộc: trước đây thiếu nên TSPL/@page ra `undefined`), `contentW/contentH`, `offsetDots`, `feedDots`
-   - `L5051–5080`: **`printTicketsViaSystemDialog()`** — `@page` đúng khổ tem, ảnh không margin-left, khung `flex` canh giữa (Chrome Android / AirPrint)
-   - `L5148–5340`: **`renderClientTicketAndPacket()`** — Canvas render template CÀ CÊ (xem mục 4); nhánh `TSPL`: `SIZE` từ `geom.widthMm`, `BITMAP bmpX,bmpY` canh giữa theo khổ tem
-   - `L5573–5800`: **`printOrderRecords()`** — USB (native OTG / WebUSB / loopback), LAN_DIRECT (native APK / iOS Shortcut / Android `APK_BRIDGE` / `SYSTEM_PRINT` / loopback `:8090` fallback)
-   - `L6297–6600`: `renderPrinterDialogContent()` — khung **"Xem trước tem 50x30 — vùng in 44 x 24 mm"** (`L6554`, ảnh đặt absolute trong khung `aspect-ratio` 50/30)
-   - `L6602+`: thẻ Cloud Server & Google Drive (`migrateAndSwitchGoogleDrive`), `L6770`: `bootSync()` (auto-sync 4s + focus + visibilitychange + online)
+2. **[`web_preview/index.html`](web_preview/index.html)** (~3.326 dòng, single-file HTML/CSS/JS, đã bỏ code thừa & comment):
+   - `L228`: `SPEC_SCHEMA_VERSION = 24`; `L229–233`: `IS_NATIVE_APK`, `IS_IOS_DEVICE`, `IS_ANDROID_WEB`, `IS_IN_APP_BROWSER`
+   - `L400–407`: **`PAPER_PRESETS`** (50x30 = `contentWMm 44, contentHMm 24, leftOffsetMm 22, feedMm 8, gapMm 2`)
+   - `L408–462`: **`computeDefaultGeometry()`** — trả về `preset`, `paperKey`, **`widthMm`/`heightMm` top-level**, `contentW/contentH`, `offsetDots`, `feedDots`
+   - `L2419–2442`: **`printTicketsViaSystemDialog()`** — `@page` đúng khổ tem, ảnh không margin-left, khung `flex` canh giữa (Chrome Android / AirPrint)
+   - `L2489–2624`: **`renderClientTicketAndPacket()`** — Canvas render template CÀ CÊ + dòng `Note:` có điều kiện (xem mục 4); nhánh `TSPL`: `SIZE` từ `geom.widthMm`, `BITMAP bmpX,bmpY` canh giữa theo khổ tem
+   - `L2791–2957`: **`printOrderRecords()`** — USB (native OTG / WebUSB / loopback), LAN_DIRECT (native APK / iOS Shortcut / Android `APK_BRIDGE` / `SYSTEM_PRINT` / loopback `:8090` fallback)
+   - `L3183–3235`: `renderPrinterDialogContent()` — khung **"Xem trước tem 50x30 — vùng in 44 x 24 mm"**
+   - `L3236+`: thẻ Cloud Server & Google Drive (`migrateAndSwitchGoogleDrive`), `L3313`: `bootSync()` (auto-sync 4s + focus + visibilitychange + online)
 
-3. **[`web_preview/usb_print_server.py`](web_preview/usb_print_server.py)** (~1.963 dòng, Python HTTP + Print + Sync Server):
-   - `L44`: `SPEC_SCHEMA_VERSION = 24`; `L76–150`: `PAPER_PRESETS` (50x30 giống `index.html`)
-   - `L387–510`: `resolve_paper_geometry()`
-   - `L527–540`: **`_measure_text_height()` / `_measure_text_width()`** — helper GDI (lưu ý: `DrawTextW + DT_CALCRECT` **bỏ qua** `DT_WORDBREAK`, phải đo bề rộng bằng `GetTextExtentPoint32W`; sau khi đo **phải `SelectObject(hdc, hbmp)`** để trả bitmap về DC, nếu không chữ body không được vẽ)
-   - `L543–800`: **`render_ticket_bitmap()`** (GDI/Tahoma) — template CÀ CÊ, font nhánh `is_sapo_112` (h≤120) / `is_compact` (h≤144) / mặc định; nhánh mặc định dùng cho tem 24mm, tự thu cỡ chữ tiêu đề món để vừa 2 dòng
-   - `L807`: `build_escpos_packet()` (đệm `offsetDots`); `L842`: **`build_tspl_packet()`** — `BITMAP bmpX,bmpY` canh giữa theo khổ tem
-   - `L1347`: `_merge_shared_db_locked()`; `L1449`: `class PosPrintRequestHandler`; `L1942`: `main()`
+3. **[`web_preview/usb_print_server.py`](web_preview/usb_print_server.py)** (~975 dòng, Python HTTP + Print + Sync Server):
+   - `L16`: `SPEC_SCHEMA_VERSION = 24`; `L23–30`: `PAPER_PRESETS` (50x30 giống `index.html`)
+   - `L173–226`: `resolve_paper_geometry()`
+   - `L235–244`: **`_measure_text_height()` / `_measure_text_width()`** — helper GDI (sau khi đo **phải `SelectObject(hdc, hbmp)`** để trả bitmap về DC)
+   - `L253–400`: **`render_ticket_bitmap()`** (GDI/Tahoma) — template CÀ CÊ + `Note:` có điều kiện, font nhánh `is_sapo_112` (h≤120) / `is_compact` (h≤144) / mặc định
+   - `L409`: `build_escpos_packet()` (đệm `offsetDots`); `L425`: **`build_tspl_packet()`** — `BITMAP bmpX,bmpY` canh giữa theo khổ tem
+   - `L689`: `_merge_shared_db_locked()`; `L736`: `class PosPrintRequestHandler`; `L959`: `main()`
 
 4. **Các file cấu hình, PWA & chạy ngầm (`web_preview/`):**
-   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-25'`; network-first + `cache:'no-store'` cho document; bypass `/api/` & `bridge_config.json`)
+   - [`web_preview/sw.js`](web_preview/sw.js): Service Worker (`CACHE_NAME = 'drink-pos-pwa-v24-26'`; network-first + `cache:'no-store'` cho document; bypass `/api/` & `bridge_config.json`)
    - [`web_preview/Cai_Quyen_May_In_Windows.bat`](web_preview/Cai_Quyen_May_In_Windows.bat): Bộ kích hoạt máy in 1 chạm cho máy Windows mới không cần cài Python (`127.0.0.1:8090`, gửi `rawBase64` tới `:9100`, tự bật cùng Windows)
    - [`web_preview/bridge_config.json`](web_preview/bridge_config.json): Lưu `lanUrl`, `gdriveServerUrl`, `gdriveFolderUrl`, `gdriveSheetUrl`, `printerIp: "192.168.1.111"`, `mode: "gdrive_plus_wifi_lan"`
    - [`web_preview/start_print_server.vbs`](web_preview/start_print_server.vbs): Chạy ngầm `C:\msys64\mingw64\bin\pythonw.exe -u usb_print_server.py` (đã copy vào Startup Windows: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\POS_Print_Server.vbs`)
    - File runtime cục bộ (đã `.gitignore`): `pos_shared_db.json`, `pos_account_settings.json`, `print_server.log`, `last_printed_50x30.png`
 
-### B. Android Native APK Wrapper (`android_apk_src/`) & Flutter (`lib/`, `test/`)
-- **[`android_apk_src/src/com/drinkpos/app/MainActivity.java`](android_apk_src/src/com/drinkpos/app/MainActivity.java)**: WebView đóng gói `android_apk_src/assets/index.html` + `@JavascriptInterface AndroidPosBridge` (`window.AndroidPosNative` với `getLocalLanIps`, `checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64` cho Wi-Fi `:9100` và `checkUsbPrinter`, `sendRawUsbBase64` cho USB Host OTG) + URL Scheme `drinkpos://print` cho Chrome/Tab ẩn danh trên Android. Build & ký V1+V2 bằng `ecj` + `dx` + `aapt` + `zipalign` + `apksigner` (`drinkpos-release.jks`) thành `POS_Ban_Nuoc.apk` & `web_preview/POS_Ban_Nuoc.apk`.
-- **Lưu ý Flutter:** Máy này **không cài Flutter SDK** (`flutter test` không chạy cục bộ được). Code Flutter tham chiếu nằm tại `lib/main.dart`, `lib/models/`, `lib/screens/`, `lib/services/`, `test/pos_logic_test.dart`, `supabase_schema.sql`, `.github/workflows/build_apk.yml`.
+### B. Android Native APK Wrapper (`android_apk_src/`)
+- **[`android_apk_src/src/com/drinkpos/app/MainActivity.java`](android_apk_src/src/com/drinkpos/app/MainActivity.java)** (~257 dòng): WebView đóng gói `android_apk_src/assets/index.html` + `@JavascriptInterface AndroidPosBridge` (`window.AndroidPosNative` với `getLocalLanIps`, `checkTcpPrinter`, `scanSubnetPrinters`, `sendRawTcpBase64` cho Wi-Fi `:9100` và `checkUsbPrinter`, `sendRawUsbBase64` cho USB Host OTG) + URL Scheme `drinkpos://print` cho Chrome/Tab ẩn danh trên Android. Build & ký V1+V2+V3 bằng `ecj` + `dx` + `aapt` + `zipalign` + `apksigner` (`drinkpos-release.jks`) thành `POS_Ban_Nuoc.apk` & `web_preview/POS_Ban_Nuoc.apk`.
+- *(Đã xóa code prototype Flutter/Supabase cũ `lib/`, `test/`, `.github/workflows/build_apk.yml`, `pubspec.yaml`, `analysis_options.yaml`, `supabase_schema.sql` — không còn dùng trong sản phẩm.)*
 
 ---
 
