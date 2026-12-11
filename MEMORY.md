@@ -1,4 +1,4 @@
-﻿# MEMORY — POS Bán Nước (`v24.29`)
+# MEMORY — POS Bán Nước (`v24.30`)
 
 > Đọc file này trước khi làm việc để nắm trọn kiến trúc, quy tắc và tọa độ dòng code chính xác (0 comments) mà không cần đọc lại toàn bộ codebase.
 
@@ -13,7 +13,7 @@
 8. **Quy trình deploy (chỉ khi được yêu cầu)** & **Bảo mật**: Bump `CACHE_NAME` trong `sw.js`, rebuild `POS_Ban_Nuoc.apk` nếu sửa HTML/bridge/version, push `main` + `gh-pages`. Tuyệt đối không ghi mật khẩu vào `MEMORY.md`, tài liệu hoặc câu trả lời.
 
 ## 1. Kiến trúc & Trạng thái hiện tại
-- **Phiên bản**: Web PWA `v24.29` (Service Worker `drink-pos-pwa-v24-29`), Android APK `POS_Ban_Nuoc.apk` `v2.6.3` (`versionCode="11"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin), Tab 2 Nhân viên chỉ xem & sửa 10 đơn gần nhất (ẩn số ly/doanh thu, cấm xoá).
+- **Phiên bản**: Web PWA `v24.30` (Service Worker `drink-pos-pwa-v24-30`), Android APK `POS_Ban_Nuoc.apk` `v2.6.3` (`versionCode="11"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin), Tab 2 Nhân viên chỉ xem & sửa 10 đơn gần nhất (ẩn số ly/doanh thu, cấm xoá).
 - **Kiến trúc 3 tầng**:
   - **Client**: `web_preview/index.html` (PWA offline-first `localStorage`, Canvas preview/renderer) & Android WebView APK `MainActivity.java` (`@JavascriptInterface AndroidPosBridge`, `drinkpos://print`).
   - **Local Bridge (`:8090`)**: `web_preview/usb_print_server.py` (DualStack HTTP IPv4/IPv6, Win32 raw USB `VID_0FE6&PID_811E` / TCP `:9100`, GDI bitmap renderer, lưu cục bộ DB & config máy in per-account).
@@ -28,8 +28,15 @@
   2. **Đồng bộ Tài khoản 2 chiều & Chống hồi sinh (`__users_registry__`)**: Chỉ đẩy `users` + `replaceUsers: true` kèm `accounts.__users_registry__` khi Admin tạo/đổi quyền/đổi MK/khoá/xoá tài khoản (`saveCreateStaffDialog`, `saveChangePasswordDialog`, `changeUserRole`, `toggleStaffActive`, `deleteStaffUser`). Sync 4s chạy cả ở màn hình Đăng nhập (`_triggerAutoSyncEvent`); `enforceActiveSessionUser()` tự động đăng xuất ngay khi tài khoản bị xoá, khoá, hoặc bị đổi mật khẩu, và ẩn `#gdriveSyncCard` ngay khi hạ quyền `admin → staff`.
   3. **Bán hàng & Giỏ**: Chọn món (`openCustomizeSheet`), `Size L`/`Size XL`, đổi topping, `#sheetNoteInput`, in từng ly `[i/N]`.
   4. **Đổi / Hủy đơn trong phiên (Plan 1)**: `openSessionOrdersSheet` → `openModifyOrderSheet` (`#modNoteInput`, `[ĐÃ SỬA LẦN n]`) / `openVoidOrderDialog` → `OrderAuditLog`.
-  5. **Quản trị DB & Báo cáo (Tab 2 & Tab 3)**: Admin ở Tab 2 thấy toàn bộ đơn, `Số ly hiệu lực`, `Doanh thu thực`, và In/Sửa/Xoá; Nhân viên ở Tab 2 chỉ thấy tối đa **10 đơn gần nhất** (`renderHistoryScreen`, badge `updateBadge` tối đa `10`), **ẩn** `Số ly hiệu lực`/`Doanh thu thực`/`.audit-banner`, có quyền **In & Sửa** (`canEditDbRecord` giới hạn trong 10 đơn gần nhất) và **cấm Xoá** (`openAdminDeleteDbDialog` chỉ dành cho Admin). Tab 3 chỉ Admin.
-  6. **Cấu hình máy in per-account (`@username`) & Đồng bộ 4 giây**: `localStorage` ↔ `:8090` (`syncServerUrl`/`lanBridgeUrl` trong `getPrintBridgeCandidates`) ↔ Google Drive.
+  5. **Sửa/Xoá DB phải lưu vết (v24.30)**: `openAdminEditDbDialog`/`renderAdminEditDbDialog` chọn món–size–đường–đá–topping **từ menu** (không gõ tay), tự tính giá bằng `computeDrinkOrderPricing` (`priceMode auto/manual`, nút "Dùng giá tự tính"/"Sửa giá tay"); mỗi lần Lưu sinh 1 log `actionType: ADMIN_EDIT` (oldSummary/newSummary/amountDiff/reason/recipe). Xoá 1 đơn hoặc cả kỳ gọi `removeSalesRecordsByIds(idSet, reason)` → sinh log `actionType: DELETE` + thêm id vào `deletedSaleIds`. Cả `ADMIN_EDIT` và `DELETE` **không bị** bộ lọc tombstone xoá (`isAuditLogRetained`, `mergeDatabase` .gs, `_merge_shared_db_locked` Python) và hiện thẻ trong Tab 2 "Sửa/Huỷ/Xoá" + sheet `Nhat_Ky_Audit` (thêm cột "Thời gian tạo đơn gốc").
+  6. **Quản trị DB & Báo cáo (Tab 2 & Tab 3)**: Admin ở Tab 2 thấy toàn bộ đơn, `Số ly hiệu lực`, `Doanh thu thực`, và In/Sửa/Xoá; Nhân viên ở Tab 2 chỉ thấy tối đa **10 đơn gần nhất** (`renderHistoryScreen`, badge `updateBadge` tối đa `10`), **ẩn** `Số ly hiệu lực`/`Doanh thu thực`/`.audit-banner`, có quyền **In & Sửa** (`canEditDbRecord` giới hạn trong 10 đơn gần nhất) và **cấm Xoá** (`openAdminDeleteDbDialog` chỉ dành cho Admin). Tab 3 chỉ Admin.
+  7. **Cấu hình máy in per-account (`@username`) & Đồng bộ 4 giây**: `localStorage` ↔ `:8090` (`syncServerUrl`/`lanBridgeUrl` trong `getPrintBridgeCandidates`) ↔ Google Drive.
+
+### Quy tắc tính Báo cáo (v24.30)
+- **Một nguồn duy nhất**: `inRangeActiveAll` (đơn `ACTIVE` trong `[Từ ngày 00:00, Đến ngày 23:59:59]`, lọc kỳ nếu có) → KPI, TM/CK, bảng nhân viên, Top món đều tính từ list này; `aggregateReportsInRange` chỉ dùng cho biểu đồ/so sánh và tự tạo bucket khi thiếu (không `continue`).
+- **Ngày không hợp lệ** (`Từ > Đến` hoặc input rỗng): `parseLocalDate` trả `Invalid Date`, `aggregateReportsInRange` trả `[]`, UI hiện banner đỏ cảnh báo thay vì số 0 im lặng.
+- **Đơn VOIDED luôn bị loại** khỏi mọi con số doanh thu/ly/đơn.
+- "Giảm trừ" = tổng `amountDiff < 0` của log `VOID` + `DELETE` (**không** tính `ADMIN_EDIT`, vì đơn sửa vẫn ACTIVE và số mới đã phản ánh trong báo cáo).
 
 ## 3. Chuẩn In Tem `50×30` (ANTECH AP3120USE, 203 DPI) & iPhone Shortcut
 - **Geometry mặc định (`SPEC_SCHEMA_VERSION = 24`)**: `widthMm: 50, heightMm: 30, contentWMm: 44, contentHMm: 24` (`352×192 dots`), `gapMm: 2, feedMm: 8, leftOffsetMm: 22` (`leftOffsetMm` chỉ áp dụng ESC/POS).

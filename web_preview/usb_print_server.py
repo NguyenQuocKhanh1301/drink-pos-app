@@ -771,13 +771,13 @@ def _merge_shared_db_locked(payload):
         next_sales = sorted(sales_by_id.values(), key=lambda r: str(r.get('createdAt') or ''), reverse=True)
         if next_sales != db['salesRecords']:
             db['salesRecords'], changed = next_sales, True
-        logs_by_id = {str(l['id']): l for l in (db.get('auditLogs') or []) if isinstance(l, dict) and l.get('id') and str(l.get('originalRecordId') or '') not in deleted_set and str(l.get('newRecordId') or '') not in deleted_set}
+        logs_by_id = {str(l['id']): l for l in (db.get('auditLogs') or []) if isinstance(l, dict) and l.get('id') and (str(l.get('actionType') or '').upper() == 'DELETE' or (str(l.get('originalRecordId') or '') not in deleted_set and str(l.get('newRecordId') or '') not in deleted_set))}
         if isinstance(payload.get('auditLogs'), list):
             for log in payload['auditLogs']:
                 if not isinstance(log, dict) or not log.get('id'):
                     continue
                 lid = str(log['id'])
-                if str(log.get('originalRecordId') or '') in deleted_set or str(log.get('newRecordId') or '') in deleted_set:
+                if str(log.get('actionType') or '').upper() != 'DELETE' and (str(log.get('originalRecordId') or '') in deleted_set or str(log.get('newRecordId') or '') in deleted_set):
                     continue
                 if lid not in logs_by_id:
                     logs_by_id[lid], changed = log, True

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>POS Bán Nước - Plan 1 & Phân Quyền</title>
+  <title>APP BÁN HÀNG CACE</title>
   <meta name="theme-color" content="#00796b" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -824,6 +824,10 @@
       if (stEx === 'ACTIVE' && stIn !== 'ACTIVE') return incoming;
       if (stIn === 'ACTIVE' && stEx !== 'ACTIVE') return existing;
       return JSON.stringify(incoming).length >= JSON.stringify(existing).length ? incoming : existing; }
+    function isAuditLogRetained(log, deletedSet) {
+      if (!log) return false;
+      if (String(log.actionType || '').toUpperCase() === 'DELETE') return true;
+      return !deletedSet.has(log.originalRecordId) && !deletedSet.has(log.newRecordId); }
     function applySyncedDatabasePayload(data, opts = {}) {
       if (!data || !data.ok) return false;
       state.dbRevision = Math.max(Number(state.dbRevision || 0), Number(data.revision || 0));
@@ -857,12 +861,12 @@
         state.auditLogs = []; } else {
         const logsById = new Map();
         for (const exLog of state.auditLogs) {
-          if (exLog && exLog.id && !deletedSet.has(exLog.originalRecordId) && !deletedSet.has(exLog.newRecordId)) {
+          if (exLog && exLog.id && isAuditLogRetained(exLog, deletedSet)) {
             logsById.set(String(exLog.id), exLog); } }
         if (Array.isArray(data.auditLogs)) {
           for (const inLog of data.auditLogs) {
             if (!inLog || !inLog.id) continue;
-            if (deletedSet.has(inLog.originalRecordId) || deletedSet.has(inLog.newRecordId)) continue;
+            if (!isAuditLogRetained(inLog, deletedSet)) continue;
             const lid = String(inLog.id);
             if (!logsById.has(lid)) logsById.set(lid, inLog); } }
         state.auditLogs = Array.from(logsById.values()).sort((a, b) =>
@@ -1159,13 +1163,14 @@
           startDate: new Date(y, startM - 1, 1), endDate: new Date(y, startM + 2, 1), }; } }
     function parseLocalDate(str, endOfDay = false) {
       const parts = (str || '').split('-').map(Number);
-      if (parts.length !== 3 || parts.some(isNaN)) return new Date();
-      return endOfDay ? new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999)
-        : new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0); }
+      if (parts.length !== 3 || parts.some(isNaN)) return new Date(NaN);
+      const d = endOfDay ? new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999)
+        : new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+      return isNaN(d.getTime()) ? new Date(NaN) : d; }
     function aggregateReportsInRange(records, type, fromStr, toStr) {
       const startBound = parseLocalDate(fromStr, false);
       const endBound = parseLocalDate(toStr, true);
-      if (endBound < startBound) return [];
+      if (isNaN(startBound.getTime()) || isNaN(endBound.getTime()) || endBound < startBound) return [];
       const map = new Map();
       let cursor = getPeriodMeta(startBound, type).startDate;
       let guard = 0;
@@ -1181,8 +1186,10 @@
         const local = new Date(rec.createdAt);
         if (local < startBound || local > endBound) continue;
         const meta = getPeriodMeta(local, type);
+        if (!map.has(meta.key)) {
+          map.set(meta.key, { key: meta.key, label: meta.label, shortLabel: meta.shortLabel, startDate: meta.startDate,
+            endDate: meta.endDate, totalRevenue: 0, totalCups: 0, orderCount: 0, hasOrders: false, drinks: {}, }); }
         const b = map.get(meta.key);
-        if (!b) continue;
         b.hasOrders = true;
         b.totalRevenue += rec.totalAmount;
         b.totalCups += rec.quantity;
@@ -1407,20 +1414,38 @@
     function renderHistoryScreen(bodyEl) {
       const staffMode = !isAdmin();
       const allRecords = staffMode ? state.salesRecords.slice(0, 10) : state.salesRecords;
-      const activeRecords = allRecords.filter((r) => (r.status || 'ACTIVE') === 'ACTIVE');
+      const auditRecords = staffMode ? allRecords : state.salesRecords;
+      const activeRecords = auditRecords.filter((r) => (r.status || 'ACTIVE') === 'ACTIVE');
       const totalCups = activeRecords.reduce((s, r) => s + r.quantity, 0);
       const totalRevenue = activeRecords.reduce((s, r) => s + r.totalAmount, 0);
+      const auditLogs = staffMode ? [] : state.auditLogs.filter((l) => isAuditLogRetained(l, new Set(state.deletedSaleIds)) && l.actionType !== 'ADMIN_EDIT');
+      const deleteCount = state.auditLogs.filter((l) => l.actionType === 'DELETE').length;
+      const adminEditCount = state.auditLogs.filter((l) => l.actionType === 'ADMIN_EDIT').length;
       const auditCount = staffMode
         ? allRecords.filter((r) => (r.status || 'ACTIVE') !== 'ACTIVE' || Boolean(r.parentRecordId)).length
-        : state.auditLogs.length;
-      const reducedAmount = state.auditLogs.filter((l) => l.amountDiff < 0).reduce((s, l) => s + l.amountDiff, 0);
+        : auditLogs.length;
+      const mainCount = staffMode ? auditCount : Math.max(0, auditCount - deleteCount - adminEditCount);
+      const reducedAmount = state.auditLogs.filter((l) => l.amountDiff < 0 && l.actionType !== 'ADMIN_EDIT').reduce((s, l) => s + l.amountDiff, 0);
       const displayed = allRecords.filter((r) => {
         const st = r.status || 'ACTIVE';
         if (state.historyFilter === 'ACTIVE') return st === 'ACTIVE';
         if (state.historyFilter === 'AUDIT') return st !== 'ACTIVE' || Boolean(r.parentRecordId);
         return true; });
-      bodyEl.innerHTML = ` ${isAdmin() ? ` <div class="hero-banner"><div><div class="hero-label">Số ly hiệu lực</div><div class="hero-value">${totalCups} ly</div></div><div class="hero-divider"></div><div><div class="hero-label">Doanh thu thực</div><div class="hero-value">${formatVnd(totalRevenue)}</div></div></div> ${auditCount > 0 ? ` <div class="audit-banner"> <span class="material-symbols-rounded" style="font-size:20px">warning</span> <span>Kiểm toán Plan 1: ${auditCount} lần sửa/huỷ • Giảm trừ: ${formatVnd(reducedAmount)}</span></div>` : ''} ` : ` <div id="staffHistoryReadonlyBanner" style="margin:10px 14px 8px;padding:8px 12px;border-radius:10px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:8px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><span>Chế độ Nhân viên: Chỉ hiển thị 10 đơn gần nhất • Có quyền In tem &amp; Sửa đơn (Không có quyền xoá)</span></div> `} <div style="display:flex;gap:6px;padding:0 14px;flex-wrap:wrap"> <button class="chip ${state.historyFilter === 'ALL' ? 'selected' : ''}" onclick="state.historyFilter='ALL';render()">Tất cả (${allRecords.length})</button> <button class="chip ${state.historyFilter === 'ACTIVE' ? 'selected' : ''}" onclick="state.historyFilter='ACTIVE';render()">Hiệu lực (${activeRecords.length})</button> <button class="chip ${state.historyFilter === 'AUDIT' ? 'selected' : ''}" onclick="state.historyFilter='AUDIT';render()">Sửa/Huỷ (${auditCount})</button></div><div class="list-container"> ${displayed.length === 0 ? ` <div style="padding:40px 20px;text-align:center;color:var(--text-muted)"><div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có bản ghi nào</div>
-          <div style="font-size:12.5px">Mọi đơn bán mới và vết chỉnh sửa (Plan 1) sẽ được lưu bất biến tại đây.</div></div>` : displayed.map((rec) => {
+      const deleteLogCards = (!staffMode && state.historyFilter !== 'ACTIVE')
+        ? state.auditLogs.filter((l) => l.actionType === 'DELETE').map((l) => {
+            const dateText = formatDateTime(l.createdAt);
+            const origText = l.originalCreatedAt ? `Tạo lúc ${formatDateTime(l.originalCreatedAt)}` : '';
+            return ` <div class="history-card muted"><div class="history-top"><span class="history-time"> <span class="material-symbols-rounded" style="font-size:15px">delete</span> ${dateText} </span><span class="status-badge badge-voided">ĐÃ XOÁ KHỎI DB</span></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px"><div class="strike" style="font-weight:700;font-size:14.5px">${escapeHtml(l.oldSummary || '')}</div><div class="strike" style="font-weight:800;font-size:15px;color:var(--danger)">${formatVnd(l.amountDiff || 0)}</div></div><div style="font-size:12px;color:var(--text-muted);line-height:1.4"> Mã đơn gốc: ${escapeHtml(l.originalRecordId || '')}${origText ? ` • ${origText}` : ''} • Người xoá: @${escapeHtml(l.performedBy || 'admin')} </div>${l.reason ? ` <div class="audit-reason-box"> Lý do: ${escapeHtml(l.reason)} </div>` : ''}</div>`;
+          }).join('')
+        : '';
+      const adminEditLogCards = (!staffMode && state.historyFilter !== 'ACTIVE')
+        ? state.auditLogs.filter((l) => l.actionType === 'ADMIN_EDIT').map((l) => {
+            const diffVal = Number(l.amountDiff || 0);
+            return ` <div class="history-card"><div class="history-top"><span class="history-time"> <span class="material-symbols-rounded" style="font-size:15px">edit_note</span> ${formatDateTime(l.createdAt)} </span><span class="status-badge badge-adjusted">ADMIN SỬA DB</span></div><div style="font-size:12.5px;line-height:1.45;margin-bottom:4px"> <div style="color:var(--text-muted)"><span class="material-symbols-rounded" style="font-size:13px;vertical-align:-2px">history</span> ${escapeHtml(l.oldSummary || '')}</div><div style="font-weight:700;color:var(--primary-dark)"><span class="material-symbols-rounded" style="font-size:13px;vertical-align:-2px">arrow_right_alt</span> ${escapeHtml(l.newSummary || '')}</div></div><div style="font-size:12px;color:var(--text-muted);line-height:1.4"> Người sửa: @${escapeHtml(l.performedBy || 'admin')}${diffVal ? ` • Chênh lệch: ${diffVal > 0 ? '+' : ''}${formatVnd(diffVal)}` : ''} </div>${l.reason ? ` <div class="audit-reason-box"> ${escapeHtml(l.reason)} </div>` : ''}</div>`;
+          }).join('')
+        : '';
+      bodyEl.innerHTML = ` ${isAdmin() ? ` <div class="hero-banner"><div><div class="hero-label">Số ly hiệu lực</div><div class="hero-value">${totalCups} ly</div></div><div class="hero-divider"></div><div><div class="hero-label">Doanh thu thực</div><div class="hero-value">${formatVnd(totalRevenue)}</div></div></div> ${auditCount > 0 ? ` <div class="audit-banner"> <span class="material-symbols-rounded" style="font-size:20px">warning</span> <span>Kiểm toán Plan 1: ${mainCount} lần sửa/huỷ • ${deleteCount} lần xoá DB • ${adminEditCount} lần Admin sửa DB • Giảm trừ: ${formatVnd(reducedAmount)}</span></div>` : ''} ` : ` <div id="staffHistoryReadonlyBanner" style="margin:10px 14px 8px;padding:8px 12px;border-radius:10px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:8px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><span>Chế độ Nhân viên: Chỉ hiển thị 10 đơn gần nhất • Có quyền In tem &amp; Sửa đơn (Không có quyền xoá)</span></div> `} <div style="display:flex;gap:6px;padding:0 14px;flex-wrap:wrap"> <button class="chip ${state.historyFilter === 'ALL' ? 'selected' : ''}" onclick="state.historyFilter='ALL';render()">Tất cả (${allRecords.length})</button> <button class="chip ${state.historyFilter === 'ACTIVE' ? 'selected' : ''}" onclick="state.historyFilter='ACTIVE';render()">Hiệu lực (${activeRecords.length})</button> <button class="chip ${state.historyFilter === 'AUDIT' ? 'selected' : ''}" onclick="state.historyFilter='AUDIT';render()">Sửa/Huỷ/Xoá (${auditCount})</button></div><div class="list-container"> ${deleteLogCards} ${adminEditLogCards} ${displayed.length === 0 && !deleteLogCards && !adminEditLogCards ? ` <div style="padding:40px 20px;text-align:center;color:var(--text-muted)"><div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có bản ghi nào</div>
+          <div style="font-size:12.5px">Mọi đơn bán mới và vết chỉnh sửa/xoá (Plan 1) sẽ được lưu bất biến tại đây.</div></div>` : displayed.map((rec) => {
             const st = rec.status || 'ACTIVE';
             const isMuted = st !== 'ACTIVE';
             const badgeClass = st === 'ACTIVE' ? 'badge-active' : (st === 'ADJUSTED' ? 'badge-adjusted' : 'badge-voided');
@@ -1429,63 +1454,169 @@
             const diffText = rec.amountDiff ? ` • Chênh lệch: ${rec.amountDiff > 0 ? '+' : ''}${formatVnd(rec.amountDiff)}` : '';
             return ` <div class="history-card ${isMuted ? 'muted' : ''}"><div class="history-top"> <span class="history-time"> <span class="material-symbols-rounded" style="font-size:15px">schedule</span> ${formatDateTime(rec.createdAt)} </span><div style="display:flex;align-items:center;gap:4px"> <span class="status-badge ${badgeClass}">${badgeText}</span> ${isAdmin() ? ` <button class="icon-btn" style="padding:3px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--indigo)">print</span> </button> <button class="icon-btn" style="padding:3px" title="Admin sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span> </button> <button class="icon-btn" style="padding:3px" title="Admin xoá bản ghi DB" onclick="openAdminDeleteDbDialog('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--danger)">delete</span> </button> ` : ` <button class="btn-tonal history-print-btn" style="padding:4px 9px;font-size:11.5px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:15px">print</span> In </button> <button class="icon-btn" style="padding:3px" title="Sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span> </button> `} </div></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px"><div class="${isMuted ? 'strike' : ''}" style="font-weight:700;font-size:14.5px">${rec.quantity}x ${escapeHtml(rec.drinkName)}</div><div class="${isMuted ? 'strike' : ''}" style="font-weight:800;font-size:15px;color:var(--primary)">${formatVnd(rec.totalAmount)}</div></div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:4px;font-size:11.5px"> <span style="font-weight:700;color:var(--primary-dark)">Khách: ${escapeHtml(rec.customerName || 'Khách lẻ')}</span> <span class="status-badge" style="background:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#e3f2fd' : '#e8f5e9'};color:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#1565c0' : '#1b5e20'}"> ${formatPaymentMethod(rec.paymentMethod)} </span></div><div style="font-size:12px;color:var(--text-muted);line-height:1.4"> Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${escapeHtml(topText)}${rec.note && String(rec.note).trim() ? ` • <strong style="color:var(--primary-dark)">Note: ${escapeHtml(String(rec.note).trim())}</strong>` : ''} • Tạo bởi: @${escapeHtml(rec.createdBy || 'admin')} </div> ${rec.adjustmentReason ? ` <div class="audit-reason-box"> Lý do: ${escapeHtml(rec.adjustmentReason)} • Người sửa: @${escapeHtml(rec.adjustedBy || rec.createdBy)}${diffText} </div>` : ''} </div>`;
           }).join('')} </div>`; }
+    function admEditState() {
+      if (!state.admEditDraft) state.admEditDraft = { recordId: null, drinkId: '', size: 'L', sugar: '100%', ice: 'Bình thường',
+        extraToppingIds: new Set(), toppingSwaps: {}, quantity: 1, priceMode: 'auto', manualTotal: 0, originalTotal: 0,
+        originalToppings: [], returnPeriodKey: '', priceNote: '', };
+      return state.admEditDraft; }
+    function admEditFindDrink(draft, rec) {
+      return state.drinks.find((d) => d.id === draft.drinkId) || state.drinks.find((d) => d.name === draft.drinkNameForLookup)
+        || state.drinks.find((d) => d.id === rec.drinkId) || state.drinks.find((d) => d.name === rec.drinkName) || null; }
+    function admEditReorderToppings(draft, rec) {
+      const drink = admEditFindDrink(draft, rec);
+      const slots = getDrinkIncludedSlots(drink);
+      const order = slots.map((sl) => draft.toppingSwaps[sl.slotIndex]).filter(Boolean).map((tid) => {
+        const t = state.toppings.find((x) => x.id === tid); const sl = slots.find((s) => draft.toppingSwaps[s.slotIndex] === tid);
+        return t && sl ? `Đổi: ${sl.topping.name}→${t.name}` : null; }).filter(Boolean);
+      const extras = state.toppings.filter((t) => draft.extraToppingIds.has(t.id)).map((t) => t.name);
+      return [...order, ...extras]; }
+    function admEditComputedPrice(draft, rec) {
+      const drink = admEditFindDrink(draft, rec);
+      if (!drink) return null;
+      return computeDrinkOrderPricing(drink, draft.size, draft.quantity, draft.toppingSwaps, draft.extraToppingIds); }
     function openAdminEditDbDialog(recordId, returnPeriodKey = '') {
       if (!canEditDbRecord(recordId)) return;
       const rec = state.salesRecords.find((r) => r.id === recordId);
       if (!rec) return;
-      const st = rec.status || 'ACTIVE';
+      const drink = state.drinks.find((d) => d.id === rec.drinkId) || state.drinks.find((d) => d.name === rec.drinkName) || null;
+      const parsed = parseToppingsAndSwapsForDrink(drink, rec.toppings || []);
+      state.admEditDraft = { recordId: rec.id, drinkId: drink ? drink.id : '',
+        form: { customerName: rec.customerName || '', paymentMethod: rec.paymentMethod || 'CASH', note: rec.note || '',
+          status: rec.status || 'ACTIVE', dateStr: toIsoDate(new Date(rec.createdAt)), }, 
+        size: rec.size === 'XL' ? 'XL' : 'L', sugar: rec.sugarLevel || '100%', ice: rec.iceLevel || 'Bình thường',
+        extraToppingIds: parsed.extraToppingIds, toppingSwaps: parsed.toppingSwaps, quantity: Math.max(1, Number(rec.quantity || 1)),
+        priceMode: 'auto', manualTotal: Number(rec.totalAmount || 0), originalTotal: Number(rec.totalAmount || 0),
+        originalToppings: Array.isArray(rec.toppings) ? [...rec.toppings] : [], returnPeriodKey: returnPeriodKey || '',
+        priceNote: drink ? '' : 'Món này không còn trong menu — chọn món thay thế hoặc giữ giá tay.', };
+      renderAdminEditDbDialog(); }
+    function admEditCaptureInputs() {
+      const draft = state.admEditDraft; if (!draft) return;
+      const get = (id) => { const el = document.getElementById(id); return el ? el.value : null; };
+      const c = get('admEditCustomer'), p = get('admEditPayment'), n = get('admEditNote'), st = get('admEditStatus'), dt = get('admEditDate');
+      if (c !== null) draft.form.customerName = c.trim();
+      if (p !== null) draft.form.paymentMethod = p === 'TRANSFER' ? 'TRANSFER' : 'CASH';
+      if (n !== null) draft.form.note = n.trim();
+      if (st !== null) draft.form.status = st;
+      if (dt !== null && dt) draft.form.dateStr = dt;
+      draft.syncInputs = true; }
+    function renderAdminEditDbDialog() {
+      const draft = admEditState();
+      const rec = state.salesRecords.find((r) => r.id === draft.recordId);
+      if (!rec) return;
+      const drink = admEditFindDrink(draft, rec);
+      const pricing = admEditComputedPrice(draft, rec);
+      const autoTotal = pricing ? pricing.total : 0;
+      const effectiveTotal = draft.priceMode === 'manual' ? draft.manualTotal : autoTotal;
+      const activeDrinks = state.drinks.filter((d) => d.isActive !== false);
+      const activeToppings = state.toppings.filter((t) => t.isActive !== false);
+      const incSlots = pricing ? pricing.incSlots : [];
+      const statuses = [['ACTIVE', 'Hiệu lực (ACTIVE)'], ['ADJUSTED', 'Đã điều chỉnh'], ['VOIDED', 'Đã huỷ']];
       const dateStr = toIsoDate(new Date(rec.createdAt));
-      const topsStr = (rec.toppings || []).join(', ');
-      const safeReturn = escapeHtml(returnPeriodKey || '');
-      document.getElementById('editDialogContent').innerHTML = ` <h3 style="margin-bottom:10px;font-size:16px">${isAdmin() ? 'Admin: Sửa Bản Ghi DB' : 'Nhân viên: Sửa Bản Ghi DB'}</h3>
-          <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:8px"><div class="input-group"> <label>Tên khách</label> <input class="input-field" id="admEditCustomer" value="${escapeHtml(rec.customerName || '')}" placeholder="Khách lẻ"/></div><div class="input-group"> <label>Thanh toán</label><select class="select-box" id="admEditPayment"><option value="CASH" ${(rec.paymentMethod || 'CASH') !== 'TRANSFER' ? 'selected' : ''}>Tiền mặt</option><option value="TRANSFER" ${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? 'selected' : ''}>Chuyển khoản</option></select></div></div><div class="input-group"> <label>Tên món</label> <input class="input-field" id="admEditDrink" value="${escapeHtml(rec.drinkName)}"/></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div class="input-group"> <label>Size</label><select class="select-box" id="admEditSize"><option value="L" ${rec.size !== 'XL' ? 'selected' : ''}>Size L</option><option value="XL" ${rec.size === 'XL' ? 'selected' : ''}>Size XL</option></select></div><div class="input-group"> <label>Trạng thái</label><select class="select-box" id="admEditStatus"><option value="ACTIVE" ${st === 'ACTIVE' ? 'selected' : ''}>Hiệu lực (ACTIVE)</option><option value="ADJUSTED" ${st === 'ADJUSTED' ? 'selected' : ''}>Đã điều chỉnh</option><option value="VOIDED" ${st === 'VOIDED' ? 'selected' : ''}>Đã huỷ</option></select></div></div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div class="input-group"> <label>Số lượng ly</label> <input class="input-field" type="number" min="1" id="admEditQty" value="${rec.quantity}"/></div><div class="input-group"> <label>Tổng tiền (VNĐ)</label> <input class="input-field" type="number" min="0" id="admEditTotal" value="${rec.totalAmount}"/></div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div class="input-group"> <label>Đường</label><select class="select-box" id="admEditSugar"> ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<option value="${s}" ${rec.sugarLevel === s ? 'selected' : ''}>${s}</option>`).join('')} </select></div><div class="input-group"> <label>Đá</label><select class="select-box" id="admEditIce"> ${['Bình thường', 'Ít đá', 'Không đá'].map((i) => `<option value="${i}" ${rec.iceLevel === i ? 'selected' : ''}>${i}</option>`).join('')} </select></div></div><div class="input-group"> <label>Topping (cách nhau dấu phẩy)</label> <input class="input-field" id="admEditToppings" value="${escapeHtml(topsStr)}" placeholder="VD: Trân châu đen, Kem cheese"/></div>
-          <div class="input-group"> <label>Ghi chú (Note in lên tem nếu có)</label> <input class="input-field" id="admEditNote" maxlength="80" value="${escapeHtml(rec.note || '')}" placeholder="Để trống nếu không có ghi chú"/></div>
-          <div class="input-group"> <label>Ngày ghi nhận (giữ nguyên giờ tạo)</label> <input class="input-field" type="date" id="admEditDate" value="${dateStr}"/></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"> <button class="btn-text" onclick="${returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" onclick="saveAdminEditDbDialog('${rec.id}', '${safeReturn}')">Lưu thay đổi</button></div>`;
+      const safeReturn = escapeHtml(draft.returnPeriodKey || '');
+      const drinkOptions = [...activeDrinks];
+      if (drink && !drinkOptions.some((d) => d.id === drink.id)) drinkOptions.unshift(drink);
+      document.getElementById('editDialogContent').innerHTML = ` <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><h3 style="font-size:16px">${isAdmin() ? 'Admin: Sửa Bản Ghi DB' : 'Nhân viên: Sửa Bản Ghi DB'}</h3><button class="icon-btn" onclick="closeEditDialog()"><span class="material-symbols-rounded">close</span></button></div>
+          <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:8px"><div class="input-group"> <label>Tên khách</label> <input class="input-field" id="admEditCustomer" value="${escapeHtml(draft.form.customerName || '')}" placeholder="Khách lẻ"/></div><div class="input-group"> <label>Thanh toán</label><select class="select-box" id="admEditPayment"><option value="CASH" ${draft.form.paymentMethod !== 'TRANSFER' ? 'selected' : ''}>Tiền mặt</option><option value="TRANSFER" ${draft.form.paymentMethod === 'TRANSFER' ? 'selected' : ''}>Chuyển khoản</option></select></div></div>
+          <div class="input-group"> <label>Món (chọn từ menu)</label><select class="select-box" id="admEditDrink" onchange="admEditChangeDrink(this.value)"><option value="">— Chọn món —</option>${drinkOptions.map((d) => `<option value="${escapeHtml(d.id)}" ${drink && drink.id === d.id ? 'selected' : ''}>${escapeHtml(d.name)} • ${formatVnd(d.basePrice)}${d.isActive === false ? ' (ẩn)' : ''}</option>`).join('')}</select></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div class="input-group"> <label>Size</label><select class="select-box" id="admEditSize" onchange="admEditChangeSimple('size', this.value)"><option value="L" ${draft.size === 'L' ? 'selected' : ''}>Size L</option><option value="XL" ${draft.size === 'XL' ? 'selected' : ''}>Size XL${drink ? ` (+${formatVnd(drink.sizeLExtra || 0)})` : ''}</option></select></div><div class="input-group"> <label>Trạng thái</label><select class="select-box" id="admEditStatus" onchange="admEditCaptureInputs()">${statuses.map(([v, t]) => `<option value="${v}" ${draft.form.status === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px"><div class="input-group"> <label>Số ly</label> <input class="input-field" type="number" min="1" step="1" id="admEditQty" value="${draft.quantity}" oninput="admEditChangeQty(this.value)"/></div><div class="input-group"> <label>Đường</label><select class="select-box" id="admEditSugar" onchange="admEditChangeSimple('sugar', this.value)">${['100%', '70%', '50%', '30%', '0%'].map((v) => `<option value="${v}" ${draft.sugar === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="input-group"> <label>Đá</label><select class="select-box" id="admEditIce" onchange="admEditChangeSimple('ice', this.value)">${['Bình thường', 'Ít đá', 'Không đá'].map((v) => `<option value="${v}" ${draft.ice === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+          ${incSlots.length ? `<div class="input-group"> <label>Topping có sẵn (đổi loại khác)</label>${incSlots.map(({ slotIndex, topping: origTop }) => {
+            const repId = draft.toppingSwaps[slotIndex] ? String(draft.toppingSwaps[slotIndex]) : '';
+            return ` <div style="padding:7px 9px;border-radius:10px;border:1px solid ${repId ? 'var(--primary)' : 'var(--border)'};background:${repId ? '#eef8f6' : '#fafafa'};margin-bottom:6px"><div style="font-size:11.5px;margin-bottom:4px">Có sẵn: <strong>${escapeHtml(origTop.name)}</strong> (${formatVnd(origTop.price)})</div><select class="select-box" style="padding:6px 8px;font-size:12px" onchange="admEditChangeSwap(${slotIndex}, this.value)"><option value="" ${!repId ? 'selected' : ''}>Giữ nguyên: ${escapeHtml(origTop.name)}</option>${activeToppings.filter((t) => t.id !== origTop.id).map((t) => {
+              const d = Math.max(0, Number(t.price || 0) - Number(origTop.price || 0));
+              return `<option value="${escapeHtml(t.id)}" ${repId === t.id ? 'selected' : ''}>Đổi: ${escapeHtml(origTop.name)}→${escapeHtml(t.name)} (${d > 0 ? '+' + formatVnd(d) : 'đổi ngang'})</option>`; }).join('')}</select></div>`; }).join('')} </div>` : ''}
+          <div class="input-group"> <label>Topping mua thêm</label><div style="display:flex;flex-wrap:wrap;gap:6px">${activeToppings.map((t) => { const on = draft.extraToppingIds.has(t.id);
+            return ` <button type="button" class="chip ${on ? 'selected' : ''}" style="font-size:11.5px;padding:5px 10px" onclick="admEditToggleTopping('${escapeHtml(t.id)}')">${on ? '✓ ' : '+ '}${escapeHtml(t.name)} <span style="opacity:.75">${formatVnd(t.price)}</span></button>`; }).join('')}</div></div>
+          <div style="padding:9px 10px;border-radius:10px;background:#eef8f6;border:1px solid var(--primary-container);margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px"><span>Giá tính từ menu</span><strong id="admEditAutoPrice" style="font-size:15px;color:var(--primary)">${formatVnd(autoTotal)}</strong></div><div style="font-size:11px;color:var(--text-muted);margin-top:2px">${escapeHtml(draft.priceNote || (drink ? `${drink.name} + Size ${draft.size}${pricing && pricing.topSum ? ` + ${pricing.topSum.toLocaleString('vi-VN')}đ topping` : ''} × ${draft.quantity} ly` : 'Chưa chọn món'))}</div><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px"><button class="btn-text" style="font-size:11.5px;padding:2px 6px;color:var(--primary)" onclick="admEditApplyAutoPrice()">Dùng giá tự tính (${formatVnd(autoTotal)})</button><button class="btn-text" style="font-size:11.5px;padding:2px 6px" onclick="admEditUseManual()">Sửa giá tay</button></div></div>
+          <div class="input-group"> <label>Tổng tiền xuất báo cáo (VNĐ)${draft.priceMode === 'manual' ? ' — đang sửa tay' : ' — theo giá tự tính'}</label> <input class="input-field" type="number" min="0" id="admEditTotal" value="${effectiveTotal}" ${draft.priceMode === 'manual' ? '' : 'readonly style="background:#f5f7f6"'} oninput="admEditChangeManualTotal(this.value)"/> ${draft.priceMode === 'manual' && effectiveTotal !== autoTotal ? `<div style="font-size:11px;color:var(--orange);margin-top:3px">Lệch giá menu: ${effectiveTotal > autoTotal ? '+' : ''}${formatVnd(effectiveTotal - autoTotal)}</div>` : ''}</div>
+          <div class="input-group"> <label>Ghi chú (Note in lên tem nếu có)</label> <input class="input-field" id="admEditNote" maxlength="80" value="${escapeHtml(draft.form.note || '')}" placeholder="Để trống nếu không có ghi chú"/></div>
+          <div class="input-group"> <label>Ngày ghi nhận (giữ nguyên giờ tạo)</label> <input class="input-field" type="date" id="admEditDate" value="${draft.form.dateStr || dateStr}"/></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"> <button class="btn-text" onclick="${draft.returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" onclick="saveAdminEditDbDialog('${rec.id}', '${safeReturn}')">Lưu thay đổi</button></div>`;
       document.getElementById('editDialogOverlay').classList.add('open'); }
+    function admEditSyncFormFields() { admEditCaptureInputs(); }
+    function admEditChangeDrink(drinkId) {
+      const draft = admEditState(); const rec = state.salesRecords.find((r) => r.id === draft.recordId); if (!rec) return;
+      draft.drinkId = drinkId; draft.toppingSwaps = {}; draft.extraToppingIds = new Set();
+      draft.priceNote = ''; draft.priceMode = 'auto';
+      admEditSyncFormFields(); renderAdminEditDbDialog(); }
+    function admEditChangeSimple(key, val) {
+      const draft = admEditState(); admEditCaptureInputs(); draft[key] = val; renderAdminEditDbDialog(); }
+    function admEditChangeQty(val) {
+      const draft = admEditState(); admEditCaptureInputs(); draft.quantity = Math.max(1, parseInt(val, 10) || 1);
+      const totalEl = document.getElementById('admEditTotal'), autoEl = document.getElementById('admEditAutoPrice')
+      const rec = state.salesRecords.find((r) => r.id === draft.recordId);
+      const pricing = rec ? admEditComputedPrice(draft, rec) : null;
+      if (autoEl && pricing) autoEl.textContent = formatVnd(pricing.total);
+      if (totalEl && draft.priceMode !== 'manual') { totalEl.value = pricing ? pricing.total : 0; } }
+    function admEditChangeSwap(slot, topId) {
+      const draft = admEditState(); admEditCaptureInputs(); if (topId) draft.toppingSwaps[slot] = topId; else delete draft.toppingSwaps[slot];
+      draft.priceMode = 'auto'; admEditSyncFormFields(); renderAdminEditDbDialog(); }
+    function admEditToggleTopping(topId) {
+      const draft = admEditState(); admEditCaptureInputs(); if (draft.extraToppingIds.has(topId)) draft.extraToppingIds.delete(topId); else draft.extraToppingIds.add(topId);
+      draft.priceMode = 'auto'; admEditSyncFormFields(); renderAdminEditDbDialog(); }
+    function admEditApplyAutoPrice() { const draft = admEditState(); draft.priceMode = 'auto'; const rec = state.salesRecords.find((r) => r.id === draft.recordId);
+      const pricing = rec ? admEditComputedPrice(draft, rec) : null; draft.manualTotal = pricing ? pricing.total : 0; admEditSyncFormFields(); renderAdminEditDbDialog(); }
+    function admEditUseManual() { const draft = admEditState(); const totalEl = document.getElementById('admEditTotal');
+      draft.priceMode = 'manual'; draft.manualTotal = totalEl ? (parseInt(totalEl.value, 10) || 0) : draft.manualTotal; admEditSyncFormFields(); renderAdminEditDbDialog(); }
+    function admEditChangeManualTotal(val) { const draft = admEditState(); draft.priceMode = 'manual'; draft.manualTotal = Math.max(0, parseInt(val, 10) || 0); }
     function saveAdminEditDbDialog(recordId, returnPeriodKey = '') {
       if (!canEditDbRecord(recordId)) return;
       const rec = state.salesRecords.find((r) => r.id === recordId);
       if (!rec) return;
+      const draft = admEditState();
       const customerName = document.getElementById('admEditCustomer').value.trim();
       const paymentMethod = document.getElementById('admEditPayment').value === 'TRANSFER' ? 'TRANSFER' : 'CASH';
-      const drinkName = document.getElementById('admEditDrink').value.trim();
-      const size = document.getElementById('admEditSize').value;
-      const status = document.getElementById('admEditStatus').value;
-      const quantity = parseInt(document.getElementById('admEditQty').value, 10);
-      const totalAmount = parseInt(document.getElementById('admEditTotal').value, 10);
-      const sugarLevel = document.getElementById('admEditSugar').value;
-      const iceLevel = document.getElementById('admEditIce').value;
-      const toppingsRaw = document.getElementById('admEditToppings').value;
+      const size = draft.size === 'XL' ? 'XL' : 'L';
+      const status = draft.form.status === 'ADJUSTED' || draft.form.status === 'VOIDED' ? draft.form.status : 'ACTIVE';
+      const sugarLevel = draft.sugar;
+      const iceLevel = draft.ice;
+      const quantity = Math.max(1, Number(draft.quantity) || 0);
+      const totalInput = parseInt(document.getElementById('admEditTotal').value, 10);
       const note = document.getElementById('admEditNote') ? document.getElementById('admEditNote').value.trim() : '';
       const dateStr = document.getElementById('admEditDate').value;
-      if (!drinkName || isNaN(quantity) || quantity < 1 || isNaN(totalAmount) || totalAmount < 0) {
-        showSnackbar('Vui lòng nhập tên món, số lượng (>=1) và tiền (>=0) hợp lệ');
-        return; }
+      if (!draft.drinkId) { showSnackbar('Vui lòng chọn món từ menu gợi ý'); return; }
+      if (isNaN(quantity) || quantity < 1) { showSnackbar('Số ly phải >= 1'); return; }
+      const priced = admEditComputedPrice(draft, rec);
+      if (!priced) { showSnackbar('Món không còn trong menu — không tính được giá'); return; }
+      const totalAmount = draft.priceMode === 'manual' ? (isNaN(totalInput) || totalInput < 0 ? priced.total : totalInput) : priced.total;
+      const drinkName = (state.drinks.find((d) => d.id === draft.drinkId) || {}).name || rec.drinkName;
+      const toppingsList = [...admEditReorderToppings(draft, rec)];
       const oldDate = new Date(rec.createdAt);
       const parts = (dateStr || '').split('-').map(Number);
       let nextCreatedAt = rec.createdAt;
       if (parts.length === 3 && !parts.some(isNaN)) { const updated = new Date( parts[0], parts[1] - 1, parts[2],
           oldDate.getHours(), oldDate.getMinutes(), oldDate.getSeconds(), oldDate.getMilliseconds() );
         nextCreatedAt = updated.toISOString(); }
-      rec.customerName = customerName;
-      rec.paymentMethod = paymentMethod;
-      rec.drinkName = drinkName;
-      rec.size = size;
-      rec.status = status;
-      rec.quantity = quantity;
-      rec.totalAmount = totalAmount;
-      rec.sugarLevel = sugarLevel;
-      rec.iceLevel = iceLevel;
-      rec.toppings = toppingsRaw.split(',').map((s) => s.trim()).filter(Boolean);
-      rec.note = note;
-      rec.createdAt = nextCreatedAt;
-      rec.adjustedAt = new Date().toISOString();
-      rec.adjustedBy = state.currentUser ? state.currentUser.username : ROOT_ADMIN_USERNAME;
+      const oldSnapshot = { customerName: rec.customerName, paymentMethod: rec.paymentMethod, drinkName: rec.drinkName,
+        size: rec.size, status: rec.status || 'ACTIVE', quantity: rec.quantity, totalAmount: rec.totalAmount,
+        sugarLevel: rec.sugarLevel, iceLevel: rec.iceLevel, toppings: rec.toppings || [], note: rec.note, createdAt: rec.createdAt };
+      if (JSON.stringify(oldSnapshot) === JSON.stringify({ customerName, paymentMethod, drinkName, size, status, quantity, totalAmount, sugarLevel, iceLevel, toppings: toppingsList, note, createdAt: nextCreatedAt })) {
+        closeEditDialog(); showSnackbar('Không có thay đổi nào'); return; }
+      const actor = state.currentUser ? state.currentUser.username : ROOT_ADMIN_USERNAME;
+      rec.customerName = customerName; rec.paymentMethod = paymentMethod; rec.drinkId = draft.drinkId; rec.drinkName = drinkName;
+      rec.size = size; rec.status = status; rec.quantity = quantity; rec.totalAmount = totalAmount;
+      rec.sugarLevel = sugarLevel; rec.iceLevel = iceLevel; rec.toppings = toppingsList; rec.note = note;
+      rec.createdAt = nextCreatedAt; rec.adjustedAt = new Date().toISOString(); rec.adjustedBy = actor;
+      const labels = { drinkName: 'Món', size: 'Size', quantity: 'Số ly', totalAmount: 'Tiền', customerName: 'Khách',
+        paymentMethod: 'Thanh toán', sugarLevel: 'Đường', iceLevel: 'Đá', note: 'Ghi chú', toppings: 'Topping', status: 'Trạng thái' };
+      const fmtVal = (k, v) => (k === 'totalAmount' ? formatVnd(v) : (k === 'paymentMethod' ? formatPaymentMethod(v)
+        : (Array.isArray(v) ? (v.length ? v.join(', ') : 'Không') : (String(v || '').trim() || 'Trống'))));
+      const changedFields = [];
+      for (const k of ['drinkName', 'size', 'quantity', 'totalAmount', 'customerName', 'paymentMethod', 'sugarLevel', 'iceLevel', 'toppings', 'note', 'status']) {
+        if (JSON.stringify(oldSnapshot[k]) !== JSON.stringify(rec[k])) changedFields.push(`${labels[k]}: ${fmtVal(k, oldSnapshot[k])} → ${fmtVal(k, rec[k])}`); }
+      if (String(oldSnapshot.createdAt) !== String(rec.createdAt)) changedFields.push(`Ngày ghi nhận: đổi`);
+      const oldSummary = `${oldSnapshot.quantity}x ${oldSnapshot.drinkName} (Size ${oldSnapshot.size}) • ${formatVnd(oldSnapshot.totalAmount)}`;
+      const newSummary = `${rec.quantity}x ${rec.drinkName} (Size ${rec.size}) • ${formatVnd(rec.totalAmount)}`;
+      const detail = changedFields.length ? changedFields.join('; ') : 'Giữ nguyên thông tin';
+      rec.adjustmentReason = `${isAdmin() ? 'Admin' : 'Nhân viên'} sửa: ${detail}`;
+      state.auditLogs.unshift({ id: 'audit-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6), createdAt: new Date().toISOString(),
+        actionType: 'ADMIN_EDIT', originalRecordId: rec.id, newRecordId: null, oldSummary, newSummary,
+        oldAmount: oldSnapshot.totalAmount, newAmount: rec.totalAmount, amountDiff: Number(rec.totalAmount || 0) - Number(oldSnapshot.totalAmount || 0),
+        reason: `${isAdmin() ? 'Admin' : 'Nhân viên'} sửa: ${detail}`, performedBy: actor, recipe: { drinkId: rec.drinkId, drinkName: rec.drinkName, size: rec.size, quantity: rec.quantity, sugarLevel, iceLevel, toppings: [...toppingsList], totalAmount, } });
       saveStorage({ pushDb: true });
+      state.admEditDraft = null;
       closeEditDialog();
       render();
-      showSnackbar(`${isAdmin() ? 'Admin' : 'Nhân viên'} đã cập nhật bản ghi DB`);
+      showSnackbar(`${isAdmin() ? 'Admin' : 'Nhân viên'} đã sửa & lưu vết kiểm toán`);
       if (isAdmin() && returnPeriodKey && getRecordsInPeriod(returnPeriodKey).length > 0) { openPeriodOrdersDialog(returnPeriodKey); } }
     function openAdminDeleteDbDialog(recordId, returnPeriodKey = '') {
       if (!isAdmin()) return;
@@ -1493,23 +1624,35 @@
       if (!rec) return;
       const safeReturn = escapeHtml(returnPeriodKey || '');
       document.getElementById('editDialogContent').innerHTML = ` <h3 style="margin-bottom:8px;font-size:16px;color:var(--danger)">Admin: Xoá Bản Ghi DB</h3>
-          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px"> Bạn có chắc chắn muốn xoá vĩnh viễn bản ghi <strong>${rec.quantity}x ${escapeHtml(rec.drinkName)} (Size ${rec.size})</strong> • <strong>${formatVnd(rec.totalAmount)}</strong> khỏi DB và báo cáo? </p><div style="display:flex;justify-content:flex-end;gap:8px"> <button class="btn-text" onclick="${returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" style="background:var(--danger)" onclick="confirmAdminDeleteDb('${rec.id}', '${safeReturn}')">Xoá vĩnh viễn</button></div>`;
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px"> Bạn có chắc chắn muốn xoá vĩnh viễn bản ghi <strong>${rec.quantity}x ${escapeHtml(rec.drinkName)} (Size ${rec.size})</strong> • <strong>${formatVnd(rec.totalAmount)}</strong> khỏi DB và báo cáo? </p><div class="input-group"> <label>Lý do xoá (lưu vào nhật ký kiểm toán)</label> <input class="input-field" id="admDeleteReason" maxlength="120" placeholder="VD: Nhập trùng đơn / Test máy / Sai món"/> </div><div style="display:flex;justify-content:flex-end;gap:8px"> <button class="btn-text" onclick="${returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" style="background:var(--danger)" onclick="confirmAdminDeleteDb('${rec.id}', '${safeReturn}')">Xoá vĩnh viễn</button></div>`;
       document.getElementById('editDialogOverlay').classList.add('open'); }
     function confirmAdminDeleteDb(recordId, returnPeriodKey = '') {
       if (!isAdmin()) return;
-      removeSalesRecordsByIds(new Set([recordId]));
+      const reasonEl = document.getElementById('admDeleteReason');
+      const reason = reasonEl && reasonEl.value.trim() ? reasonEl.value.trim() : 'Admin xoá bản ghi khỏi DB';
+      removeSalesRecordsByIds(new Set([recordId]), reason);
       saveStorage({ pushDb: true });
       closeEditDialog();
       render();
-      showSnackbar('Admin đã xoá bản ghi khỏi DB');
+      showSnackbar('Admin đã xoá bản ghi & lưu vết kiểm toán');
       if (returnPeriodKey && getRecordsInPeriod(returnPeriodKey).length > 0) { openPeriodOrdersDialog(returnPeriodKey); } }
-    function removeSalesRecordsByIds(idSet) {
+    function summarizeSaleRecordForAudit(rec) {
+      return `${rec.quantity}x ${rec.drinkName} (Size ${rec.size}) • ${formatVnd(rec.totalAmount)}${rec.toppings && rec.toppings.length ? ` • ${rec.toppings.join(', ')}` : ''}`; }
+    function removeSalesRecordsByIds(idSet, reason = '') {
+      const nowIso = new Date().toISOString();
+      const actor = state.currentUser ? state.currentUser.username : ROOT_ADMIN_USERNAME;
+      const removed = state.salesRecords.filter((r) => idSet.has(r.id));
       for (const id of idSet) {
         if (id && !state.deletedSaleIds.includes(id)) { state.deletedSaleIds.push(id); } }
       if (state.deletedSaleIds.length > 2000) { state.deletedSaleIds = state.deletedSaleIds.slice(-2000); }
       state.salesRecords = state.salesRecords.filter((r) => !idSet.has(r.id));
-      state.auditLogs = state.auditLogs.filter( (l) => !idSet.has(l.originalRecordId) && !idSet.has(l.newRecordId) );
-      state.sessionOrderIds = state.sessionOrderIds.filter((id) => !idSet.has(id)); }
+      state.auditLogs = state.auditLogs.filter( (l) => String(l.actionType || '').toUpperCase() === 'DELETE' || (!idSet.has(l.originalRecordId) && !idSet.has(l.newRecordId)) );
+      state.sessionOrderIds = state.sessionOrderIds.filter((id) => !idSet.has(id));
+      for (const rec of removed) {
+        state.auditLogs.unshift({ id: 'audit-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6) + '-' + rec.id, createdAt: nowIso,
+          actionType: 'DELETE', originalRecordId: rec.id, newRecordId: null, oldSummary: summarizeSaleRecordForAudit(rec), newSummary: 'ĐÃ XOÁ KHỎI DB',
+          oldAmount: rec.totalAmount, newAmount: 0, amountDiff: -Number(rec.totalAmount || 0), originalCreatedAt: rec.createdAt,
+          reason: reason || 'Admin xoá bản ghi khỏi DB', performedBy: actor, }); } }
     function getReportStaffOptions() {
       const map = new Map();
       for (const u of state.users) {
@@ -1533,25 +1676,23 @@
       const validStaff = staffOptions.some((s) => s.username === state.reportStaffFilter);
       if (!validStaff) state.reportStaffFilter = '__ALL__';
       const scopedRecords = getReportScopedRecords();
-      const buckets = aggregateReportsInRange( scopedRecords, state.reportPeriod, state.reportFromDate, state.reportToDate );
-      const populatedBuckets = buckets.filter((b) => b.hasOrders);
-      const validKeys = new Set(buckets.map((b) => b.key));
-      const activeKey = validKeys.has(state.selectedPeriodKey) ? state.selectedPeriodKey : '__ALL__';
-      const filtered = activeKey === '__ALL__' ? populatedBuckets : buckets.filter((b) => b.key === activeKey && b.hasOrders);
-      const totalRevenue = filtered.reduce((s, b) => s + b.totalRevenue, 0);
-      const totalCups = filtered.reduce((s, b) => s + b.totalCups, 0);
-      const totalOrders = filtered.reduce((s, b) => s + b.orderCount, 0);
-      const avgPerOrder = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
       const startBound = parseLocalDate(state.reportFromDate, false);
       const endBound = parseLocalDate(state.reportToDate, true);
-      const inRangeActiveAll = state.salesRecords.filter((r) => {
+      const buckets = aggregateReportsInRange( scopedRecords, state.reportPeriod, state.reportFromDate, state.reportToDate );
+      const populatedBuckets = buckets.filter((b) => b.hasOrders);
+      const activeKey = buckets.some((b) => b.key === state.selectedPeriodKey) ? state.selectedPeriodKey : '__ALL__';
+      const filtered = activeKey === '__ALL__' ? populatedBuckets : buckets.filter((b) => b.key === activeKey && b.hasOrders);
+      const inRangeActiveAll = scopedRecords.filter((r) => {
         if ((r.status || 'ACTIVE') !== 'ACTIVE') return false;
         const d = new Date(r.createdAt);
         if (d < startBound || d > endBound) return false;
         if (activeKey !== '__ALL__' && getPeriodMeta(d, state.reportPeriod).key !== activeKey) return false;
         return true; });
-      const inRangeScoped = state.reportStaffFilter === '__ALL__' ? inRangeActiveAll
-        : inRangeActiveAll.filter((r) => (r.createdBy || 'admin') === state.reportStaffFilter);
+      const totalRevenue = inRangeActiveAll.reduce((s, r) => s + r.totalAmount, 0);
+      const totalCups = inRangeActiveAll.reduce((s, r) => s + r.quantity, 0);
+      const totalOrders = inRangeActiveAll.length;
+      const avgPerOrder = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
+      const inRangeScoped = inRangeActiveAll;
       const cashOrders = inRangeScoped.filter((r) => (r.paymentMethod || 'CASH') !== 'TRANSFER');
       const transferOrders = inRangeScoped.filter((r) => (r.paymentMethod || 'CASH') === 'TRANSFER');
       const cashRev = cashOrders.reduce((s, r) => s + r.totalAmount, 0);
@@ -1563,25 +1704,26 @@
         const cash = recs.filter((r) => (r.paymentMethod || 'CASH') !== 'TRANSFER').reduce((s, r) => s + r.totalAmount, 0);
         const trf = recs.filter((r) => (r.paymentMethod || 'CASH') === 'TRANSFER').reduce((s, r) => s + r.totalAmount, 0);
         return { ...st, orderCount: recs.length, cups, revenue: rev, cash, transfer: trf }; });
-      const topDrinks = combineTopDrinks(filtered);
-      const chartBuckets = buckets.slice(0, 6).reverse();
+      const topDrinks = combineTopDrinks(inRangeActiveAll.map((r) => ({ drinks: { [r.drinkName]: { drinkName: r.drinkName, cups: Number(r.quantity || 0), revenue: Number(r.totalAmount || 0) } } }))).slice(0, 5);
+      const chartBuckets = (() => { const withOrders = buckets.filter((b) => b.hasOrders); return (withOrders.length ? withOrders : buckets).slice(-6).reverse(); })();
       const maxRev = Math.max(1, ...chartBuckets.map((b) => b.totalRevenue));
       const periodTitle = state.reportPeriod === 'weekly' ? 'Tuần' : (state.reportPeriod === 'monthly' ? 'Tháng' : 'Quý');
       const now = new Date();
-      const thisYear = now.getFullYear();
-      const presets = { THIS_MONTH: [toIsoDate(new Date(thisYear, now.getMonth(), 1)), toIsoDate(now)],
-        THREE_M: [toIsoDate(new Date(thisYear, now.getMonth() - 2, 1)), toIsoDate(now)],
-        SIX_M: [toIsoDate(new Date(thisYear, now.getMonth() - 5, 1)), toIsoDate(now)],
-        YEAR: [`${thisYear}-01-01`, `${thisYear}-12-31`], };
+      const presets = { THIS_MONTH: [toIsoDate(new Date(now.getFullYear(), now.getMonth(), 1)), toIsoDate(now)],
+        THREE_M: [toIsoDate(new Date(now.getFullYear(), now.getMonth() - 2, 1)), toIsoDate(now)],
+        SIX_M: [toIsoDate(new Date(now.getFullYear(), now.getMonth() - 5, 1)), toIsoDate(now)],
+        YEAR: [`${now.getFullYear()}-01-01`, `${now.getFullYear()}-12-31`], };
       const isPreset = (k) => state.reportFromDate === presets[k][0] && state.reportToDate === presets[k][1];
+      const rangeInvalid = isNaN(startBound.getTime()) || isNaN(endBound.getTime()) || endBound < startBound;
       bodyEl.innerHTML = ` <div class="reports-pad"><div class="segmented-ctrl" role="tablist" aria-label="Kỳ báo cáo"> <button class="seg-btn ${state.reportPeriod === 'weekly' ? 'active' : ''}" onclick="setReportPeriod('weekly')"> <span class="material-symbols-rounded" style="font-size:16px">date_range</span> Theo Tuần </button> <button class="seg-btn ${state.reportPeriod === 'monthly' ? 'active' : ''}" onclick="setReportPeriod('monthly')"> <span class="material-symbols-rounded" style="font-size:16px">calendar_month</span> Theo Tháng </button> <button class="seg-btn ${state.reportPeriod === 'quarterly' ? 'active' : ''}" onclick="setReportPeriod('quarterly')"> <span class="material-symbols-rounded" style="font-size:16px">analytics</span> Theo Quý </button></div>
           <div class="section-card" style="padding:11px 12px"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap"><div style="display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;color:var(--primary-dark)"> <span class="material-symbols-rounded" style="font-size:17px">calendar_today</span> Khoảng thời gian </div>
           <button class="chip ${state.compareMode ? 'selected' : ''}" onclick="toggleCompareMode()" style="display:inline-flex;align-items:center;gap:4px;font-weight:700;padding:5px 10px"> <span class="material-symbols-rounded" style="font-size:16px">compare_arrows</span> So sánh kỳ </button></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"> <button class="chip ${isPreset('THIS_MONTH') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('THIS_MONTH')">Tháng này</button> <button class="chip ${isPreset('THREE_M') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('THREE_M')">3 tháng</button> <button class="chip ${isPreset('SIX_M') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('SIX_M')">6 tháng</button> <button class="chip ${isPreset('YEAR') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('YEAR')">Năm ${thisYear}</button></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"> <button class="chip ${isPreset('THIS_MONTH') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('THIS_MONTH')">Tháng này</button> <button class="chip ${isPreset('THREE_M') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('THREE_M')">3 tháng</button> <button class="chip ${isPreset('SIX_M') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('SIX_M')">6 tháng</button> <button class="chip ${isPreset('YEAR') ? 'selected' : ''}" style="padding:4px 9px;font-size:11.5px" onclick="applyReportPreset('YEAR')">Năm ${now.getFullYear()}</button></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px"><div><div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Từ ngày</div>
           <input type="date" class="input-field" style="padding:7px 8px;font-size:12px" value="${state.reportFromDate}" aria-label="Từ ngày" onchange="setReportFromDate(this.value)"/></div>
           <div><div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Đến ngày</div>
-          <input type="date" class="input-field" style="padding:7px 8px;font-size:12px" value="${state.reportToDate}" aria-label="Đến ngày" onchange="setReportToDate(this.value)"/></div></div>
+          <input type="date" class="input-field" style="padding:7px 8px;font-size:12px;${rangeInvalid ? 'border-color:var(--danger);background:#fff5f5' : ''}" value="${state.reportToDate}" aria-label="Đến ngày" onchange="setReportToDate(this.value)"/></div></div>
+          ${rangeInvalid ? ` <div style="display:flex;align-items:center;gap:6px;padding:7px 9px;margin-bottom:8px;border-radius:9px;background:#fff5f5;border:1px solid #ffcdd2;color:var(--danger);font-size:11.5px;font-weight:700"> <span class="material-symbols-rounded" style="font-size:16px">error</span> "Từ ngày" phải nhỏ hơn hoặc bằng "Đến ngày" — số liệu bên dưới sẽ bằng 0. </div>` : ''}
           <div><div style="font-size:11px;color:var(--text-muted);font-weight:600;margin-bottom:3px">Báo cáo theo ID nhân viên</div>
           <select class="select-box" id="reportStaffSelect" style="padding:8px 10px;font-size:12.5px" aria-label="Lọc theo ID nhân viên" onchange="setReportStaffFilter(this.value)"><option value="__ALL__" ${state.reportStaffFilter === '__ALL__' ? 'selected' : ''}>Tất cả nhân viên (${staffOptions.length})</option> ${staffOptions.map((u) => ` <option value="${escapeHtml(u.username)}" ${state.reportStaffFilter === u.username ? 'selected' : ''}> ${escapeHtml(u.displayName)} (@${escapeHtml(u.username)} • ID: ${escapeHtml(u.id)}) </option>`).join('')} </select></div></div> ${state.compareMode ? renderCompareCard(buckets, periodTitle) : ''} <select class="select-box" aria-label="Lọc kỳ chi tiết" onchange="setSelectedPeriodKey(this.value)"><option value="__ALL__" ${activeKey === '__ALL__' ? 'selected' : ''}>Tất cả các ${periodTitle} (${populatedBuckets.length}/${buckets.length} có đơn)</option> ${buckets.map((b) => `<option value="${b.key}" ${activeKey === b.key ? 'selected' : ''}>${b.label}${b.hasOrders ? ` • ${formatVnd(b.totalRevenue)}` : ''}</option>`).join('')} </select>
           <div class="kpi-grid"><div class="kpi-card"> <span class="material-symbols-rounded" style="font-size:20px;color:var(--primary)">payments</span><div class="kpi-label">Doanh thu</div>
@@ -1726,6 +1868,7 @@
       const label = bucket ? bucket.label : periodKey;
       document.getElementById('editDialogContent').innerHTML = ` <h3 style="margin-bottom:8px;font-size:16px;color:var(--danger)">Admin: Xoá Báo Cáo Kỳ</h3>
           <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px"> Xoá toàn bộ <strong>${recs.length} đơn hiệu lực</strong> trong <strong>${escapeHtml(label)}</strong> (tổng doanh thu ${formatVnd(bucket ? bucket.totalRevenue : 0)}) khỏi DB và Báo cáo? </p>
+          <div class="input-group"> <label>Lý do xoá (lưu vào nhật ký kiểm toán)</label> <input class="input-field" id="admDeleteReason" maxlength="120" placeholder="VD: Xoá dữ liệu thử nghiệm của kỳ này"/> </div>
           <div style="display:flex;justify-content:flex-end;gap:8px"> <button class="btn-text" onclick="closeEditDialog()">Huỷ</button> <button class="btn-primary" style="background:var(--danger)" onclick="confirmDeletePeriodRecords('${escapeHtml(periodKey)}')">Xoá kỳ này</button></div>`;
       document.getElementById('editDialogOverlay').classList.add('open'); }
     function confirmDeletePeriodRecords(periodKey) {
@@ -1734,11 +1877,13 @@
       if (!recs.length) {
         closeEditDialog();
         return; }
-      removeSalesRecordsByIds(new Set(recs.map((r) => r.id)));
+      const reasonEl = document.getElementById('admDeleteReason');
+      const reason = reasonEl && reasonEl.value.trim() ? reasonEl.value.trim() : `Admin xoá toàn bộ kỳ ${periodKey}`;
+      removeSalesRecordsByIds(new Set(recs.map((r) => r.id)), reason);
       saveStorage({ pushDb: true });
       closeEditDialog();
       render();
-      showSnackbar(`Admin đã xoá ${recs.length} đơn trong kỳ ${periodKey}`); }
+      showSnackbar(`Admin đã xoá ${recs.length} đơn trong kỳ ${periodKey} & lưu vết kiểm toán`); }
     function openCustomizeSheet(drinkId) {
       const drink = state.drinks.find((d) => d.id === drinkId);
       if (!drink) return;
