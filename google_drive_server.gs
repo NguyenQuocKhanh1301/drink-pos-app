@@ -136,14 +136,17 @@ function mergeDatabase(db, payload) {
     var logsById = {};
     for (var lIdx = 0; lIdx < db.auditLogs.length; lIdx++) {
       var exL = db.auditLogs[lIdx];
-      if (exL && exL.id && !deletedMap[String(exL.originalRecordId || '')] && !deletedMap[String(exL.newRecordId || '')]) logsById[String(exL.id)] = exL;
+      if (!exL || !exL.id) continue;
+      if (String(exL.actionType || '').toUpperCase() !== 'DELETE' && (deletedMap[String(exL.originalRecordId || '')] || deletedMap[String(exL.newRecordId || '')])) continue;
+      logsById[String(exL.id)] = exL;
     }
     if (Array.isArray(payload.auditLogs)) {
       for (var alIdx = 0; alIdx < payload.auditLogs.length; alIdx++) {
         var inL = payload.auditLogs[alIdx];
         if (!inL || !inL.id) continue;
         var lid = String(inL.id);
-        if (!deletedMap[String(inL.originalRecordId || '')] && !deletedMap[String(inL.newRecordId || '')] && !logsById[lid]) { logsById[lid] = inL; changed = true; }
+        if (String(inL.actionType || '').toUpperCase() !== 'DELETE' && (deletedMap[String(inL.originalRecordId || '')] || deletedMap[String(inL.newRecordId || '')])) continue;
+        if (!logsById[lid]) { logsById[lid] = inL; changed = true; }
       }
     }
     var nextLogs = mapValuesSortedDesc(logsById);
@@ -191,8 +194,8 @@ function syncSpreadsheetSnapshot(folder, db, forceWrite) {
   writeSheetTable(ss, 'Don_Hang', ['Mã đơn', 'Thời gian', 'Tên món', 'Size', 'Số lượng', 'Thành tiền (đ)', 'Thanh toán', 'Khách hàng', 'Nhân viên', 'Trạng thái', 'Đường', 'Đá', 'Topping', 'Lý do sửa/huỷ', 'Người sửa', 'Thời gian sửa'], (db.salesRecords || []).map(function (r) {
     return [r.id || '', r.createdAt || '', r.drinkName || '', r.size || 'L', Number(r.quantity || 1), Number(r.totalAmount || 0), r.paymentMethod === 'TRANSFER' ? 'Chuyển khoản' : 'Tiền mặt', r.customerName || 'Khách lẻ', r.createdBy || '', r.status || 'ACTIVE', r.sugarLevel || '', r.iceLevel || '', Array.isArray(r.toppings) ? r.toppings.join(', ') : '', r.adjustmentReason || '', r.adjustedBy || '', r.adjustedAt || ''];
   }));
-  writeSheetTable(ss, 'Nhat_Ky_Audit', ['Mã log', 'Thời gian', 'Loại', 'Đơn gốc', 'Đơn mới', 'Nội dung cũ', 'Nội dung mới', 'Chênh lệch (đ)', 'Lý do', 'Thực hiện'], (db.auditLogs || []).map(function (l) {
-    return [l.id || '', l.createdAt || '', l.actionType || '', l.originalRecordId || '', l.newRecordId || '', l.oldSummary || '', l.newSummary || '', Number(l.amountDiff || 0), l.reason || '', l.performedBy || ''];
+  writeSheetTable(ss, 'Nhat_Ky_Audit', ['Mã log', 'Thời gian', 'Loại', 'Đơn gốc', 'Đơn mới', 'Nội dung cũ', 'Nội dung mới', 'Chênh lệch (đ)', 'Lý do', 'Thực hiện', 'Thời gian tạo đơn gốc'], (db.auditLogs || []).slice().sort(function (a, b) { return String((a && a.createdAt) || '').localeCompare(String((b && b.createdAt) || '')); }).map(function (l) {
+    return [l.id || '', l.createdAt || '', l.actionType || '', l.originalRecordId || '', l.newRecordId || '', l.oldSummary || '', l.newSummary || '', Number(l.amountDiff || 0), l.reason || '', l.performedBy || '', l.originalCreatedAt || ''];
   }));
   var menuRows = [];
   (db.drinks || []).forEach(function (d) { menuRows.push(['Đồ uống', d.id || '', d.category || 'Khác', d.name || '', Number(d.basePrice || 0), Number(d.sizeLExtra || 0), d.isActive === false ? 'Ẩn' : 'Đang bán']); });
