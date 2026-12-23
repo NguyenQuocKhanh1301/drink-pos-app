@@ -1,4 +1,4 @@
-# MEMORY — POS Bán Nước (`v24.31`)
+# MEMORY — POS Bán Nước (`v24.32`)
 
 > Đọc file này trước khi làm việc để nắm trọn kiến trúc, quy tắc và tọa độ dòng code chính xác (0 comments) mà không cần đọc lại toàn bộ codebase.
 
@@ -13,7 +13,7 @@
 8. **Quy trình deploy (chỉ khi được yêu cầu)** & **Bảo mật**: Bump `CACHE_NAME` trong `sw.js`, rebuild `POS_Ban_Nuoc.apk` nếu sửa HTML/bridge/version, push `main` + `gh-pages`. Tuyệt đối không ghi mật khẩu vào `MEMORY.md`, tài liệu hoặc câu trả lời.
 
 ## 1. Kiến trúc & Trạng thái hiện tại
-- **Phiên bản**: Web PWA `v24.31` (Service Worker `drink-pos-pwa-v24-31`), Android APK `POS_Ban_Nuoc.apk` `v2.6.4` (`versionCode="12"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin), Tab 2 Nhân viên chỉ xem & sửa 10 đơn gần nhất (ẩn số ly/doanh thu, cấm xoá).
+- **Phiên bản**: Web PWA `v24.32` (Service Worker `drink-pos-pwa-v24-32`), Android APK `POS_Ban_Nuoc.apk` `v2.6.5` (`versionCode="13"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin), Tab 2 Nhân viên chỉ xem & sửa 10 đơn gần nhất (ẩn số ly/doanh thu, cấm xoá).
 - **Kiến trúc 3 tầng**:
   - **Client**: `web_preview/index.html` (PWA offline-first `localStorage`, Canvas preview/renderer) & Android WebView APK `MainActivity.java` (`@JavascriptInterface AndroidPosBridge`, `drinkpos://print`).
   - **Local Bridge (`:8090`)**: `web_preview/usb_print_server.py` (DualStack HTTP IPv4/IPv6, Win32 raw USB `VID_0FE6&PID_811E` / TCP `:9100`, GDI bitmap renderer, lưu cục bộ DB & config máy in per-account).
