@@ -86,6 +86,22 @@
     .hero-value { font-size: 19px; font-weight: 800; }
     .history-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow-sm); }
     .history-card.muted { background: #fafafa; border-color: #e2e5e4; }
+    .order-group-card { background: linear-gradient(135deg, #fff8e7 0%, #eef9f6 100%); border: 1.5px solid #f59e0b; border-left: 5px solid #d97706; box-shadow: 0 4px 12px rgba(217, 119, 6, 0.15); cursor: pointer; padding: 12px 14px; transition: transform 0.12s ease; }
+    .order-group-card:active { transform: scale(0.99); }
+    .order-group-card.muted { background: #fafafa; border: 1px solid #d8dedd; border-left: 5px solid #9aa8a5; box-shadow: none; }
+    .order-group-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: #d97706; color: #fff; font-size: 10.5px; font-weight: 800; letter-spacing: 0.2px; }
+    .order-group-card.muted .order-group-badge { background: #7c8b88; }
+    .order-group-cta { display: inline-flex; align-items: center; gap: 2px; padding: 3px 8px; border-radius: 999px; background: rgba(217, 119, 6, 0.12); color: #b45309; font-size: 11px; font-weight: 800; flex-shrink: 0; }
+    .order-group-card.muted .order-group-cta { background: rgba(124, 139, 136, 0.12); color: #5f6e6b; }
+    .order-group-popup-summary { background: linear-gradient(135deg, #fff8e7 0%, #eef9f6 100%); border: 1px solid #f59e0b; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+    .order-group-popup-list { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto; padding-right: 2px; margin-bottom: 12px; }
+    .top-stepper-grid { display: flex; flex-direction: column; gap: 6px; margin: 7px 0 12px; }
+    .top-stepper-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--border); background: #fff; }
+    .top-stepper-row.selected { background: var(--primary-light); border-color: var(--primary); }
+    .top-stepper-ctrl { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .top-step-btn { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #9fb3af; background: #fff; color: var(--text-main); cursor: pointer; font-size: 16px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+    .top-step-btn:disabled { opacity: 0.35; cursor: default; }
+    .top-step-qty { min-width: 18px; text-align: center; font-size: 13.5px; font-weight: 800; color: var(--primary-dark); }
     .history-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 6px; }
     .history-time { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); font-weight: 500; }
     .status-badge { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800; }
@@ -188,7 +204,7 @@
       <button class="nav-item" data-tab="2" onclick="switchTab(2)">
         <div class="nav-pill">
           <span class="material-symbols-rounded">receipt_long</span>
-          <span class="nav-badge" id="historyBadge">0</span>
+          <span class="nav-badge" id="historyBadge" style="display:none">0</span>
         </div>
         <span>Lịch sử DB</span>
       </button>
@@ -289,14 +305,35 @@
       } else if (item.id && DEFAULT_INCLUDED_TOPPINGS_BY_DRINK_ID[item.id]) {
         inc = DEFAULT_INCLUDED_TOPPINGS_BY_DRINK_ID[item.id].slice(); } else { inc = []; }
       return { ...item, category: item.category || 'Khác', includedToppings: inc, }; }
+    function parseToppingEntryQty(rawItem) {
+      const s = String(rawItem || '').trim();
+      if (!s) return { name: '', qty: 0 };
+      const m = s.match(/^(.+?)\s+[xX×](\d+)$/);
+      if (m) {
+        const qty = parseInt(m[2], 10);
+        if (qty > 0) return { name: m[1].trim(), qty }; }
+      return { name: s, qty: 1 }; }
+    function formatExtraToppingLabel(name, qty) {
+      const q = Math.max(1, parseInt(qty, 10) || 1);
+      return q > 1 ? `${name} x${q}` : String(name || ''); }
+    function getToppingQty(topMap, topId) {
+      if (!topMap) return 0;
+      if (typeof topMap.has === 'function') return topMap.has(topId) ? 1 : 0;
+      return Math.max(0, parseInt(topMap[topId], 10) || 0); }
     function formatTicketToppingsLine(toppings) {
       if (!Array.isArray(toppings) || !toppings.length) return 'Không topping';
       const swaps = [];
-      const extras = [];
+      const extraMap = new Map();
       for (const item of toppings) {
         const s = String(item || '').trim();
         if (!s) continue;
-        if (s.startsWith('Đổi:')) swaps.push(s); else extras.push(s); }
+        if (s.startsWith('Đổi:')) { swaps.push(s); continue; }
+        const parsed = parseToppingEntryQty(s);
+        if (!parsed.name || parsed.qty <= 0) continue;
+        const key = normalizeVi(parsed.name);
+        const prev = extraMap.get(key);
+        if (prev) prev.qty += parsed.qty; else extraMap.set(key, { name: parsed.name, qty: parsed.qty }); }
+      const extras = Array.from(extraMap.values()).map((e) => formatExtraToppingLabel(e.name, e.qty));
       if (swaps.length && extras.length) return `${swaps.join(', ')}, + ${extras.join(', ')}`;
       if (swaps.length) return swaps.join(', ');
       if (extras.length) return `+ ${extras.join(', ')}`;
@@ -312,7 +349,7 @@
       const incSlots = getDrinkIncludedSlots(drink);
       const claimedSlots = new Set();
       const toppingSwaps = {};
-      const extraToppingIds = new Set();
+      const extraToppingIds = {};
       const list = Array.isArray(rawToppings) ? rawToppings : [];
       for (const rawItem of list) {
         const s = String(rawItem || '').trim();
@@ -329,8 +366,10 @@
             claimedSlots.add(matchedSlot.slotIndex);
             toppingSwaps[matchedSlot.slotIndex] = repTop.id; }
           continue; }
-        const exTop = state.toppings.find((t) => t.name === s) || state.toppings.find((t) => normalizeVi(t.name) === normalizeVi(s));
-        if (exTop) extraToppingIds.add(exTop.id); }
+        const parsed = parseToppingEntryQty(s);
+        if (!parsed.name || parsed.qty <= 0) continue;
+        const exTop = state.toppings.find((t) => t.name === parsed.name) || state.toppings.find((t) => normalizeVi(t.name) === normalizeVi(parsed.name));
+        if (exTop) extraToppingIds[exTop.id] = (extraToppingIds[exTop.id] || 0) + parsed.qty; }
       return { toppingSwaps, extraToppingIds }; }
     function computeDrinkOrderPricing(drink, size, quantity, toppingSwaps, extraToppingIds) {
       const qty = Math.max(1, Number(quantity || 1));
@@ -347,12 +386,23 @@
         swapDiffSum += diff;
         swapDetails.push({ slotIndex: slot.slotIndex, origTop: slot.topping, repTop, diff,
           label: `Đổi: ${slot.topping.name}→${repTop.name}`, }); }
-      const chosenToppings = state.toppings.filter((t) => extraToppingIds && extraToppingIds.has(t.id));
-      const topSum = chosenToppings.reduce((s, t) => s + Number(t.price || 0), 0);
+      const chosenToppings = [];
+      let topSum = 0;
+      for (const t of state.toppings) {
+        const tq = getToppingQty(extraToppingIds, t.id);
+        if (tq > 0) {
+          chosenToppings.push({ ...t, qty: tq });
+          topSum += Number(t.price || 0) * tq; } }
       const basePrice = Number((drink && drink.basePrice) || 0);
       const total = (basePrice + sizeExtra + swapDiffSum + topSum) * qty;
-      const toppingsList = [...swapDetails.map((d) => d.label), ...chosenToppings.map((t) => t.name)];
+      const toppingsList = [...swapDetails.map((d) => d.label), ...chosenToppings.map((t) => formatExtraToppingLabel(t.name, t.qty))];
       return { incSlots, swapDetails, swapDiffSum, chosenToppings, topSum, total, toppingsList, }; }
+    function renderExtraToppingStepperHtml(activeToppings, topMap, onDeltaFnName) {
+      if (!activeToppings || !activeToppings.length) return '';
+      return `<div class="top-stepper-grid">${activeToppings.map((t) => {
+        const q = getToppingQty(topMap, t.id);
+        return `<div class="top-stepper-row ${q > 0 ? 'selected' : ''}"><div style="min-width:0;flex:1;font-size:12.5px;font-weight:${q > 0 ? '700' : '600'}">${escapeHtml(t.name)} <span style="color:var(--text-muted);font-weight:500">(+${formatVnd(t.price)})</span></div><div class="top-stepper-ctrl"><button type="button" class="top-step-btn" ${q <= 0 ? 'disabled' : ''} onclick="${onDeltaFnName}('${escapeHtml(t.id)}', -1)" aria-label="Giảm ${escapeHtml(t.name)}">-</button><span class="top-step-qty">${q}</span><button type="button" class="top-step-btn" onclick="${onDeltaFnName}('${escapeHtml(t.id)}', 1)" aria-label="Thêm ${escapeHtml(t.name)}">+</button></div></div>`;
+      }).join('')}</div>`; }
     function renderToppingSwapSectionHtml(incSlots, toppingSwaps, activeToppings, onChangeFnName, stepPrefix = '4. ') {
       if (!incSlots || !incSlots.length) return '';
       const rows = incSlots.map(({ slotIndex, topping: origTop }) => {
@@ -410,7 +460,8 @@
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
     const _now = new Date();
     const state = { currentUser: null, currentTab: 0, menuSubTab: 0, posCategory: 'ALL', posSearchQuery: '', currentCustomerName: '',
-      currentPaymentMethod: 'CASH', menuCategoryFilter: 'ALL', menuSearchQuery: '', historyFilter: 'ALL', reportPeriod: 'weekly',
+      currentPaymentMethod: 'CASH', menuCategoryFilter: 'ALL', menuSearchQuery: '', historyFilter: 'ALL',
+      historyFromDate: toIsoDate(_now), historyToDate: toIsoDate(_now), reportPeriod: 'weekly',
       selectedPeriodKey: '__ALL__', reportStaffFilter: '__ALL__',
       reportFromDate: toIsoDate(new Date(_now.getFullYear(), _now.getMonth() - 2, 1)), reportToDate: toIsoDate(_now),
       compareMode: false, compareKeyA: null, compareKeyB: null, users: [], drinks: [], toppings: [], salesRecords: [], auditLogs: [],
@@ -1036,12 +1087,7 @@
         syncFullDatabaseWithServer(syncOpts); } }
     function updateBadge() {
       const badge = document.getElementById('historyBadge');
-      if (!state.currentUser) {
-        badge.style.display = 'none';
-        return; }
-      const visibleCount = isAdmin() ? state.salesRecords.length : Math.min(10, state.salesRecords.length);
-      badge.textContent = visibleCount;
-      badge.style.display = visibleCount > 0 ? 'flex' : 'none'; }
+      if (badge) badge.style.display = 'none'; }
     function resetAllData() {
       if (!isAdmin()) return;
       for (const r of state.salesRecords) {
@@ -1411,52 +1457,146 @@
       if (!state.currentUser) return false;
       if (isAdmin()) return true;
       return state.salesRecords.slice(0, 10).some((r) => r.id === recordId); }
+    function isIsoDateInRange(isoStr, fromStr, toStr) {
+      if (!fromStr && !toStr) return true;
+      const dt = new Date(isoStr);
+      if (isNaN(dt.getTime())) return true;
+      const d = toIsoDate(dt);
+      if (fromStr && d < fromStr) return false;
+      if (toStr && d > toStr) return false;
+      return true; }
+    function setHistoryFromDate(val) {
+      state.historyFromDate = val || '';
+      render(); }
+    function setHistoryToDate(val) {
+      state.historyToDate = val || '';
+      render(); }
+    function applyHistoryDatePreset(preset) {
+      if (preset === 'TODAY') {
+        const today = toIsoDate(new Date());
+        state.historyFromDate = today;
+        state.historyToDate = today; } else {
+        state.historyFromDate = '';
+        state.historyToDate = ''; }
+      render(); }
+    function returnFromDbSubDialog(returnKey) {
+      const k = String(returnKey || '');
+      if (k.startsWith('GRP:')) {
+        const gid = k.slice(4);
+        if (state.salesRecords.some((r) => r && String(r.orderGroupId || '').trim() === gid)) {
+          openOrderGroupDialog(gid);
+          return; }
+        closeEditDialog();
+        return; }
+      if (k && getRecordsInPeriod(k).length > 0) {
+        openPeriodOrdersDialog(k);
+        return; }
+      closeEditDialog(); }
+    function openOrderGroupDialog(groupId) {
+      if (!isAdmin()) return;
+      const gid = String(groupId || '').trim();
+      if (!gid) return;
+      const items = state.salesRecords.filter((r) => r && String(r.orderGroupId || '').trim() === gid);
+      if (!items.length) { closeEditDialog(); return; }
+      const first = items[0];
+      const activeItems = items.filter((r) => (r.status || 'ACTIVE') === 'ACTIVE');
+      const sumSource = activeItems.length ? activeItems : items;
+      const groupTotal = sumSource.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+      const groupCups = sumSource.reduce((s, r) => s + Number(r.quantity || 0), 0);
+      const allMuted = activeItems.length === 0;
+      const retKey = 'GRP:' + gid;
+      document.getElementById('editDialogContent').innerHTML = ` <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px"><div style="display:flex;align-items:center;gap:6px;min-width:0"><h3 style="font-size:16px;font-weight:800;margin:0">Chi tiết Đơn gộp</h3></div><button class="icon-btn" onclick="closeEditDialog()"><span class="material-symbols-rounded">close</span></button></div><div class="order-group-popup-summary"><div class="history-top" style="margin-bottom:5px"><span class="history-time" style="color:#78350f;font-weight:600"><span class="material-symbols-rounded" style="font-size:15px">schedule</span> ${formatDateTime(first.createdAt)}</span><span class="order-group-badge">${items.length} món • ${groupCups} ly</span></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px"><span style="font-size:12.5px;font-weight:700;color:var(--primary-dark)">Khách: ${escapeHtml(first.customerName || 'Khách lẻ')}</span><strong class="${allMuted ? 'strike' : ''}" style="font-size:17px;font-weight:800;color:#b45309">${formatVnd(groupTotal)}</strong></div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11.5px"><span class="status-badge" style="background:${(first.paymentMethod || 'CASH') === 'TRANSFER' ? '#e3f2fd' : '#e8f5e9'};color:${(first.paymentMethod || 'CASH') === 'TRANSFER' ? '#1565c0' : '#1b5e20'}">${formatPaymentMethod(first.paymentMethod)}</span><span style="color:var(--text-muted)">Tạo bởi: @${escapeHtml(first.createdBy || 'admin')}</span></div></div><div class="order-group-popup-list">${items.map((r) => renderHistoryItemCardHtml(r, retKey)).join('')}</div><div style="display:flex;justify-content:flex-end"><button class="btn-primary" style="padding:8px 18px;font-size:13px" onclick="closeEditDialog()">Đóng</button></div>`;
+      document.getElementById('editDialogOverlay').classList.add('open'); }
+    function renderHistoryItemCardHtml(rec, returnKey = '') {
+      const st = rec.status || 'ACTIVE';
+      const isMuted = st !== 'ACTIVE';
+      const badgeClass = st === 'ACTIVE' ? 'badge-active' : (st === 'ADJUSTED' ? 'badge-adjusted' : 'badge-voided');
+      const badgeText = st === 'ACTIVE' ? (rec.parentRecordId ? 'Đơn sửa mới' : 'Hiệu lực') : (st === 'ADJUSTED' ? 'ĐÃ ĐIỀU CHỈNH' : 'ĐÃ HUỶ');
+      const topText = rec.toppings && rec.toppings.length ? formatTicketToppingsLine(rec.toppings) : 'Không topping';
+      const diffText = rec.amountDiff ? ` • Chênh lệch: ${rec.amountDiff > 0 ? '+' : ''}${formatVnd(rec.amountDiff)}` : '';
+      const safeRet = escapeHtml(returnKey || '');
+      const editCall = safeRet ? `openAdminEditDbDialog('${rec.id}', '${safeRet}')` : `openAdminEditDbDialog('${rec.id}')`;
+      const delCall = safeRet ? `openAdminDeleteDbDialog('${rec.id}', '${safeRet}')` : `openAdminDeleteDbDialog('${rec.id}')`;
+      return ` <div class="history-card ${isMuted ? 'muted' : ''}"><div class="history-top"> <span class="history-time"> <span class="material-symbols-rounded" style="font-size:15px">schedule</span> ${formatDateTime(rec.createdAt)} </span><div style="display:flex;align-items:center;gap:4px"> <span class="status-badge ${badgeClass}">${badgeText}</span> ${isAdmin() ? ` <button class="icon-btn" style="padding:3px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--indigo)">print</span> </button> <button class="icon-btn" style="padding:3px" title="Admin sửa bản ghi DB" onclick="${editCall}"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span> </button> <button class="icon-btn" style="padding:3px" title="Admin xoá bản ghi DB" onclick="${delCall}"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--danger)">delete</span> </button> ` : ` <button class="btn-tonal history-print-btn" style="padding:4px 9px;font-size:11.5px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:15px">print</span> In </button> <button class="icon-btn" style="padding:3px" title="Sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span> </button> `} </div></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px"><div class="${isMuted ? 'strike' : ''}" style="font-weight:700;font-size:14.5px">${rec.quantity}x ${escapeHtml(rec.drinkName)}</div><div class="${isMuted ? 'strike' : ''}" style="font-weight:800;font-size:15px;color:var(--primary)">${formatVnd(rec.totalAmount)}</div></div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:4px;font-size:11.5px"> <span style="font-weight:700;color:var(--primary-dark)">Khách: ${escapeHtml(rec.customerName || 'Khách lẻ')}</span> <span class="status-badge" style="background:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#e3f2fd' : '#e8f5e9'};color:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#1565c0' : '#1b5e20'}"> ${formatPaymentMethod(rec.paymentMethod)} </span></div><div style="font-size:12px;color:var(--text-muted);line-height:1.4"> Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${escapeHtml(topText)}${rec.note && String(rec.note).trim() ? ` • <strong style="color:var(--primary-dark)">Note: ${escapeHtml(String(rec.note).trim())}</strong>` : ''} • Tạo bởi: @${escapeHtml(rec.createdBy || 'admin')} </div> ${rec.adjustmentReason ? ` <div class="audit-reason-box"> Lý do: ${escapeHtml(rec.adjustmentReason)} • Người sửa: @${escapeHtml(rec.adjustedBy || rec.createdBy)}${diffText} </div>` : ''} </div>`; }
     function renderHistoryScreen(bodyEl) {
       const staffMode = !isAdmin();
-      const allRecords = staffMode ? state.salesRecords.slice(0, 10) : state.salesRecords;
-      const auditRecords = staffMode ? allRecords : state.salesRecords;
+      const fromD = staffMode ? '' : (state.historyFromDate || '');
+      const toD = staffMode ? '' : (state.historyToDate || '');
+      const rangeInvalid = !staffMode && Boolean(fromD && toD && toD < fromD);
+      const todayIso = toIsoDate(new Date());
+      const isTodayPreset = !staffMode && fromD === todayIso && toD === todayIso;
+      const isAllPreset = !staffMode && !fromD && !toD;
+      const allRecords = staffMode
+        ? state.salesRecords.slice(0, 10)
+        : (rangeInvalid ? [] : state.salesRecords.filter((r) => isIsoDateInRange(r.createdAt, fromD, toD)));
+      const auditRecords = allRecords;
       const activeRecords = auditRecords.filter((r) => (r.status || 'ACTIVE') === 'ACTIVE');
       const totalCups = activeRecords.reduce((s, r) => s + r.quantity, 0);
       const totalRevenue = activeRecords.reduce((s, r) => s + r.totalAmount, 0);
-      const auditLogs = staffMode ? [] : state.auditLogs.filter((l) => isAuditLogRetained(l, new Set(state.deletedSaleIds)) && l.actionType !== 'ADMIN_EDIT');
-      const deleteCount = state.auditLogs.filter((l) => l.actionType === 'DELETE').length;
-      const adminEditCount = state.auditLogs.filter((l) => l.actionType === 'ADMIN_EDIT').length;
+      const filteredAuditLogs = staffMode ? [] : (rangeInvalid ? [] : state.auditLogs.filter((l) => isIsoDateInRange(l.createdAt, fromD, toD)));
+      const auditLogs = staffMode ? [] : filteredAuditLogs.filter((l) => isAuditLogRetained(l, new Set(state.deletedSaleIds)) && l.actionType !== 'ADMIN_EDIT');
+      const deleteCount = filteredAuditLogs.filter((l) => l.actionType === 'DELETE').length;
+      const adminEditCount = filteredAuditLogs.filter((l) => l.actionType === 'ADMIN_EDIT').length;
       const auditCount = staffMode
         ? allRecords.filter((r) => (r.status || 'ACTIVE') !== 'ACTIVE' || Boolean(r.parentRecordId)).length
         : auditLogs.length;
       const mainCount = staffMode ? auditCount : Math.max(0, auditCount - deleteCount - adminEditCount);
-      const reducedAmount = state.auditLogs.filter((l) => l.amountDiff < 0 && l.actionType !== 'ADMIN_EDIT').reduce((s, l) => s + l.amountDiff, 0);
+      const reducedAmount = filteredAuditLogs.filter((l) => l.amountDiff < 0 && l.actionType !== 'ADMIN_EDIT').reduce((s, l) => s + l.amountDiff, 0);
       const displayed = allRecords.filter((r) => {
         const st = r.status || 'ACTIVE';
         if (state.historyFilter === 'ACTIVE') return st === 'ACTIVE';
         if (state.historyFilter === 'AUDIT') return st !== 'ACTIVE' || Boolean(r.parentRecordId);
         return true; });
       const deleteLogCards = (!staffMode && state.historyFilter !== 'ACTIVE')
-        ? state.auditLogs.filter((l) => l.actionType === 'DELETE').map((l) => {
+        ? filteredAuditLogs.filter((l) => l.actionType === 'DELETE').map((l) => {
             const dateText = formatDateTime(l.createdAt);
             const origText = l.originalCreatedAt ? `Tạo lúc ${formatDateTime(l.originalCreatedAt)}` : '';
             return ` <div class="history-card muted"><div class="history-top"><span class="history-time"> <span class="material-symbols-rounded" style="font-size:15px">delete</span> ${dateText} </span><span class="status-badge badge-voided">ĐÃ XOÁ KHỎI DB</span></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px"><div class="strike" style="font-weight:700;font-size:14.5px">${escapeHtml(l.oldSummary || '')}</div><div class="strike" style="font-weight:800;font-size:15px;color:var(--danger)">${formatVnd(l.amountDiff || 0)}</div></div><div style="font-size:12px;color:var(--text-muted);line-height:1.4"> Mã đơn gốc: ${escapeHtml(l.originalRecordId || '')}${origText ? ` • ${origText}` : ''} • Người xoá: @${escapeHtml(l.performedBy || 'admin')} </div>${l.reason ? ` <div class="audit-reason-box"> Lý do: ${escapeHtml(l.reason)} </div>` : ''}</div>`;
           }).join('')
         : '';
       const adminEditLogCards = (!staffMode && state.historyFilter !== 'ACTIVE')
-        ? state.auditLogs.filter((l) => l.actionType === 'ADMIN_EDIT').map((l) => {
+        ? filteredAuditLogs.filter((l) => l.actionType === 'ADMIN_EDIT').map((l) => {
             const diffVal = Number(l.amountDiff || 0);
             return ` <div class="history-card"><div class="history-top"><span class="history-time"> <span class="material-symbols-rounded" style="font-size:15px">edit_note</span> ${formatDateTime(l.createdAt)} </span><span class="status-badge badge-adjusted">ADMIN SỬA DB</span></div><div style="font-size:12.5px;line-height:1.45;margin-bottom:4px"> <div style="color:var(--text-muted)"><span class="material-symbols-rounded" style="font-size:13px;vertical-align:-2px">history</span> ${escapeHtml(l.oldSummary || '')}</div><div style="font-weight:700;color:var(--primary-dark)"><span class="material-symbols-rounded" style="font-size:13px;vertical-align:-2px">arrow_right_alt</span> ${escapeHtml(l.newSummary || '')}</div></div><div style="font-size:12px;color:var(--text-muted);line-height:1.4"> Người sửa: @${escapeHtml(l.performedBy || 'admin')}${diffVal ? ` • Chênh lệch: ${diffVal > 0 ? '+' : ''}${formatVnd(diffVal)}` : ''} </div>${l.reason ? ` <div class="audit-reason-box"> ${escapeHtml(l.reason)} </div>` : ''}</div>`;
           }).join('')
         : '';
-      bodyEl.innerHTML = ` ${isAdmin() ? ` <div class="hero-banner"><div><div class="hero-label">Số ly hiệu lực</div><div class="hero-value">${totalCups} ly</div></div><div class="hero-divider"></div><div><div class="hero-label">Doanh thu thực</div><div class="hero-value">${formatVnd(totalRevenue)}</div></div></div> ${auditCount > 0 ? ` <div class="audit-banner"> <span class="material-symbols-rounded" style="font-size:20px">warning</span> <span>Kiểm toán Plan 1: ${mainCount} lần sửa/huỷ • ${deleteCount} lần xoá DB • ${adminEditCount} lần Admin sửa DB • Giảm trừ: ${formatVnd(reducedAmount)}</span></div>` : ''} ` : ` <div id="staffHistoryReadonlyBanner" style="margin:10px 14px 8px;padding:8px 12px;border-radius:10px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:8px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><span>Chế độ Nhân viên: Chỉ hiển thị 10 đơn gần nhất • Có quyền In tem &amp; Sửa đơn (Không có quyền xoá)</span></div> `} <div style="display:flex;gap:6px;padding:0 14px;flex-wrap:wrap"> <button class="chip ${state.historyFilter === 'ALL' ? 'selected' : ''}" onclick="state.historyFilter='ALL';render()">Tất cả (${allRecords.length})</button> <button class="chip ${state.historyFilter === 'ACTIVE' ? 'selected' : ''}" onclick="state.historyFilter='ACTIVE';render()">Hiệu lực (${activeRecords.length})</button> <button class="chip ${state.historyFilter === 'AUDIT' ? 'selected' : ''}" onclick="state.historyFilter='AUDIT';render()">Sửa/Huỷ/Xoá (${auditCount})</button></div><div class="list-container"> ${deleteLogCards} ${adminEditLogCards} ${displayed.length === 0 && !deleteLogCards && !adminEditLogCards ? ` <div style="padding:40px 20px;text-align:center;color:var(--text-muted)"><div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">Chưa có bản ghi nào</div>
-          <div style="font-size:12.5px">Mọi đơn bán mới và vết chỉnh sửa/xoá (Plan 1) sẽ được lưu bất biến tại đây.</div></div>` : displayed.map((rec) => {
-            const st = rec.status || 'ACTIVE';
-            const isMuted = st !== 'ACTIVE';
-            const badgeClass = st === 'ACTIVE' ? 'badge-active' : (st === 'ADJUSTED' ? 'badge-adjusted' : 'badge-voided');
-            const badgeText = st === 'ACTIVE' ? (rec.parentRecordId ? 'Đơn sửa mới' : 'Hiệu lực') : (st === 'ADJUSTED' ? 'ĐÃ ĐIỀU CHỈNH' : 'ĐÃ HUỶ');
-            const topText = rec.toppings && rec.toppings.length ? formatTicketToppingsLine(rec.toppings) : 'Không topping';
-            const diffText = rec.amountDiff ? ` • Chênh lệch: ${rec.amountDiff > 0 ? '+' : ''}${formatVnd(rec.amountDiff)}` : '';
-            return ` <div class="history-card ${isMuted ? 'muted' : ''}"><div class="history-top"> <span class="history-time"> <span class="material-symbols-rounded" style="font-size:15px">schedule</span> ${formatDateTime(rec.createdAt)} </span><div style="display:flex;align-items:center;gap:4px"> <span class="status-badge ${badgeClass}">${badgeText}</span> ${isAdmin() ? ` <button class="icon-btn" style="padding:3px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--indigo)">print</span> </button> <button class="icon-btn" style="padding:3px" title="Admin sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span> </button> <button class="icon-btn" style="padding:3px" title="Admin xoá bản ghi DB" onclick="openAdminDeleteDbDialog('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--danger)">delete</span> </button> ` : ` <button class="btn-tonal history-print-btn" style="padding:4px 9px;font-size:11.5px" title="In lại bill 50x30mm" onclick="printRecordById('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:15px">print</span> In </button> <button class="icon-btn" style="padding:3px" title="Sửa bản ghi DB" onclick="openAdminEditDbDialog('${rec.id}')"> <span class="material-symbols-rounded" style="font-size:17px;color:var(--primary)">edit</span> </button> `} </div></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px"><div class="${isMuted ? 'strike' : ''}" style="font-weight:700;font-size:14.5px">${rec.quantity}x ${escapeHtml(rec.drinkName)}</div><div class="${isMuted ? 'strike' : ''}" style="font-weight:800;font-size:15px;color:var(--primary)">${formatVnd(rec.totalAmount)}</div></div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:4px;font-size:11.5px"> <span style="font-weight:700;color:var(--primary-dark)">Khách: ${escapeHtml(rec.customerName || 'Khách lẻ')}</span> <span class="status-badge" style="background:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#e3f2fd' : '#e8f5e9'};color:${(rec.paymentMethod || 'CASH') === 'TRANSFER' ? '#1565c0' : '#1b5e20'}"> ${formatPaymentMethod(rec.paymentMethod)} </span></div><div style="font-size:12px;color:var(--text-muted);line-height:1.4"> Size ${rec.size} • Đường ${rec.sugarLevel} • ${rec.iceLevel} • ${escapeHtml(topText)}${rec.note && String(rec.note).trim() ? ` • <strong style="color:var(--primary-dark)">Note: ${escapeHtml(String(rec.note).trim())}</strong>` : ''} • Tạo bởi: @${escapeHtml(rec.createdBy || 'admin')} </div> ${rec.adjustmentReason ? ` <div class="audit-reason-box"> Lý do: ${escapeHtml(rec.adjustmentReason)} • Người sửa: @${escapeHtml(rec.adjustedBy || rec.createdBy)}${diffText} </div>` : ''} </div>`;
-          }).join('')} </div>`; }
+      let listHtml = '';
+      if (displayed.length === 0 && !deleteLogCards && !adminEditLogCards) {
+        listHtml = ` <div style="padding:40px 20px;text-align:center;color:var(--text-muted)"><div style="font-weight:700;font-size:14.5px;color:var(--text-main);margin-bottom:6px">${rangeInvalid ? 'Khoảng ngày không hợp lệ' : 'Chưa có bản ghi nào'}</div><div style="font-size:12.5px">${rangeInvalid ? 'Vui lòng chọn "Từ ngày" nhỏ hơn hoặc bằng "Đến ngày".' : (staffMode ? 'Mọi đơn bán mới và vết chỉnh sửa/xoá (Plan 1) sẽ được lưu bất biến tại đây.' : 'Không có đơn hàng nào trong khoảng ngày đã chọn.')}</div></div>`;
+      } else if (staffMode) {
+        listHtml = displayed.map(renderHistoryItemCardHtml).join('');
+      } else {
+        const entries = [];
+        const groupMap = new Map();
+        for (const rec of displayed) {
+          const gid = rec && rec.orderGroupId ? String(rec.orderGroupId).trim() : '';
+          if (gid) {
+            let grp = groupMap.get(gid);
+            if (!grp) {
+              grp = { type: 'group', groupId: gid, items: [] };
+              groupMap.set(gid, grp);
+              entries.push(grp); }
+            grp.items.push(rec); } else {
+            entries.push({ type: 'single', rec }); } }
+        listHtml = entries.map((entry) => {
+          if (entry.type === 'single' || entry.items.length < 2) {
+            return renderHistoryItemCardHtml(entry.type === 'single' ? entry.rec : entry.items[0]); }
+          const gid = entry.groupId;
+          const items = entry.items;
+          const first = items[0];
+          const activeItems = items.filter((r) => (r.status || 'ACTIVE') === 'ACTIVE');
+          const sumSource = activeItems.length ? activeItems : items;
+          const groupTotal = sumSource.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+          const groupCups = sumSource.reduce((s, r) => s + Number(r.quantity || 0), 0);
+          const allMuted = activeItems.length === 0;
+          const previewText = items.map((r) => `${r.quantity}x ${r.drinkName}`).join(', ');
+          return ` <div class="history-card order-group-card ${allMuted ? 'muted' : ''}" data-order-group="${escapeHtml(gid)}" onclick="openOrderGroupDialog('${escapeHtml(gid)}')" role="button" tabindex="0"><div class="history-top"><span class="history-time" style="color:${allMuted ? 'var(--text-muted)' : '#78350f'};font-weight:600"><span class="material-symbols-rounded" style="font-size:15px">schedule</span> ${formatDateTime(first.createdAt)}</span><span class="order-group-badge">ĐƠN GỘP • ${items.length} món • ${groupCups} ly</span></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px"><div class="${allMuted ? 'strike' : ''}" style="font-weight:800;font-size:14.5px;color:${allMuted ? '#7c8b88' : '#78350f'};min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Đơn gộp (${items.length} món)</div><div class="${allMuted ? 'strike' : ''}" style="font-weight:800;font-size:16.5px;color:${allMuted ? '#7c8b88' : '#b45309'};flex-shrink:0">${formatVnd(groupTotal)}</div></div><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;font-size:11.5px"><span style="font-weight:700;color:var(--primary-dark)">Khách: ${escapeHtml(first.customerName || 'Khách lẻ')}</span><span class="status-badge" style="background:${(first.paymentMethod || 'CASH') === 'TRANSFER' ? '#e3f2fd' : '#e8f5e9'};color:${(first.paymentMethod || 'CASH') === 'TRANSFER' ? '#1565c0' : '#1b5e20'}">${formatPaymentMethod(first.paymentMethod)}</span><span style="color:var(--text-muted)">@${escapeHtml(first.createdBy || 'admin')}</span></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><div style="font-size:12px;color:#5f6e6b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1">${escapeHtml(previewText)}</div><span class="order-group-cta">Xem chi tiết ›</span></div></div>`;
+        }).join(''); }
+      const dateFilterHtml = !staffMode ? ` <div style="margin:0 14px 8px;padding:10px 12px;border-radius:12px;background:var(--card-bg);border:1px solid var(--border);box-shadow:var(--shadow-sm)"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;flex-wrap:wrap"><span style="font-size:12px;font-weight:700;color:var(--primary-dark);display:inline-flex;align-items:center;gap:4px"><span class="material-symbols-rounded" style="font-size:16px">calendar_today</span> Lọc theo ngày</span><div style="display:flex;gap:5px"><button type="button" class="chip ${isTodayPreset ? 'selected' : ''}" style="padding:3px 9px;font-size:11px" onclick="applyHistoryDatePreset('TODAY')">Hôm nay</button><button type="button" class="chip ${isAllPreset ? 'selected' : ''}" style="padding:3px 9px;font-size:11px" onclick="applyHistoryDatePreset('ALL')">Tất cả</button></div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div><div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Từ ngày</div><input type="date" id="historyFromDate" class="input-field" style="padding:6px 8px;font-size:12px" value="${escapeHtml(fromD)}" aria-label="Từ ngày" onchange="setHistoryFromDate(this.value)"/></div><div><div style="font-size:10.5px;color:var(--text-muted);font-weight:600;margin-bottom:2px">Đến ngày</div><input type="date" id="historyToDate" class="input-field" style="padding:6px 8px;font-size:12px;${rangeInvalid ? 'border-color:var(--danger);background:#fff5f5' : ''}" value="${escapeHtml(toD)}" aria-label="Đến ngày" onchange="setHistoryToDate(this.value)"/></div></div></div>` : '';
+      bodyEl.innerHTML = ` ${isAdmin() ? ` <div class="hero-banner"><div><div class="hero-label">Số ly hiệu lực</div><div class="hero-value">${totalCups} ly</div></div><div class="hero-divider"></div><div><div class="hero-label">Doanh thu thực</div><div class="hero-value">${formatVnd(totalRevenue)}</div></div></div> ${auditCount > 0 ? ` <div class="audit-banner"> <span class="material-symbols-rounded" style="font-size:20px">warning</span> <span>Kiểm toán Plan 1: ${mainCount} lần sửa/huỷ • ${deleteCount} lần xoá DB • ${adminEditCount} lần Admin sửa DB • Giảm trừ: ${formatVnd(reducedAmount)}</span></div>` : ''} ${dateFilterHtml} ` : ` <div id="staffHistoryReadonlyBanner" style="margin:10px 14px 8px;padding:8px 12px;border-radius:10px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:8px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><span>Chế độ Nhân viên: Chỉ hiển thị 10 đơn gần nhất • Có quyền In tem &amp; Sửa đơn (Không có quyền xoá)</span></div> `} <div style="display:flex;gap:6px;padding:0 14px;flex-wrap:wrap"> <button class="chip ${state.historyFilter === 'ALL' ? 'selected' : ''}" onclick="state.historyFilter='ALL';render()">Tất cả (${allRecords.length})</button> <button class="chip ${state.historyFilter === 'ACTIVE' ? 'selected' : ''}" onclick="state.historyFilter='ACTIVE';render()">Hiệu lực (${activeRecords.length})</button> <button class="chip ${state.historyFilter === 'AUDIT' ? 'selected' : ''}" onclick="state.historyFilter='AUDIT';render()">Sửa/Huỷ/Xoá (${auditCount})</button></div><div class="list-container"> ${deleteLogCards} ${adminEditLogCards} ${listHtml} </div>`; }
     function admEditState() {
       if (!state.admEditDraft) state.admEditDraft = { recordId: null, drinkId: '', size: 'L', sugar: '100%', ice: 'Bình thường',
-        extraToppingIds: new Set(), toppingSwaps: {}, quantity: 1, priceMode: 'auto', manualTotal: 0, originalTotal: 0,
+        extraToppingIds: {}, toppingSwaps: {}, quantity: 1, priceMode: 'auto', manualTotal: 0, originalTotal: 0,
         originalToppings: [], returnPeriodKey: '', priceNote: '', };
       return state.admEditDraft; }
     function admEditFindDrink(draft, rec) {
@@ -1468,7 +1608,7 @@
       const order = slots.map((sl) => draft.toppingSwaps[sl.slotIndex]).filter(Boolean).map((tid) => {
         const t = state.toppings.find((x) => x.id === tid); const sl = slots.find((s) => draft.toppingSwaps[s.slotIndex] === tid);
         return t && sl ? `Đổi: ${sl.topping.name}→${t.name}` : null; }).filter(Boolean);
-      const extras = state.toppings.filter((t) => draft.extraToppingIds.has(t.id)).map((t) => t.name);
+      const extras = state.toppings.map((t) => ({ t, q: getToppingQty(draft.extraToppingIds, t.id) })).filter((x) => x.q > 0).map((x) => formatExtraToppingLabel(x.t.name, x.q));
       return [...order, ...extras]; }
     function admEditComputedPrice(draft, rec) {
       const drink = admEditFindDrink(draft, rec);
@@ -1525,17 +1665,16 @@
             return ` <div style="padding:7px 9px;border-radius:10px;border:1px solid ${repId ? 'var(--primary)' : 'var(--border)'};background:${repId ? '#eef8f6' : '#fafafa'};margin-bottom:6px"><div style="font-size:11.5px;margin-bottom:4px">Có sẵn: <strong>${escapeHtml(origTop.name)}</strong> (${formatVnd(origTop.price)})</div><select class="select-box" style="padding:6px 8px;font-size:12px" onchange="admEditChangeSwap(${slotIndex}, this.value)"><option value="" ${!repId ? 'selected' : ''}>Giữ nguyên: ${escapeHtml(origTop.name)}</option>${activeToppings.filter((t) => t.id !== origTop.id).map((t) => {
               const d = Math.max(0, Number(t.price || 0) - Number(origTop.price || 0));
               return `<option value="${escapeHtml(t.id)}" ${repId === t.id ? 'selected' : ''}>Đổi: ${escapeHtml(origTop.name)}→${escapeHtml(t.name)} (${d > 0 ? '+' + formatVnd(d) : 'đổi ngang'})</option>`; }).join('')}</select></div>`; }).join('')} </div>` : ''}
-          <div class="input-group"> <label>Topping mua thêm</label><div style="display:flex;flex-wrap:wrap;gap:6px">${activeToppings.map((t) => { const on = draft.extraToppingIds.has(t.id);
-            return ` <button type="button" class="chip ${on ? 'selected' : ''}" style="font-size:11.5px;padding:5px 10px" onclick="admEditToggleTopping('${escapeHtml(t.id)}')">${on ? '✓ ' : '+ '}${escapeHtml(t.name)} <span style="opacity:.75">${formatVnd(t.price)}</span></button>`; }).join('')}</div></div>
+          <div class="input-group"> <label>Topping mua thêm</label>${renderExtraToppingStepperHtml(activeToppings, draft.extraToppingIds, 'admEditChangeToppingQty')}</div>
           <div style="padding:9px 10px;border-radius:10px;background:#eef8f6;border:1px solid var(--primary-container);margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px"><span>Giá tính từ menu</span><strong id="admEditAutoPrice" style="font-size:15px;color:var(--primary)">${formatVnd(autoTotal)}</strong></div><div style="font-size:11px;color:var(--text-muted);margin-top:2px">${escapeHtml(draft.priceNote || (drink ? `${drink.name} + Size ${draft.size}${pricing && pricing.topSum ? ` + ${pricing.topSum.toLocaleString('vi-VN')}đ topping` : ''} × ${draft.quantity} ly` : 'Chưa chọn món'))}</div><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px"><button class="btn-text" style="font-size:11.5px;padding:2px 6px;color:var(--primary)" onclick="admEditApplyAutoPrice()">Dùng giá tự tính (${formatVnd(autoTotal)})</button><button class="btn-text" style="font-size:11.5px;padding:2px 6px" onclick="admEditUseManual()">Sửa giá tay</button></div></div>
           <div class="input-group"> <label>Tổng tiền xuất báo cáo (VNĐ)${draft.priceMode === 'manual' ? ' — đang sửa tay' : ' — theo giá tự tính'}</label> <input class="input-field" type="number" min="0" id="admEditTotal" value="${effectiveTotal}" ${draft.priceMode === 'manual' ? '' : 'readonly style="background:#f5f7f6"'} oninput="admEditChangeManualTotal(this.value)"/> ${draft.priceMode === 'manual' && effectiveTotal !== autoTotal ? `<div style="font-size:11px;color:var(--orange);margin-top:3px">Lệch giá menu: ${effectiveTotal > autoTotal ? '+' : ''}${formatVnd(effectiveTotal - autoTotal)}</div>` : ''}</div>
           <div class="input-group"> <label>Ghi chú (Note in lên tem nếu có)</label> <input class="input-field" id="admEditNote" maxlength="80" value="${escapeHtml(draft.form.note || '')}" placeholder="Để trống nếu không có ghi chú"/></div>
-          <div class="input-group"> <label>Ngày ghi nhận (giữ nguyên giờ tạo)</label> <input class="input-field" type="date" id="admEditDate" value="${draft.form.dateStr || dateStr}"/></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"> <button class="btn-text" onclick="${draft.returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" onclick="saveAdminEditDbDialog('${rec.id}', '${safeReturn}')">Lưu thay đổi</button></div>`;
+          <div class="input-group"> <label>Ngày ghi nhận (giữ nguyên giờ tạo)</label> <input class="input-field" type="date" id="admEditDate" value="${draft.form.dateStr || dateStr}"/></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"> <button class="btn-text" onclick="${draft.returnPeriodKey ? `returnFromDbSubDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" onclick="saveAdminEditDbDialog('${rec.id}', '${safeReturn}')">Lưu thay đổi</button></div>`;
       document.getElementById('editDialogOverlay').classList.add('open'); }
     function admEditSyncFormFields() { admEditCaptureInputs(); }
     function admEditChangeDrink(drinkId) {
       const draft = admEditState(); const rec = state.salesRecords.find((r) => r.id === draft.recordId); if (!rec) return;
-      draft.drinkId = drinkId; draft.toppingSwaps = {}; draft.extraToppingIds = new Set();
+      draft.drinkId = drinkId; draft.toppingSwaps = {}; draft.extraToppingIds = {};
       draft.priceNote = ''; draft.priceMode = 'auto';
       admEditSyncFormFields(); renderAdminEditDbDialog(); }
     function admEditChangeSimple(key, val) {
@@ -1550,8 +1689,10 @@
     function admEditChangeSwap(slot, topId) {
       const draft = admEditState(); admEditCaptureInputs(); if (topId) draft.toppingSwaps[slot] = topId; else delete draft.toppingSwaps[slot];
       draft.priceMode = 'auto'; admEditSyncFormFields(); renderAdminEditDbDialog(); }
-    function admEditToggleTopping(topId) {
-      const draft = admEditState(); admEditCaptureInputs(); if (draft.extraToppingIds.has(topId)) draft.extraToppingIds.delete(topId); else draft.extraToppingIds.add(topId);
+    function admEditChangeToppingQty(topId, delta) {
+      const draft = admEditState(); admEditCaptureInputs();
+      const next = Math.max(0, getToppingQty(draft.extraToppingIds, topId) + (parseInt(delta, 10) || 0));
+      if (next > 0) draft.extraToppingIds[topId] = next; else delete draft.extraToppingIds[topId];
       draft.priceMode = 'auto'; admEditSyncFormFields(); renderAdminEditDbDialog(); }
     function admEditApplyAutoPrice() { const draft = admEditState(); draft.priceMode = 'auto'; const rec = state.salesRecords.find((r) => r.id === draft.recordId);
       const pricing = rec ? admEditComputedPrice(draft, rec) : null; draft.manualTotal = pricing ? pricing.total : 0; admEditSyncFormFields(); renderAdminEditDbDialog(); }
@@ -1617,14 +1758,14 @@
       closeEditDialog();
       render();
       showSnackbar(`${isAdmin() ? 'Admin' : 'Nhân viên'} đã sửa & lưu vết kiểm toán`);
-      if (isAdmin() && returnPeriodKey && getRecordsInPeriod(returnPeriodKey).length > 0) { openPeriodOrdersDialog(returnPeriodKey); } }
+      if (isAdmin() && returnPeriodKey) { returnFromDbSubDialog(returnPeriodKey); } }
     function openAdminDeleteDbDialog(recordId, returnPeriodKey = '') {
       if (!isAdmin()) return;
       const rec = state.salesRecords.find((r) => r.id === recordId);
       if (!rec) return;
       const safeReturn = escapeHtml(returnPeriodKey || '');
       document.getElementById('editDialogContent').innerHTML = ` <h3 style="margin-bottom:8px;font-size:16px;color:var(--danger)">Admin: Xoá Bản Ghi DB</h3>
-          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px"> Bạn có chắc chắn muốn xoá vĩnh viễn bản ghi <strong>${rec.quantity}x ${escapeHtml(rec.drinkName)} (Size ${rec.size})</strong> • <strong>${formatVnd(rec.totalAmount)}</strong> khỏi DB và báo cáo? </p><div class="input-group"> <label>Lý do xoá (lưu vào nhật ký kiểm toán)</label> <input class="input-field" id="admDeleteReason" maxlength="120" placeholder="VD: Nhập trùng đơn / Test máy / Sai món"/> </div><div style="display:flex;justify-content:flex-end;gap:8px"> <button class="btn-text" onclick="${returnPeriodKey ? `openPeriodOrdersDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" style="background:var(--danger)" onclick="confirmAdminDeleteDb('${rec.id}', '${safeReturn}')">Xoá vĩnh viễn</button></div>`;
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px"> Bạn có chắc chắn muốn xoá vĩnh viễn bản ghi <strong>${rec.quantity}x ${escapeHtml(rec.drinkName)} (Size ${rec.size})</strong> • <strong>${formatVnd(rec.totalAmount)}</strong> khỏi DB và báo cáo? </p><div class="input-group"> <label>Lý do xoá (lưu vào nhật ký kiểm toán)</label> <input class="input-field" id="admDeleteReason" maxlength="120" placeholder="VD: Nhập trùng đơn / Test máy / Sai món"/> </div><div style="display:flex;justify-content:flex-end;gap:8px"> <button class="btn-text" onclick="${returnPeriodKey ? `returnFromDbSubDialog('${safeReturn}')` : 'closeEditDialog()'}">Huỷ</button> <button class="btn-primary" style="background:var(--danger)" onclick="confirmAdminDeleteDb('${rec.id}', '${safeReturn}')">Xoá vĩnh viễn</button></div>`;
       document.getElementById('editDialogOverlay').classList.add('open'); }
     function confirmAdminDeleteDb(recordId, returnPeriodKey = '') {
       if (!isAdmin()) return;
@@ -1635,7 +1776,7 @@
       closeEditDialog();
       render();
       showSnackbar('Admin đã xoá bản ghi & lưu vết kiểm toán');
-      if (returnPeriodKey && getRecordsInPeriod(returnPeriodKey).length > 0) { openPeriodOrdersDialog(returnPeriodKey); } }
+      if (returnPeriodKey) { returnFromDbSubDialog(returnPeriodKey); } }
     function summarizeSaleRecordForAudit(rec) {
       return `${rec.quantity}x ${rec.drinkName} (Size ${rec.size}) • ${formatVnd(rec.totalAmount)}${rec.toppings && rec.toppings.length ? ` • ${rec.toppings.join(', ')}` : ''}`; }
     function removeSalesRecordsByIds(idSet, reason = '') {
@@ -1887,7 +2028,7 @@
     function openCustomizeSheet(drinkId) {
       const drink = state.drinks.find((d) => d.id === drinkId);
       if (!drink) return;
-      state.sheetState = { drink, size: 'L', sugar: '100%', ice: 'Bình thường', toppingIds: new Set(), toppingSwaps: {}, note: '',
+      state.sheetState = { drink, size: 'L', sugar: '100%', ice: 'Bình thường', toppingIds: {}, toppingSwaps: {}, note: '',
         quantity: 1, editingCartIndex: null, };
       renderCustomizeSheet();
       document.getElementById('customizeOverlay').classList.add('open'); }
@@ -1937,7 +2078,7 @@
       const swapHtml = renderToppingSwapSectionHtml(incSlots, st.toppingSwaps || {}, activeToppings, 'setSheetToppingSwap', '4. ');
       const extraStepNum = incSlots.length ? '5.' : '4.';
       const noteStepNum = incSlots.length ? (activeToppings.length ? '6.' : '5.') : (activeToppings.length ? '5.' : '4.');
-      document.getElementById('customizeSheet').innerHTML = ` <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><div> ${isEditingCart ? ` <span class="status-badge badge-adjusted" style="display:inline-block;margin-bottom:4px"> ĐANG SỬA MÓN TRONG GIỎ (#${st.editingCartIndex + 1}) </span> ` : ` <span class="drink-cat-badge" style="display:inline-block;margin-bottom:4px">${escapeHtml(st.drink.category || 'Khác')}</span> `} <h2 style="font-size:18px;font-weight:800">${escapeHtml(st.drink.name)}</h2></div><button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button></div> ${isEditingCart ? ` <div style="margin-bottom:10px"> <label style="display:block;font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:4px">Đổi sang món khác (nếu cần)</label><select class="select-box" id="sheetEditDrinkSelect" style="padding:8px 10px;font-size:12.5px" onchange="changeSheetDrink(this.value)"> ${selectableDrinks.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === st.drink.id ? 'selected' : ''}>${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')} </select></div> ` : ''} <hr style="border:none;border-top:1px solid var(--border);margin-bottom:12px"/> <strong style="font-size:13px">1. Chọn Size</strong> ${st.drink.sizeLExtra > 0 ? ` <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr"> <button class="chip ${st.size === 'L' ? 'selected' : ''}" onclick="state.sheetState.size='L';renderCustomizeSheet()">Size L (${formatVnd(st.drink.basePrice)})</button> <button class="chip ${st.size === 'XL' ? 'selected' : ''}" onclick="state.sheetState.size='XL';renderCustomizeSheet()">Size XL (+${formatVnd(st.drink.sizeLExtra)})</button></div> ` : ` <div class="chip-wrap"> <button class="chip selected" onclick="state.sheetState.size='L';renderCustomizeSheet()">Size L (${formatVnd(st.drink.basePrice)})</button></div> `} <strong style="font-size:13px">2. Mức đường</strong><div class="chip-wrap"> ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${st.sugar === s ? 'selected' : ''}" onclick="state.sheetState.sugar='${s}';renderCustomizeSheet()">${s}</button>`).join('')} </div><strong style="font-size:13px">3. Mức đá</strong><div class="chip-wrap"> ${['Bình thường', 'Ít đá', 'Không đá'].map((ice) => `<button class="chip ${st.ice === ice ? 'selected' : ''}" onclick="state.sheetState.ice='${ice}';renderCustomizeSheet()">${ice}</button>`).join('')} </div> ${swapHtml} ${activeToppings.length ? ` <strong style="font-size:13px">${extraStepNum} Topping thêm</strong><div class="chip-wrap"> ${activeToppings.map((t) => `<button class="chip ${st.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleSheetTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')} </div>` : ''} <div style="margin-bottom:10px"> <strong style="font-size:13px;display:block;margin-bottom:5px">${noteStepNum} Ghi chú (Note in lên tem nếu có)</strong> <input type="text" class="input-field" id="sheetNoteInput" maxlength="80" style="padding:7px 10px;font-size:12.5px" value="${escapeHtml(st.note || '')}" oninput="state.sheetState.note=this.value" placeholder="VD: Để đá riêng, đậm trà, ít sữa..." aria-label="Ghi chú món"/></div>
+      document.getElementById('customizeSheet').innerHTML = ` <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><div> ${isEditingCart ? ` <span class="status-badge badge-adjusted" style="display:inline-block;margin-bottom:4px"> ĐANG SỬA MÓN TRONG GIỎ (#${st.editingCartIndex + 1}) </span> ` : ` <span class="drink-cat-badge" style="display:inline-block;margin-bottom:4px">${escapeHtml(st.drink.category || 'Khác')}</span> `} <h2 style="font-size:18px;font-weight:800">${escapeHtml(st.drink.name)}</h2></div><button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button></div> ${isEditingCart ? ` <div style="margin-bottom:10px"> <label style="display:block;font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:4px">Đổi sang món khác (nếu cần)</label><select class="select-box" id="sheetEditDrinkSelect" style="padding:8px 10px;font-size:12.5px" onchange="changeSheetDrink(this.value)"> ${selectableDrinks.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === st.drink.id ? 'selected' : ''}>${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')} </select></div> ` : ''} <hr style="border:none;border-top:1px solid var(--border);margin-bottom:12px"/> <strong style="font-size:13px">1. Chọn Size</strong> ${st.drink.sizeLExtra > 0 ? ` <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr"> <button class="chip ${st.size === 'L' ? 'selected' : ''}" onclick="state.sheetState.size='L';renderCustomizeSheet()">Size L (${formatVnd(st.drink.basePrice)})</button> <button class="chip ${st.size === 'XL' ? 'selected' : ''}" onclick="state.sheetState.size='XL';renderCustomizeSheet()">Size XL (+${formatVnd(st.drink.sizeLExtra)})</button></div> ` : ` <div class="chip-wrap"> <button class="chip selected" onclick="state.sheetState.size='L';renderCustomizeSheet()">Size L (${formatVnd(st.drink.basePrice)})</button></div> `} <strong style="font-size:13px">2. Mức đường</strong><div class="chip-wrap"> ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${st.sugar === s ? 'selected' : ''}" onclick="state.sheetState.sugar='${s}';renderCustomizeSheet()">${s}</button>`).join('')} </div><strong style="font-size:13px">3. Mức đá</strong><div class="chip-wrap"> ${['Bình thường', 'Ít đá', 'Không đá'].map((ice) => `<button class="chip ${st.ice === ice ? 'selected' : ''}" onclick="state.sheetState.ice='${ice}';renderCustomizeSheet()">${ice}</button>`).join('')} </div> ${swapHtml} ${activeToppings.length ? ` <strong style="font-size:13px">${extraStepNum} Topping thêm</strong>${renderExtraToppingStepperHtml(activeToppings, st.toppingIds, 'changeSheetToppingQty')}` : ''} <div style="margin-bottom:10px"> <strong style="font-size:13px;display:block;margin-bottom:5px">${noteStepNum} Ghi chú (Note in lên tem nếu có)</strong> <input type="text" class="input-field" id="sheetNoteInput" maxlength="80" style="padding:7px 10px;font-size:12.5px" value="${escapeHtml(st.note || '')}" oninput="state.sheetState.note=this.value" placeholder="VD: Để đá riêng, đậm trà, ít sữa..." aria-label="Ghi chú món"/></div>
           <div class="qty-row"> <strong style="font-size:14px">Số lượng ly</strong><div class="qty-ctrl"> <button class="qty-btn" onclick="changeSheetQty(-1)">-</button> <strong style="font-size:17px">${st.quantity}</strong> <button class="qty-btn" onclick="changeSheetQty(1)">+</button></div></div>
           <div class="total-banner"> <span style="font-weight:600;font-size:14px">Thành tiền:</span> <strong style="font-size:19px;color:var(--primary)">${formatVnd(total)}</strong></div>
           <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:8px;margin-bottom:10px"> <input type="text" class="input-field" id="sheetCustomerInput" style="padding:8px 10px;font-size:12.5px" value="${escapeHtml(state.currentCustomerName)}" oninput="onSheetCustomerInput(this.value)" placeholder="Tên khách..." aria-label="Tên khách"/><select class="select-box" style="padding:8px;font-size:12px" onchange="setSheetPaymentMethod(this.value)"><option value="CASH" ${state.currentPaymentMethod !== 'TRANSFER' ? 'selected' : ''}>Tiền mặt</option><option value="TRANSFER" ${state.currentPaymentMethod === 'TRANSFER' ? 'selected' : ''}>Chuyển khoản</option></select></div> ${isEditingCart ? ` <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:10px"> <button class="btn-outlined" style="color:var(--danger);border-color:var(--danger)" onclick="removeCartItemFromSheet()"> <span class="material-symbols-rounded" style="font-size:18px">delete</span> Xoá khỏi giỏ </button> <button class="btn-primary" id="btnSaveCartItemEdit" onclick="saveCartItemEdit()"> <span class="material-symbols-rounded" style="font-size:18px">check_circle</span> Cập nhật món </button></div> ` : ` <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"> <button class="btn-outlined" onclick="addSheetToCart()"><span class="material-symbols-rounded" style="font-size:18px">add_shopping_cart</span>Thêm vào giỏ</button> <button class="btn-primary" onclick="saveSheetImmediately()"><span class="material-symbols-rounded" style="font-size:18px">save</span>Lưu đơn ngay</button></div> `}`;
@@ -1947,8 +2088,11 @@
       const topInput = document.getElementById('posCustomerInput');
       if (topInput) topInput.value = val; }
     function setSheetPaymentMethod(pm) { setCurrentPaymentMethod(pm); }
-    function toggleSheetTopping(id) {
-      if (state.sheetState.toppingIds.has(id)) state.sheetState.toppingIds.delete(id); else state.sheetState.toppingIds.add(id);
+    function changeSheetToppingQty(id, delta) {
+      if (!state.sheetState) return;
+      if (!state.sheetState.toppingIds || typeof state.sheetState.toppingIds !== 'object') state.sheetState.toppingIds = {};
+      const next = Math.max(0, getToppingQty(state.sheetState.toppingIds, id) + (parseInt(delta, 10) || 0));
+      if (next > 0) state.sheetState.toppingIds[id] = next; else delete state.sheetState.toppingIds[id];
       renderCustomizeSheet(); }
     function changeSheetQty(delta) {
       state.sheetState.quantity = Math.max(1, state.sheetState.quantity + delta);
@@ -2012,7 +2156,8 @@
       const finalPayment = state.currentPaymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
       const total = state.cart.reduce((s, r) => s + r.totalAmount, 0);
       const count = state.cart.length;
-      const items = state.cart.slice().reverse().map((r) => ({ ...r, customerName: finalCustomer, paymentMethod: finalPayment, }));
+      const orderGroupId = count > 1 ? ('ord-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6)) : null;
+      const items = state.cart.slice().reverse().map((r) => ({ ...r, customerName: finalCustomer, paymentMethod: finalPayment, ...(orderGroupId ? { orderGroupId } : {}), }));
       state.salesRecords.unshift(...items);
       state.sessionOrderIds.unshift(...items.map((r) => r.id));
       state.cart = [];
@@ -2057,13 +2202,16 @@
       document.getElementById('customizeSheet').innerHTML = ` <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px"><h2 style="font-size:16px;font-weight:800">Sửa / Đổi Món (Plan 1)</h2>
           <button class="icon-btn" onclick="closeCustomizeSheet()"><span class="material-symbols-rounded">close</span></button></div>
           <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px"> Đơn gốc: <strong>${ms.original.quantity}x ${escapeHtml(ms.original.drinkName)} (${ms.original.size})</strong> • ${formatVnd(ms.original.totalAmount)} </div>
-          <div class="input-group"> <label>Chọn món mới</label><select class="select-box" id="modDrinkSelect" onchange="state.modifyState.drinkId=this.value;state.modifyState.toppingSwaps={};if((state.drinks.find(x=>x.id===this.value)||{}).sizeLExtra===0)state.modifyState.size='L';renderModifyOrderSheet()"> ${activeDrinks.map((d) => `<option value="${d.id}" ${d.id === drink.id ? 'selected' : ''}>[${escapeHtml(d.category || 'Khác')}] ${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')} </select></div><strong style="font-size:12.5px">Size &amp; Tuỳ chọn</strong> ${drink.sizeLExtra > 0 ? ` <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr"> <button class="chip ${ms.size === 'L' ? 'selected' : ''}" onclick="state.modifyState.size='L';renderModifyOrderSheet()">Size L (${formatVnd(drink.basePrice)})</button> <button class="chip ${ms.size === 'XL' ? 'selected' : ''}" onclick="state.modifyState.size='XL';renderModifyOrderSheet()">Size XL (+${formatVnd(drink.sizeLExtra)})</button></div> ` : ` <div class="chip-wrap"> <button class="chip selected" onclick="state.modifyState.size='L';renderModifyOrderSheet()">Size L (${formatVnd(drink.basePrice)})</button></div> `} <div class="chip-wrap"> ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${ms.sugar === s ? 'selected' : ''}" onclick="state.modifyState.sugar='${s}';renderModifyOrderSheet()">Đường ${s}</button>`).join('')} </div><div class="chip-wrap"> ${['Bình thường', 'Ít đá', 'Không đá'].map((i) => `<button class="chip ${ms.ice === i ? 'selected' : ''}" onclick="state.modifyState.ice='${i}';renderModifyOrderSheet()">${i}</button>`).join('')} </div> ${swapHtml} ${activeToppings.length ? ` <strong style="font-size:12.5px">Topping thêm</strong><div class="chip-wrap"> ${activeToppings.map((t) => `<button class="chip ${ms.toppingIds.has(t.id) ? 'selected' : ''}" onclick="toggleModTopping('${t.id}')">${escapeHtml(t.name)} (+${formatVnd(t.price)})</button>`).join('')} </div>` : ''} <div class="input-group" style="margin-top:4px"> <label>Ghi chú món (Note in lên tem nếu có)</label> <input class="input-field" id="modNoteInput" maxlength="80" value="${escapeHtml(ms.note || '')}" oninput="state.modifyState.note=this.value" placeholder="VD: Để đá riêng, đậm trà..."/></div>
+          <div class="input-group"> <label>Chọn món mới</label><select class="select-box" id="modDrinkSelect" onchange="state.modifyState.drinkId=this.value;state.modifyState.toppingSwaps={};if((state.drinks.find(x=>x.id===this.value)||{}).sizeLExtra===0)state.modifyState.size='L';renderModifyOrderSheet()"> ${activeDrinks.map((d) => `<option value="${d.id}" ${d.id === drink.id ? 'selected' : ''}>[${escapeHtml(d.category || 'Khác')}] ${escapeHtml(d.name)} (${formatVnd(d.basePrice)})</option>`).join('')} </select></div><strong style="font-size:12.5px">Size &amp; Tuỳ chọn</strong> ${drink.sizeLExtra > 0 ? ` <div class="chip-wrap" style="display:grid;grid-template-columns:1fr 1fr"> <button class="chip ${ms.size === 'L' ? 'selected' : ''}" onclick="state.modifyState.size='L';renderModifyOrderSheet()">Size L (${formatVnd(drink.basePrice)})</button> <button class="chip ${ms.size === 'XL' ? 'selected' : ''}" onclick="state.modifyState.size='XL';renderModifyOrderSheet()">Size XL (+${formatVnd(drink.sizeLExtra)})</button></div> ` : ` <div class="chip-wrap"> <button class="chip selected" onclick="state.modifyState.size='L';renderModifyOrderSheet()">Size L (${formatVnd(drink.basePrice)})</button></div> `} <div class="chip-wrap"> ${['100%', '70%', '50%', '30%', '0%'].map((s) => `<button class="chip ${ms.sugar === s ? 'selected' : ''}" onclick="state.modifyState.sugar='${s}';renderModifyOrderSheet()">Đường ${s}</button>`).join('')} </div><div class="chip-wrap"> ${['Bình thường', 'Ít đá', 'Không đá'].map((i) => `<button class="chip ${ms.ice === i ? 'selected' : ''}" onclick="state.modifyState.ice='${i}';renderModifyOrderSheet()">${i}</button>`).join('')} </div> ${swapHtml} ${activeToppings.length ? ` <strong style="font-size:12.5px">Topping thêm</strong>${renderExtraToppingStepperHtml(activeToppings, ms.toppingIds, 'changeModToppingQty')}` : ''} <div class="input-group" style="margin-top:4px"> <label>Ghi chú món (Note in lên tem nếu có)</label> <input class="input-field" id="modNoteInput" maxlength="80" value="${escapeHtml(ms.note || '')}" oninput="state.modifyState.note=this.value" placeholder="VD: Để đá riêng, đậm trà..."/></div>
           <div class="qty-row"> <strong style="font-size:13.5px">Số lượng ly</strong><div class="qty-ctrl"> <button class="qty-btn" onclick="changeModQty(-1)">-</button> <strong style="font-size:16px">${ms.quantity}</strong> <button class="qty-btn" onclick="changeModQty(1)">+</button></div></div>
           <div class="input-group"> <label>Lý do sửa đơn (Bắt buộc)</label><select class="select-box" id="modReasonSelect" onchange="state.modifyState.reason=this.value;renderModifyOrderSheet()"> ${ADJUSTMENT_REASONS.map((r) => `<option value="${r}" ${ms.reason === r ? 'selected' : ''}>${r}</option>`).join('')} <option value="__OTHER__" ${ms.reason === '__OTHER__' ? 'selected' : ''}>Lý do khác...</option></select></div> ${ms.reason === '__OTHER__' ? ` <div class="input-group"> <input class="input-field" id="modCustomReason" value="${escapeHtml(ms.customReason)}" oninput="state.modifyState.customReason=this.value" placeholder="Nhập lý do chi tiết..."/></div>` : ''} <div class="total-banner"> <span style="font-weight:600;font-size:13px">Tiền mới (${diff >= 0 ? '+' : ''}${formatVnd(diff)}):</span> <strong style="font-size:18px;color:var(--primary)">${formatVnd(newTotal)}</strong></div>
           <button class="btn-primary" style="width:100%" onclick="confirmModifyOrder()"> <span class="material-symbols-rounded" style="font-size:18px">save</span> Xác nhận Sửa &amp; Ghi Log Plan 1 </button>`;
     }
-    function toggleModTopping(id) {
-      if (state.modifyState.toppingIds.has(id)) state.modifyState.toppingIds.delete(id); else state.modifyState.toppingIds.add(id);
+    function changeModToppingQty(id, delta) {
+      if (!state.modifyState) return;
+      if (!state.modifyState.toppingIds || typeof state.modifyState.toppingIds !== 'object') state.modifyState.toppingIds = {};
+      const next = Math.max(0, getToppingQty(state.modifyState.toppingIds, id) + (parseInt(delta, 10) || 0));
+      if (next > 0) state.modifyState.toppingIds[id] = next; else delete state.modifyState.toppingIds[id];
       renderModifyOrderSheet(); }
     function changeModQty(delta) {
       state.modifyState.quantity = Math.max(1, state.modifyState.quantity + delta);
@@ -2087,6 +2235,7 @@
         note: String(ms.note || '').trim(), quantity: ms.quantity, totalAmount: newTotal, customerName: orig.customerName || '',
         paymentMethod: orig.paymentMethod || 'CASH', status: 'ACTIVE', createdBy: actor,
         createdById: state.currentUser ? state.currentUser.id : (orig.createdById || actor), parentRecordId: orig.id,
+        orderGroupId: orig.orderGroupId || null,
         replacedById: null, adjustmentReason: reason, amountDiff: diff, adjustedAt: nowIso, adjustedBy: actor, };
       orig.status = 'ADJUSTED';
       orig.replacedById = newRec.id;
