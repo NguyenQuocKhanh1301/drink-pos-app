@@ -1,4 +1,4 @@
-# MEMORY — POS Bán Nước (`v24.30`)
+# MEMORY — POS Bán Nước (`v24.31`)
 
 > Đọc file này trước khi làm việc để nắm trọn kiến trúc, quy tắc và tọa độ dòng code chính xác (0 comments) mà không cần đọc lại toàn bộ codebase.
 
@@ -13,7 +13,7 @@
 8. **Quy trình deploy (chỉ khi được yêu cầu)** & **Bảo mật**: Bump `CACHE_NAME` trong `sw.js`, rebuild `POS_Ban_Nuoc.apk` nếu sửa HTML/bridge/version, push `main` + `gh-pages`. Tuyệt đối không ghi mật khẩu vào `MEMORY.md`, tài liệu hoặc câu trả lời.
 
 ## 1. Kiến trúc & Trạng thái hiện tại
-- **Phiên bản**: Web PWA `v24.30` (Service Worker `drink-pos-pwa-v24-30`), Android APK `POS_Ban_Nuoc.apk` `v2.6.3` (`versionCode="11"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin), Tab 2 Nhân viên chỉ xem & sửa 10 đơn gần nhất (ẩn số ly/doanh thu, cấm xoá).
+- **Phiên bản**: Web PWA `v24.31` (Service Worker `drink-pos-pwa-v24-31`), Android APK `POS_Ban_Nuoc.apk` `v2.6.4` (`versionCode="12"`), `SPEC_SCHEMA_VERSION = 24`. Deploy: `main` + `gh-pages` (gh-pages phẳng từ `web_preview/`, giữ `bridge_config.json` do bridge tự publish). Root Admin = `admin_l`, `admin` cũ chuyển thành `staff`, có tính năng Đổi mật khẩu (chỉ Admin), Tab 2 Nhân viên chỉ xem & sửa 10 đơn gần nhất (ẩn số ly/doanh thu, cấm xoá).
 - **Kiến trúc 3 tầng**:
   - **Client**: `web_preview/index.html` (PWA offline-first `localStorage`, Canvas preview/renderer) & Android WebView APK `MainActivity.java` (`@JavascriptInterface AndroidPosBridge`, `drinkpos://print`).
   - **Local Bridge (`:8090`)**: `web_preview/usb_print_server.py` (DualStack HTTP IPv4/IPv6, Win32 raw USB `VID_0FE6&PID_811E` / TCP `:9100`, GDI bitmap renderer, lưu cục bộ DB & config máy in per-account).
@@ -22,7 +22,8 @@
 ## 2. Mô hình Dữ liệu, Phân Quyền & Đồng bộ Tài khoản
 - **`DrinkItem`**: `{id, name, category, basePrice, sizeLExtra, hasToppings, includedToppings?: string[]}` (`70` món / `7` danh mục `MENU_CATEGORIES`, `12` món pre-seed `DEFAULT_INCLUDED_TOPPINGS_BY_DRINK_ID`, `13` topping `DEFAULT_TOPPINGS`).
 - **`SaleRecord`**: `{id, timestamp, drinkId, drinkName, category, size: 'L'|'XL', toppings: string[], note?: string, quantity, unitPrice, totalPrice, orderCode, ticketIndex, ticketTotal, createdBy, orderStatus: 'ACTIVE'|'VOIDED', modifiedCount, lastModifiedAt, lastModifiedBy}`.
-- **Công thức giá & Size (`computeDrinkOrderPricing`)**: `size === 'XL'` cộng `sizeLExtra`; đổi `includedToppings` cộng `Math.max(0, repPrice - origPrice)` và lưu `'Đổi: <Gốc>→<Mới>'`; topping mua thêm cộng nguyên giá.
+- **Tính năng `v24.31`**: (1) **Đơn gộp trong Lịch sử DB (chỉ Admin)**: `saveCartToDatabase()` gắn chung `orderGroupId` khi giỏ có >1 món; Admin thấy thẻ `.order-group-card` nổi bật (nền vàng cam nhạt gradient, viền cam đậm `#d97706`, badge `ĐƠN GỘP • N món • M ly`, tổng tiền, khách, thanh toán, tóm tắt món, nút `Xem chi tiết ›`); bấm vào mở popup `openOrderGroupDialog(groupId)` hiện banner tổng + danh sách cuộn từng món chi tiết (`renderHistoryItemCardHtml(r, 'GRP:' + gid)`) với nút In/Sửa/Xoá (`returnFromDbSubDialog` quay lại popup sau khi lưu/huỷ sửa hoặc xoá). (2) **Chọn mỗi topping nhiều lần**: `extraToppingIds` / `toppingIds` chuyển từ `Set` sang map `{[id]: qty}`; cả 3 màn (`renderCustomizeSheet`, `renderModifyOrderSheet`, `renderAdminEditDbDialog`) dùng stepper `- [qty] +` (`renderExtraToppingStepperHtml`); `formatTicketToppingsLine` (JS) & `_format_ticket_toppings_line` (Python) gộp thành `+ Tên xN`. Phần `Đổi:` vẫn giữ 1-1. (3) **Bộ lọc ngày Lịch sử DB (chỉ Admin)** mặc định **"Hôm nay"** (`historyFromDate` / `historyToDate` + nút `Hôm nay` / `Tất cả`). **Nhân viên giữ nguyên 100%** (10 đơn/món gần nhất, không lọc ngày, không gom khối, không xoá). (4) **Ẩn badge đỏ `#historyBadge`** trên nút DB cho cả Admin và Nhân viên.
+- **Công thức giá & Size (`computeDrinkOrderPricing`)**: `size === 'XL'` cộng `sizeLExtra`; đổi `includedToppings` cộng `Math.max(0, repPrice - origPrice)` và lưu `'Đổi: <Gốc>→<Mới>'`; topping mua thêm nhân theo số lượng `qty`.
 - **6 Workflow & Bảo mật Role (`staff` vs `admin`)**:
   1. **Auth, RBAC, Admin gốc `@admin_l` & Đổi mật khẩu**: `ROOT_ADMIN_USERNAME = 'admin_l'`; `normalizeUsersArrayClient()` & `_normalize_users_list()` tự động hạ tài khoản `admin` cũ xuống `staff` (`demotedToStaff: true`) và giữ `@admin_l` làm Admin gốc. Admin thấy 5 tab (`0..4`), `#gdriveSyncCard` (**Cloud Server & Database Google Drive**), và nút `Đổi MK` (`openChangePasswordDialog`/`saveChangePasswordDialog`) trên mọi tài khoản; Nhân viên chỉ thấy 2 tab (`0, 2`) và bị ẩn/chặn hoàn toàn Cloud Drive, Tab 4 và đổi mật khẩu.
   2. **Đồng bộ Tài khoản 2 chiều & Chống hồi sinh (`__users_registry__`)**: Chỉ đẩy `users` + `replaceUsers: true` kèm `accounts.__users_registry__` khi Admin tạo/đổi quyền/đổi MK/khoá/xoá tài khoản (`saveCreateStaffDialog`, `saveChangePasswordDialog`, `changeUserRole`, `toggleStaffActive`, `deleteStaffUser`). Sync 4s chạy cả ở màn hình Đăng nhập (`_triggerAutoSyncEvent`); `enforceActiveSessionUser()` tự động đăng xuất ngay khi tài khoản bị xoá, khoá, hoặc bị đổi mật khẩu, và ẩn `#gdriveSyncCard` ngay khi hạ quyền `admin → staff`.
@@ -45,24 +46,19 @@
 
 ## 4. Bản đồ File & Tọa độ Dòng Code Chính xác
 
-### `web_preview/index.html` (`3,520` dòng)
+### `web_preview/index.html` (`3,814` dòng)
 | Dòng | Thành phần / Cụm hàm |
 | :--- | :--- |
-| `L16–218` | `<style>` (142 CSS rules `L16–159`) & static `<body>` shell (`L162–218`) |
-| `L220–382` | Constants, `MENU_CATEGORIES` (7), `DEFAULT_DRINKS` (70), `DEFAULT_TOPPINGS` (13), `computeDrinkOrderPricing`, `ROOT_ADMIN_USERNAME` (`L377`), `normalizeUsersArrayClient` (`L382`) |
-| `L410–530` | `state`, `PAPER_PRESETS`, `computeDefaultGeometry`, `isAdmin` (`L480`), `USERS_REGISTRY_ACCOUNT_KEY` / `extractAuthoritativeUsers` / `scheduleRegistryRepairIfNeeded`, `serializePrinterConfig`, `applyAccountPrinterToState` |
-| `L535–785` | `getPrintBridgeCandidates` (`L640`), `enforceActiveSessionUser` (`L655`), `absorbRemoteAccountPayload` (`L691`), `fetchAccountSettingsFromServer` (`L731`), `syncAccountSettingsToServer` (`L750`) |
-| `L786–1072` | `syncWithGoogleDriveServer` (`L786`), `applySyncedDatabasePayload` (`L827`), `syncFullDatabaseWithServer` (`L883`), `loadStorage` (`L951`), `saveStorage` |
-| `L1073–1402` | `handleLoginSubmit` (`L1073`), `render`, `renderLoginScreen`, Tab 0 POS, Tab 1 Menu |
-| `L1403–1738` | `canEditDbRecord` (`L1403`), Tab 2 History (`renderHistoryScreen` `L1407`, `openAdminEditDbDialog` `L1432`, `saveAdminEditDbDialog` `L1446`, `openAdminDeleteDbDialog` `L1490`), Tab 3 Reports, Tab 4 Staff Accounts (`renderStaffAccountsScreen` `L1643`) |
-| `L1739–2143` | Customize & Cart, Plan 1 Audit, Staff Dialog/CRUD, Drink/Topping Dialogs |
-| `L2248–2681` | `buildQrSvg`, `openInstallDialog`, `fetchPrintBridge`, `triggerIosShortcutPrint`, `openIosShortcutGuideDialog` |
-| `L2682–3520` | `renderClientTicketAndPacket`, `checkPrinterStatus`, `printOrderRecords`, `testPrint50x30`, `runIosOneTapPrint`, `renderModeConfigPanelHtml`, `renderPrinterDialogContent`, `migrateAndSwitchGoogleDrive`, `openGoogleDriveSetupGuide`, `openPrinterDialog`, `_triggerAutoSyncEvent`, `bootSync` |
+| `L16–234` | `<style>` (gồm `.order-group-*`, `.order-group-popup-*`, `.top-stepper-*`) & static `<body>` shell (`#historyBadge` ẩn) |
+| `L236–416` | Constants, `MENU_CATEGORIES` (7), `DEFAULT_DRINKS` (70), `DEFAULT_TOPPINGS` (13), `parseToppingEntryQty` / `formatTicketToppingsLine` (`L319`), `computeDrinkOrderPricing` (`L370`), `renderExtraToppingStepperHtml` (`L396`), `ROOT_ADMIN_USERNAME`, `normalizeUsersArrayClient` |
+| `L1084` | `updateBadge()` (luôn ẩn `#historyBadge`) |
+| `L1482–1640` | `returnFromDbSubDialog` (`L1482`), `openOrderGroupDialog` (`L1495`), `renderHistoryItemCardHtml` (`L1510`), `renderHistoryScreen` (`L1521`, Admin filter ngày + thẻ đơn gộp mở popup), `openAdminEditDbDialog` (`L1617`) |
+| `L2071–2215` | `renderCustomizeSheet` (`L2071`), `saveCartToDatabase` (`L2153`, gắn `orderGroupId`), `renderModifyOrderSheet` (`L2193`) |
 
-### `web_preview/usb_print_server.py` (`1,031` dòng), `google_drive_server.gs` (`244` dòng), `MainActivity.java` (`257` dòng)
+### `web_preview/usb_print_server.py` (`1,048` dòng), `google_drive_server.gs` (`244` dòng), `MainActivity.java` (`257` dòng)
 - **`usb_print_server.py`**:
-  - `L9–229`: Constants (`PORT = 8090`, `SPEC_SCHEMA_VERSION = 24`, `ROOT_ADMIN_USERNAME = 'admin_l'`), mạng/USB/TCP helpers, `resolve_paper_geometry`.
-  - `L230–433`: GDI `render_ticket_bitmap`, `save_preview_png`, `build_escpos_packet`, `build_tspl_packet`.
+  - `L1–229`: Imports (gồm `re`), Constants (`PORT = 8090`, `SPEC_SCHEMA_VERSION = 24`, `ROOT_ADMIN_USERNAME = 'admin_l'`), mạng/USB/TCP helpers, `resolve_paper_geometry`.
+  - `L230–450`: `_format_ticket_toppings_line` (`L247`, gộp `xN`), GDI `render_ticket_bitmap`, `save_preview_png`, `build_escpos_packet`, `build_tspl_packet`.
   - `L434–791`: `normalize_printer_settings`, `_normalize_users_list` (`L461`), `_load_account_settings_store_locked` (`L509`), `_merge_accounts_into_store` (`L574`), `_sync_local_db_with_gdrive` (`L601`), `scan_lan_printers`, `_merge_shared_db_locked`.
   - `L792–1031`: `PosPrintRequestHandler` (`do_GET`, `do_POST`), `DualStackThreadingHTTPServer`, `main`.
 - **`google_drive_server.gs`**: `getOrCreateFolder` (`L18`), `getOrCreateDbFile` (`L36`), `mergeAccountSettings` (`L87`), `mergeDatabase` (`L108`), `syncSpreadsheetSnapshot` (`L188`), `doGet` (`L218`), `doPost` (`L224`).

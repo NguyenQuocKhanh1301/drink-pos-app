@@ -3,7 +3,7 @@ from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request as UrlRequest, urlopen
-import base64, ctypes, functools, json, os, socket, struct, subprocess, sys, tempfile, threading, winreg, zlib
+import base64, ctypes, functools, json, os, re, socket, struct, subprocess, sys, tempfile, threading, winreg, zlib
 from ctypes import wintypes
 
 PORT = 8090
@@ -247,8 +247,25 @@ def _measure_text_width(hdc, font, text):
 def _format_ticket_toppings_line(toppings):
     if not toppings:
         return 'Không topping'
-    swaps = [str(x).strip() for x in toppings if str(x or '').strip().startswith('Đổi:')]
-    extras = [str(x).strip() for x in toppings if str(x or '').strip() and not str(x or '').strip().startswith('Đổi:')]
+    swaps, extra_map = [], {}
+    for x in toppings:
+        s = str(x or '').strip()
+        if not s:
+            continue
+        if s.startswith('Đổi:'):
+            swaps.append(s)
+            continue
+        m = re.match(r'^(.+?)\s+[xX×](\d+)$', s)
+        if m and int(m.group(2)) > 0:
+            name, qty = m.group(1).strip(), int(m.group(2))
+        else:
+            name, qty = s, 1
+        key = name.lower()
+        if key in extra_map:
+            extra_map[key][1] += qty
+        else:
+            extra_map[key] = [name, qty]
+    extras = [f'{n} x{q}' if q > 1 else n for n, q in extra_map.values()]
     if swaps and extras:
         return ', '.join(swaps) + ', + ' + ', '.join(extras)
     return ', '.join(swaps) if swaps else ('+ ' + ', '.join(extras) if extras else 'Không topping')
